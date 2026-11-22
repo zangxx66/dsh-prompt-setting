@@ -116,6 +116,9 @@
   > 开关也在那里。
   > 它不进入模型上下文、不占 token、不改变模型收到的 prompt；宿主未提供 Toast 组件、或未声明浮层插槽时，
   > 不会注册任何浮层，页面会说明这一降级（`data-assembly-toast-seat`），功能其余部分不受影响。
+  > 历史会话（插件挂载前已存在）或重启后打开的会话，即使还没到关键节点，提示块也会显示**最近一轮**的
+  > 装配 / 送达结论；若本进程还没有任何观察、但会话日志里已有已提交的段，则显示「历史已提交 N 段（来自
+  > 会话日志）；本轮送达未观察」，不会只显示「暂无」。观察只存内存、不写盘，重启后如实标注来源。
   > 口径与边界见 `CONTRACT.md` §21（例如：HTTP 是否真的发出在插件侧不可观测，本提示不作此声称；
   > 后台标签页的计时器被浏览器节流，因此提示在回到页面时可见，不是实时通道）。
   > The **assembly-status notice** (g-062) sits at the top of this panel since g-065 (it moved here from
@@ -126,6 +129,12 @@
   > model context, costs no tokens and changes nothing the model receives; a host that provides neither the
   > `Toast` primitive nor the `shell.overlay` slot gets no overlay at all, and the page states which (its
   > `data-assembly-toast-seat`).
+  > A historical conversation (one created before the plugin was mounted) or one reopened after a restart
+  > shows the **latest round**'s verdicts even before a key node is reached; when this process has observed
+  > nothing while the session log already carries committed sections, the block says "N section(s) committed
+  > (from the session log); delivery for this round was not observed" instead of an empty state. The
+  > observation lives in memory only and is never persisted — after a restart the block names its source
+  > rather than passing it off as live.
   > The exact wording and its limits are in `CONTRACT.md` §21 (for one: whether the HTTP request was
   > actually sent is not observable from a plugin, and this notice does not claim it; background-tab timers
   > are throttled by the browser, so a toast is seen when you return to the page — it is not real-time).

@@ -814,11 +814,17 @@
         if (read !== null && read.scope === scopeKey && read.reload === reload) return undefined;
         let cancelled = false;
         let timer = null;
+        // g-100: bounded follow-ups for the historical/restarted shape (no
+        // record, but committed sections in the session log).
+        let historyPolls = 0;
         const query = scopeKey === '' ? '' : `?session=${encodeURIComponent(scopeKey)}`;
-        // One read per mount/tab/scope change, plus a short follow-up **only**
-        // while the Host reports a notice whose delivery layer is still
-        // `waiting`: that verdict is settled by a session event which arrives
-        // after the assembly, so a single read may legitimately see it pending.
+        // One read per mount/tab/scope change, plus follow-ups in three cases:
+        //   - a notice whose delivery layer is still `waiting` (settled by a
+        //     session event that arrives after the assembly);
+        //   - the latest round still `waiting` (g-100: no key node, same reason);
+        //   - a historical/restarted conversation: nothing in memory yet, but the
+        //     session log has committed sections — read a bounded number of times
+        //     so the first message sent here becomes visible, then stop.
         // Nothing here writes to a session and nothing reaches the model.
         const run = async () => {
           const result = await requestJson(`${ASSEMBLY_STATUS_PATH}${query}`);
@@ -838,17 +844,11 @@
             error: null,
             enabled: payload !== null && typeof payload === 'object' && payload.enabled === true,
           }));
-          const waiting =
-            payload !== null &&
-            typeof payload === 'object' &&
-            payload.record !== null &&
-            typeof payload.record === 'object' &&
-            payload.record.notice !== null &&
-            typeof payload.record.notice === 'object' &&
-            payload.record.notice.delivery !== null &&
-            typeof payload.record.notice.delivery === 'object' &&
-            payload.record.notice.delivery.state === 'waiting';
-          if (waiting) timer = setTimeout(run, ASSEMBLY_POLL_MS);
+          // g-100: the decision is a pure function (`04-helpers-a.js`), so the
+          // three follow-up reasons stay one code path the unit cases drive.
+          const plan = assemblyFollowUpPlanOf(payload, historyPolls, ASSEMBLY_HISTORY_POLL_LIMIT);
+          if (plan.countHistory) historyPolls += 1;
+          if (plan.follow) timer = setTimeout(run, ASSEMBLY_POLL_MS);
         };
         void run();
         return () => {

@@ -19945,3 +19945,172 @@ test('client: the tab strip sits outside the scrolling body, so it cannot scroll
 });
 
 // #endregion
+
+// ---------------------------------------------------------------------------
+// g-100: the latest round, historical conversations and Host restarts.
+//
+// A key-node notice is not always there: a conversation created before the
+// plugin was mounted (or one reopened after a Host restart) has no notice at
+// all. The two surfaces must still state what they can prove, in one order:
+// latest round → session-log committed set → the old empty state.
+// ---------------------------------------------------------------------------
+
+/** One latest-round record, as the host serializes it since g-100. */
+function lastRoundFixture(over = {}) {
+  return {
+    session: 's2',
+    firstNoticeDone: true,
+    lastAssembly: {
+      at: 1700000000000,
+      digest: 'abcd1234',
+      length: 4,
+      configured: true,
+      assemblyState: 'assembled',
+      deliveryState: 'delivered',
+      deliveryBasis: 'committed',
+      textMatched: true,
+      name: 'prompt-setting:custom-prompt',
+      turn: 2,
+      step: 1,
+      surfaceOp: null,
+    },
+    notice: null,
+    notices: [],
+    dropped: 0,
+    ...over,
+  };
+}
+
+/** The session-log fold one route answer carries (`record` may still be null). */
+function committedFoldFixture(text) {
+  return {
+    available: true,
+    reason: null,
+    sections: text === null ? [] : [{ name: 'prompt-setting:custom-prompt', order: 1000000, text }],
+    complete: false,
+    needsRebuild: false,
+    messages: [],
+  };
+}
+
+test('client g-100: the「高级」block shows the latest round, then the session log — never a bare empty state', async () => {
+  // 1) A record exists, but no key node: the latest round is stated.
+  const lastPage = makeOpenPage({
+    useSessions: sessionsHook(SESSIONS_STATE),
+    responses: defaultResponses({
+      [PATHS.assemblyStatus]: {
+        payload: assemblyFixture({ session: 's2', record: lastRoundFixture(), committed: committedFoldFixture(null) }),
+      },
+    }),
+  });
+  let tree = await openTab(lastPage, 'advanced');
+  let block = oneBy(tree, 'data-region', 'assembly-status');
+  assert.equal(block.props['data-assembly-round'], 'last', 'a notice-less record still has a latest round');
+  assert.equal(block.props['data-assembly-state'], 'assembled');
+  assert.equal(block.props['data-delivery-state'], 'delivered');
+  const round = oneBy(tree, 'data-region', 'assembly-last-round');
+  assert.ok(hasText(round, lastPage.zh.assemblyLastTitle));
+  assert.ok(hasText(round, lastPage.zh.assemblyLastAssembled));
+  assert.ok(hasText(round, lastPage.zh.assemblyDeliveryBasisCommitted), 'the verdict states its basis');
+  assert.equal(
+    collect(tree, (node) => node.props && node.props['data-assembly-note'] === 'no-notice').length,
+    0,
+    'not the old empty state',
+  );
+
+  // 2) The restart shape: this mount observed nothing, but the session log has a
+  // committed section. It must say so and label the source.
+  const historyPage = makeOpenPage({
+    useSessions: sessionsHook(SESSIONS_STATE),
+    responses: defaultResponses({
+      [PATHS.assemblyStatus]: {
+        payload: assemblyFixture({ session: 's2', record: null, committed: committedFoldFixture('MINE') }),
+      },
+    }),
+  });
+  tree = await openTab(historyPage, 'advanced');
+  block = oneBy(tree, 'data-region', 'assembly-status');
+  assert.equal(block.props['data-assembly-round'], 'history');
+  assert.ok(
+    hasText(oneBy(tree, 'data-assembly-note', 'history-committed'), historyPage.zh.assemblyHistoryCommitted.replace('{sections}', '1')),
+  );
+  assert.equal(
+    collect(tree, (node) => node.props && node.props['data-assembly-note'] === 'no-record').length,
+    0,
+    '「暂无」is not printed when the log proves a set',
+  );
+
+  // 3) Neither fact: the old empty state stays.
+  const emptyPage = makeOpenPage({
+    useSessions: sessionsHook(SESSIONS_STATE),
+    responses: defaultResponses({
+      [PATHS.assemblyStatus]: {
+        payload: assemblyFixture({ session: 's2', record: null, committed: committedFoldFixture(null) }),
+      },
+    }),
+  });
+  tree = await openTab(emptyPage, 'advanced');
+  block = oneBy(tree, 'data-region', 'assembly-status');
+  assert.equal(block.props['data-assembly-round'], 'none');
+  assert.ok(hasText(oneBy(tree, 'data-assembly-note', 'no-record'), emptyPage.zh.assemblyNoRecord));
+
+  // 4) A key node still wins over the latest round (notice semantics unchanged).
+  const noticePage = makeOpenPage({
+    useSessions: sessionsHook(SESSIONS_STATE),
+    responses: defaultResponses({
+      [PATHS.assemblyStatus]: {
+        payload: assemblyFixture({
+          session: 's2',
+          record: lastRoundFixture({ notice: assemblyNoticeFixture() }),
+          committed: committedFoldFixture('MINE'),
+        }),
+      },
+    }),
+  });
+  tree = await openTab(noticePage, 'advanced');
+  block = oneBy(tree, 'data-region', 'assembly-status');
+  assert.equal(block.props['data-assembly-round'], 'notice');
+  assert.equal(collect(tree, (node) => node.props && node.props['data-region'] === 'assembly-last-round').length, 0);
+  assert.ok(hasText(oneBy(tree, 'data-region', 'assembly-notice'), noticePage.zh.assemblyFirstAssembled));
+});
+
+test('client g-100: the bar states the latest round or the committed set instead of「暂无」', async () => {
+  const lastPayload = assemblyFixture({ session: 's2', record: lastRoundFixture(), committed: committedFoldFixture(null) });
+  const page = makePage({
+    primitives: 'throw',
+    responses: defaultResponses({ [PATHS.assemblyStatus]: { payload: lastPayload } }),
+    enforceEffectDeps: true,
+  });
+  const bar = makeAssemblyBar(page, { session: { sessionId: 's2' } });
+  let tree = await bar.flush();
+  assert.equal(
+    barValueOf(tree, 'bar-assembly'),
+    page.zh.barLastSummary.replace('{summary}', page.zh.barSummaryDelivered),
+    'the latest round is stated, not「暂无」',
+  );
+  const title = barValueNodeOf(tree, 'bar-assembly').props.title;
+  assert.ok(title.includes(page.zh.assemblyLastTitle));
+  assert.ok(title.includes(page.zh.assemblyDeliveryBasisCommitted), 'tooltip keeps the basis');
+
+  // The restart shape: no record, committed sections in the session log.
+  page.router.set(
+    PATHS.assemblyStatus,
+    { payload: assemblyFixture({ session: 's2', record: null, committed: committedFoldFixture('MINE') }) },
+  );
+  const [refresh] = barButtonOf(bar.draw(), 'composer-bar-refresh');
+  refresh.props.onClick();
+  tree = await bar.flush();
+  assert.equal(
+    barValueOf(tree, 'bar-assembly'),
+    page.zh.barHistoryCommitted.replace('{sections}', '1'),
+    'the bar says「历史已提交 N 段」instead of「暂无」',
+  );
+  assert.equal(barRegionOf(tree, 'bar-assembly').props['data-tone'], 'unknown', 'a log fact is not a live observation');
+
+  // Neither fact keeps the old answer.
+  page.router.set(PATHS.assemblyStatus, { payload: assemblyFixture({ session: 's2', record: null, committed: committedFoldFixture(null) }) });
+  const [refresh2] = barButtonOf(bar.draw(), 'composer-bar-refresh');
+  refresh2.props.onClick();
+  tree = await bar.flush();
+  assert.equal(barValueOf(tree, 'bar-assembly'), page.zh.barSummaryNone);
+});

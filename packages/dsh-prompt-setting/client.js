@@ -804,6 +804,18 @@ window.__ModuleLoader__.load({
      */
     const ASSEMBLY_POLL_MS = 2500;
     /**
+     * g-100: how many follow-up reads the「高级」block makes while it has **no
+     * record at all** but the session log already carries committed sections.
+     *
+     * That shape is a historical conversation, or one reopened after a Host
+     * restart: nothing is in memory, yet the session's own `system/message`
+     * records are already folded. The block keeps reading for a bounded window so
+     * a message sent from this conversation becomes visible without the user
+     * having to switch tabs (2.5 s × 8 = 20 s), and then stops — a settings panel
+     * must not poll forever for a conversation that stays quiet.
+     */
+    const ASSEMBLY_HISTORY_POLL_LIMIT = 8;
+    /**
      * g-062 (Revision 46): the toaster's own cadence.
      *
      * The **primary** trigger is an event the client really has — a change in the
@@ -1223,6 +1235,11 @@ window.__ModuleLoader__.load({
       assemblyNoSession: '「高级」的工作区选择器还没有可用的会话：请先在左侧打开一个会话，或让宿主列出工作区。',
       assemblyNoRecord: '所选会话还没有观察到装配；下一次请求后结果会出现在这里。',
       assemblyNoNotice: '所选会话已开启提示，但还没有到提示节点（新会话首次装配，或保存 Prompt 之后的下一个 run）。',
+      assemblyLastTitle: '最近一轮',
+      assemblyLastAssembled: '已装配到本插件的 Prompt 段。',
+      assemblyLastEmpty: '未装配到本插件的 Prompt 段（本插件段为空）。',
+      assemblyLastBasis: '（basis: {basis}）',
+      assemblyHistoryCommitted: '历史会话：已提交 {sections} 段（来自会话日志）；本轮送达未观察。',
       assemblyKindFirst: '新会话首次装配',
       assemblyKindChange: '保存 Prompt 之后的下一个 run',
       assemblyLayerAssembly: '装配层',
@@ -1597,6 +1614,8 @@ window.__ModuleLoader__.load({
       barSummaryUnconfirmed: '已装配 · 未确认',
       barSummaryNotAssembled: '未装配',
       barSummaryNone: '暂无',
+      barLastSummary: '最近一轮 · {summary}',
+      barHistoryCommitted: '历史已提交 {sections} 段',
       barUserLabel: '用户',
       barWorkspaceLabel: '工作区',
       barCoverageShort: '覆盖 {total} · 未生效 {ineffective}',
@@ -2858,6 +2877,243 @@ window.__ModuleLoader__.load({
       if (layer === 'user') return 'fUser';
       if (layer === 'workspace') return 'fWorkspace';
       return 'fDefault';
+    }
+
+    /**
+     * The latest round's observation (g-100), or `null` when this page has none.
+     *
+     * Since g-100 the host keeps one **latest round** per session outside the
+     * notice chain: a historical conversation — one this plugin never saw born,
+     * or one reopened after a Host restart — has no notice at all, yet its
+     * assemblies keep happening. The shape is the host's `record.lastAssembly`
+     * with `assemblyState` / `deliveryState` / `deliveryBasis` / `textMatched` /
+     * `name` on top of the old `{at,digest,length,configured}` fields; a Host
+     * that only answers the old shape yields `null` here, and the block keeps
+     * its previous empty-state sentence.
+     * @param payload - a `GET /prompt-setting/assembly-status` payload, or null.
+     * @returns the latest round, or null.
+     */
+    function lastRoundOf(payload) {
+      if (payload === null || typeof payload !== 'object') return null;
+      const record = payload.record;
+      if (record === null || typeof record !== 'object') return null;
+      const last = record.lastAssembly;
+      if (last === null || typeof last !== 'object') return null;
+      if (typeof last.assemblyState !== 'string' || typeof last.deliveryState !== 'string') return null;
+      return last;
+    }
+
+    /**
+     * How many sections the **session log** has committed for this session, or
+     * `null` when the authoritative fold is unavailable.
+     *
+     * This is the fact that survives a Host restart: the watch lives in memory
+     * and starts empty, while `committed` is folded from the session's own
+     * `system/message` records on every read. A page holding a committed set
+     * must never say「暂无」merely because nothing has been observed yet — the
+     * sentence that renders it states「来自会话日志」and「本轮送达未观察」, so the
+     * datum is never passed off as a live observation.
+     * @param payload - a `GET /prompt-setting/assembly-status` payload, or null.
+     * @returns the committed section count, or null.
+     */
+    function committedSectionCountOf(payload) {
+      if (payload === null || typeof payload !== 'object') return null;
+      const committed = payload.committed;
+      if (committed === null || typeof committed !== 'object' || committed.available !== true) return null;
+      const sections = Array.isArray(committed.sections) ? committed.sections : [];
+      return sections.length;
+    }
+
+    /**
+     * The latest round's assembly verdict, in the page's own words.
+     *
+     * Unlike a notice's verdict this is not a "was the change read" question:
+     * a round always reports whether this plugin's section made it into the
+     * assembly at all.
+     * @param t - the bound translator.
+     * @param last - one latest-round observation.
+     * @returns the localized verdict.
+     */
+    function lastRoundAssemblyVerdictOf(t, last) {
+      return t(last.assemblyState === 'assembled' ? 'assemblyLastAssembled' : 'assemblyLastEmpty');
+    }
+
+    /**
+     * The latest round's delivery verdict, with its basis stated.
+     *
+     * `delivered` with `basis: 'committed'` is the unchanged-round case: the
+     * step committed no `system/message` and the committed text already matched.
+     * `delivered` with `basis: 'system-message'` is a delta that carried this
+     * section.
+     * @param t - the bound translator.
+     * @param last - one latest-round observation.
+     * @returns the localized verdict.
+     */
+    function lastRoundDeliveryVerdictOf(t, last) {
+      if (last.deliveryState === 'delivered') {
+        const basis = typeof last.deliveryBasis === 'string' ? last.deliveryBasis : 'committed';
+        return basis === 'system-message'
+          ? fmt(t('assemblyDeliveryDelivered'), {
+              op: t(last.surfaceOp === 'replace' ? 'assemblyOpReplace' : 'assemblyOpAppend'),
+            })
+          : t('assemblyDeliveryBasisCommitted');
+      }
+      return last.deliveryState === 'waiting' ? t('assemblyDeliveryWaiting') : t('assemblyDeliveryUnconfirmed');
+    }
+
+    /**
+     * g-100: what the assembly cell prints when there is no key-node notice.
+     *
+     * Two facts can be shown instead of the old「暂无」, in this order:
+     *   - **the latest round** (`record.lastAssembly` with verdicts) — a
+     *     conversation can have assemblies without ever reaching a key node
+     *     (a historical session, or one reopened after a Host restart);
+     *   - **the session log's committed set** (`committed.sections` non-empty)
+     *     — when this mount has observed nothing at all, the session itself
+     *     still knows what it carries, and the cell says so with its source.
+     *
+     * Only when neither exists does the cell keep the old「暂无」. The same
+     * order and the same sentences are used by the「高级」block — the bar must
+     * never disagree with the page it summarizes.
+     * @param t - the bound translator.
+     * @param payload - a `GET /prompt-setting/assembly-status` payload, or null.
+     * @returns `{text, tone, title?}`.
+     */
+    function composerBarAsideValue(t, payload) {
+      const last = lastRoundOf(payload);
+      if (last !== null) {
+        const assembled = last.assemblyState === 'assembled';
+        const delivered = last.deliveryState === 'delivered';
+        const summary = assembled
+          ? delivered
+            ? t('barSummaryDelivered')
+            : t('barSummaryUnconfirmed')
+          : t('barSummaryNotAssembled');
+        const basis = typeof last.deliveryBasis === 'string' ? fmt(t('assemblyLastBasis'), { basis: last.deliveryBasis }) : '';
+        return {
+          text: fmt(t('barLastSummary'), { summary }),
+          tone: assembled && delivered ? 'normal' : 'warn',
+          title: [
+            t('assemblyLastTitle'),
+            `${t('assemblyLayerAssembly')}${t('assemblyLayerSep')}${lastRoundAssemblyVerdictOf(t, last)}`,
+            `${t('assemblyLayerDelivery')}${t('assemblyLayerSep')}${lastRoundDeliveryVerdictOf(t, last)}${basis}`,
+          ].join(' · '),
+        };
+      }
+      const count = committedSectionCountOf(payload);
+      if (count !== null && count > 0) {
+        return {
+          text: fmt(t('barHistoryCommitted'), { sections: String(count) }),
+          tone: 'unknown',
+          title: fmt(t('assemblyHistoryCommitted'), { sections: String(count) }),
+        };
+      }
+      return { text: t('barSummaryNone'), tone: 'unknown' };
+    }
+
+    /**
+     * g-100: whether the「高级」block should read `/assembly-status` once more,
+     * and whether that read advances the bounded historical window.
+     *
+     * Three reasons, and only three (the page must not poll a quiet
+     * conversation forever):
+     *   - a key-node notice whose delivery is still `waiting` (settled by a
+     *     session event that arrives after the assembly);
+     *   - the latest round still `waiting` (g-100: no key node, same reason);
+     *   - a historical/restarted conversation — `record === null` while the
+     *     **session log** already folds to committed sections. A fixed number of
+     *     follow-ups (2.5 s each) is what lets the first message sent from that
+     *     conversation become visible without a tab switch; after the cap the
+     *     window closes and the next tab switch/reload opens a fresh one.
+     * @param payload - a `GET /prompt-setting/assembly-status` payload, or null.
+     * @param historyPolls - follow-up reads already made for the historical shape.
+     * @param historyLimit - the cap of that window.
+     * @returns `{follow, countHistory}` — `follow` schedules one more read,
+     *   `countHistory` says this one belongs to the historical window.
+     */
+    function assemblyFollowUpPlanOf(payload, historyPolls, historyLimit) {
+      const record =
+        payload !== null && typeof payload === 'object' && payload.record !== null && typeof payload.record === 'object'
+          ? payload.record
+          : null;
+      const noticeWaiting =
+        record !== null &&
+        record.notice !== null &&
+        typeof record.notice === 'object' &&
+        record.notice.delivery !== null &&
+        typeof record.notice.delivery === 'object' &&
+        record.notice.delivery.state === 'waiting';
+      const lastWaiting =
+        record !== null &&
+        record.lastAssembly !== null &&
+        typeof record.lastAssembly === 'object' &&
+        record.lastAssembly.deliveryState === 'waiting';
+      const count = committedSectionCountOf(payload);
+      const historyOnly = record === null && count !== null && count > 0;
+      const countHistory = historyOnly && historyPolls < historyLimit;
+      return { follow: noticeWaiting || lastWaiting || countHistory, countHistory };
+    }
+
+    /**
+     * g-100: the「高级」assembly block's non-notice lines — the same order the
+     * composer bar uses, so the two surfaces can never disagree.
+     *
+     * Order (and why):
+     *   1. the **session log's committed set** (`historyCommitted`) when nothing
+     *      is in memory — a historical conversation, or one reopened after a Host
+     *      restart. It says「来自会话日志」so it is never mistaken for a live
+     *      observation;
+     *   2. `no-record` when there is neither a record nor a committed set;
+     *   3. nothing when a key-node notice exists (the callers renders it);
+     *   4. the **latest round** when no notice exists but the watch has one;
+     *   5. `no-notice` only for a record that has no latest round at all (an
+     *      older Host whose watch predates the latest-round fields).
+     * @param t - the bound translator.
+     * @param state - the page's own facts (see the call site).
+     * @returns the element, or null.
+     */
+    function renderAssemblyAside(t, state) {
+      const hasSession = state.hasSession === true;
+      const ready = state.ready === true;
+      if (!hasSession || !ready) return null;
+      if (state.historyCommitted === true) {
+        return h(
+          'p',
+          { 'data-assembly-note': 'history-committed', style: state.noteStyle },
+          fmt(t('assemblyHistoryCommitted'), { sections: String(state.committedCount) }),
+        );
+      }
+      if (state.record === null) {
+        return h('p', { 'data-assembly-note': 'no-record', style: state.noteStyle }, t('assemblyNoRecord'));
+      }
+      if (state.notice !== null) return null;
+      const last = state.lastRound;
+      if (last !== null) {
+        const basisNote =
+          typeof last.deliveryBasis === 'string' ? fmt(t('assemblyLastBasis'), { basis: last.deliveryBasis }) : '';
+        return h(
+          'div',
+          { 'data-region': 'assembly-last-round', style: { display: 'flex', flexDirection: 'column', gap: 4 } },
+          h(
+            'p',
+            { style: { margin: 0, fontWeight: 600 } },
+            state.lastMeta === null || state.lastMeta === undefined
+              ? t('assemblyLastTitle')
+              : `${t('assemblyLastTitle')} · ${state.lastMeta}`,
+          ),
+          h(
+            'p',
+            { 'data-assembly-layer': String(last.assemblyState), style: state.lineStyle },
+            `${t('assemblyLayerAssembly')}${state.sep}${lastRoundAssemblyVerdictOf(t, last)}`,
+          ),
+          h(
+            'p',
+            { 'data-delivery-layer': String(last.deliveryState), style: state.lineStyle },
+            `${t('assemblyLayerDelivery')}${state.sep}${lastRoundDeliveryVerdictOf(t, last)}${basisNote}`,
+          ),
+        );
+      }
+      return h('p', { 'data-assembly-note': 'no-notice', style: state.noteStyle }, t('assemblyNoNotice'));
     }
 
     /**
@@ -6366,6 +6622,7 @@ window.__ModuleLoader__.load({
       return notice.delivery.state === 'waiting' ? t('assemblyDeliveryWaiting') : t('assemblyDeliveryUnconfirmed');
     }
 
+
     /**
      * One notice as the single line a toast can carry: the key node, then both
      * layers, joined by the language's own separator.
@@ -6729,6 +6986,12 @@ window.__ModuleLoader__.load({
       const record = ready && payload.record !== null && typeof payload.record === 'object' ? payload.record : null;
       const notice =
         record !== null && record.notice !== null && typeof record.notice === 'object' ? record.notice : null;
+      // g-100: the two facts that make a historical conversation (or one
+      // reopened after a Host restart) visible instead of「暂无」. Both are
+      // read-only; the page states which one it shows.
+      const lastRound = lastRoundOf(ready ? payload : null);
+      const committedCount = committedSectionCountOf(ready ? payload : null);
+      const historyCommitted = record === null && committedCount !== null && committedCount > 0;
       // g-073 (Revision 55): 「高级」's own workspace selector names the session
       // whose assembly record is read (the host keys one record per session id) —
       // no longer the page's「查看范围」, which serves「我的 Prompt」alone. The
@@ -6752,6 +7015,11 @@ window.__ModuleLoader__.load({
         notice !== null && notice.turn !== null && notice.step !== null
           ? fmt(t('assemblyNodeMeta'), { turn: String(notice.turn), step: String(notice.step) })
           : null;
+      // g-100: what a still-observed latest round prints instead of a key node.
+      const lastMeta =
+        lastRound !== null && Number.isFinite(lastRound.turn) && Number.isFinite(lastRound.step)
+          ? fmt(t('assemblyNodeMeta'), { turn: String(lastRound.turn), step: String(lastRound.step) })
+          : null;
       const errorStyle = { margin: 0, fontSize: 12, color: token.stateError, wordBreak: 'break-word' };
       const noteStyle = { margin: 0, ...metaStyle };
       const lineStyle = { margin: 0, fontSize: 13 };
@@ -6769,15 +7037,26 @@ window.__ModuleLoader__.load({
           'data-assembly-session': hasSession ? 'yes' : 'none',
           'data-assembly-toast-seat': toastSeat,
           'data-notice-kind': notice === null ? 'none' : String(notice.kind),
+          // g-100: which state the block shows — a key-node notice, the latest
+          // round, or the session log's committed set (nothing observed).
+          'data-assembly-round':
+            notice !== null ? 'notice' : lastRound !== null ? 'last' : historyCommitted ? 'history' : 'none',
           'data-assembly-state':
             notice === null
-              ? 'none'
+              ? lastRound === null
+                ? 'none'
+                : String(lastRound.assemblyState)
               : notice.kind === 'first-assembly'
                 ? notice.assembly.assembled === true
                   ? 'assembled'
                   : 'empty'
                 : String(notice.assembly.state),
-          'data-delivery-state': notice === null ? 'none' : String(notice.delivery.state),
+          'data-delivery-state':
+            notice === null
+              ? lastRound === null
+                ? 'none'
+                : String(lastRound.deliveryState)
+              : String(notice.delivery.state),
           style: { ...cardStyle, display: 'flex', flexDirection: 'column', gap: 6 },
         },
         h(
@@ -6817,12 +7096,9 @@ window.__ModuleLoader__.load({
         !hasSession
           ? h('p', { 'data-assembly-note': 'no-session', style: noteStyle }, t('assemblyNoSession'))
           : null,
-        hasSession && ready && record === null
-          ? h('p', { 'data-assembly-note': 'no-record', style: noteStyle }, t('assemblyNoRecord'))
-          : null,
-        hasSession && record !== null && notice === null
-          ? h('p', { 'data-assembly-note': 'no-notice', style: noteStyle }, t('assemblyNoNotice'))
-          : null,
+        // g-100: no key node is not「暂无」. The aside states the latest round,
+        // or the session log's committed set, in one shared order.
+        renderAssemblyAside(t, { hasSession, ready, record, notice, lastRound, lastMeta, historyCommitted, committedCount, sep, noteStyle, lineStyle }),
         notice !== null
           ? h(
               'div',
@@ -9572,11 +9848,17 @@ window.__ModuleLoader__.load({
         if (read !== null && read.scope === scopeKey && read.reload === reload) return undefined;
         let cancelled = false;
         let timer = null;
+        // g-100: bounded follow-ups for the historical/restarted shape (no
+        // record, but committed sections in the session log).
+        let historyPolls = 0;
         const query = scopeKey === '' ? '' : `?session=${encodeURIComponent(scopeKey)}`;
-        // One read per mount/tab/scope change, plus a short follow-up **only**
-        // while the Host reports a notice whose delivery layer is still
-        // `waiting`: that verdict is settled by a session event which arrives
-        // after the assembly, so a single read may legitimately see it pending.
+        // One read per mount/tab/scope change, plus follow-ups in three cases:
+        //   - a notice whose delivery layer is still `waiting` (settled by a
+        //     session event that arrives after the assembly);
+        //   - the latest round still `waiting` (g-100: no key node, same reason);
+        //   - a historical/restarted conversation: nothing in memory yet, but the
+        //     session log has committed sections — read a bounded number of times
+        //     so the first message sent here becomes visible, then stop.
         // Nothing here writes to a session and nothing reaches the model.
         const run = async () => {
           const result = await requestJson(`${ASSEMBLY_STATUS_PATH}${query}`);
@@ -9596,17 +9878,11 @@ window.__ModuleLoader__.load({
             error: null,
             enabled: payload !== null && typeof payload === 'object' && payload.enabled === true,
           }));
-          const waiting =
-            payload !== null &&
-            typeof payload === 'object' &&
-            payload.record !== null &&
-            typeof payload.record === 'object' &&
-            payload.record.notice !== null &&
-            typeof payload.record.notice === 'object' &&
-            payload.record.notice.delivery !== null &&
-            typeof payload.record.notice.delivery === 'object' &&
-            payload.record.notice.delivery.state === 'waiting';
-          if (waiting) timer = setTimeout(run, ASSEMBLY_POLL_MS);
+          // g-100: the decision is a pure function (`04-helpers-a.js`), so the
+          // three follow-up reasons stay one code path the unit cases drive.
+          const plan = assemblyFollowUpPlanOf(payload, historyPolls, ASSEMBLY_HISTORY_POLL_LIMIT);
+          if (plan.countHistory) historyPolls += 1;
+          if (plan.follow) timer = setTimeout(run, ASSEMBLY_POLL_MS);
         };
         void run();
         return () => {
@@ -12296,6 +12572,7 @@ window.__ModuleLoader__.load({
       return notice;
     }
 
+
     /**
      * An opener the entry props themselves carry, if any — the first seat the
      * button tries.
@@ -12924,8 +13201,10 @@ window.__ModuleLoader__.load({
             : read.assembly === null
               ? { text: t('loadFailed'), tone: 'error' }
               : notice === null
-                ? { text: t('barSummaryNone'), tone: 'unknown' }
-                : {
+              ? // g-100: no key node is not「暂无」— a historical conversation
+                // still has a latest round or a committed set to state.
+                composerBarAsideValue(t, read.assembly)
+              : {
                     // g-086 R2: the cell is one line wide, so it says the two
                     // verdicts in two words; the full sentences move to the
                     // tooltip. The tone rule is unchanged (delivered ⇒ normal).
@@ -13654,7 +13933,27 @@ window.__ModuleLoader__.load({
     function composerBarAssemblyFactOf(payload) {
       if (payload === null || typeof payload !== 'object') return 'absent';
       const notice = composerBarNoticeOf(payload);
-      if (notice === null) return 'none';
+      if (notice === null) {
+        // g-100: no key node is not「no fact」. The signature must change when
+        // the latest round (or the session log's committed set) changes,
+        // otherwise the bar would keep rendering「暂无」for a conversation that
+        // just gained a verdict.
+        const last = lastRoundOf(payload);
+        if (last !== null) {
+          return {
+            kind: 'last',
+            assembled: last.assemblyState === 'assembled',
+            assemblyState: String(last.assemblyState),
+            deliveryState: String(last.deliveryState),
+            deliveryBasis: typeof last.deliveryBasis === 'string' ? last.deliveryBasis : null,
+            textMatched: last.textMatched === true ? true : last.textMatched === false ? false : null,
+            at: Number.isFinite(last.at) ? last.at : null,
+          };
+        }
+        const count = committedSectionCountOf(payload);
+        if (count !== null && count > 0) return { kind: 'history', sections: count };
+        return 'none';
+      }
       const assembly = notice.assembly !== null && typeof notice.assembly === 'object' ? notice.assembly : null;
       const delivery = notice.delivery !== null && typeof notice.delivery === 'object' ? notice.delivery : null;
       return {
@@ -15729,6 +16028,11 @@ window.__ModuleLoader__.load({
       assemblyNoSession: 'The Advanced tab\'s workspace selector has no session to name yet: open a session on the left, or have the host list the workspaces.',
       assemblyNoRecord: 'No assembly has been observed for the selected session yet; the result appears here after the next request.',
       assemblyNoNotice: 'The notice is on for the selected session, but no key node has been reached yet (the first assembly of a new conversation, or the next run after a prompt is saved).',
+      assemblyLastTitle: 'Latest round',
+      assemblyLastAssembled: 'This plugin\'s prompt section was assembled.',
+      assemblyLastEmpty: 'This plugin\'s prompt section was not assembled (the section is empty).',
+      assemblyLastBasis: ' (basis: {basis})',
+      assemblyHistoryCommitted: 'Historical session: {sections} section(s) committed (from the session log); delivery for this round was not observed.',
       assemblyKindFirst: 'First assembly of a new conversation',
       assemblyKindChange: 'Next run after a prompt was saved',
       assemblyLayerAssembly: 'Assembly layer',
@@ -16103,6 +16407,8 @@ window.__ModuleLoader__.load({
       barSummaryUnconfirmed: 'Assembled · unconfirmed',
       barSummaryNotAssembled: 'Not assembled',
       barSummaryNone: 'None yet',
+      barLastSummary: 'Latest round · {summary}',
+      barHistoryCommitted: 'History committed: {sections}',
       barUserLabel: 'User',
       barWorkspaceLabel: 'Workspace',
       barCoverageShort: 'Overrides {total} · missed {ineffective}',
@@ -16343,6 +16649,11 @@ window.__ModuleLoader__.load({
       assemblyNoSession: '詳細設定タブのワークスペース選択欄には、まだ名指せるセッションがありません。左側でセッションを開くか、ホストにワークスペースを一覧させてください。',
       assemblyNoRecord: '選択中のセッションについて、アセンブリはまだ観測されていません。次のリクエスト後にここへ結果が出ます。',
       assemblyNoNotice: '選択中のセッションでは通知がオンですが、キーノードにまだ達していません(新しい会話の最初のアセンブリ、またはプロンプト保存後の次の実行)。',
+      assemblyLastTitle: '最近のラウンド',
+      assemblyLastAssembled: 'このプラグインの Prompt セクションがアセンブルされました。',
+      assemblyLastEmpty: 'このプラグインの Prompt セクションはアセンブルされませんでした（セクションが空です）。',
+      assemblyLastBasis: '（基準: {basis}）',
+      assemblyHistoryCommitted: '履歴セッション：{sections} セクションをコミット済み（セッションログから）。今回のラウンドの配送は未観測です。',
       assemblyKindFirst: '新しい会話の最初のアセンブリ',
       assemblyKindChange: 'プロンプト保存後の次の実行',
       assemblyLayerAssembly: 'アセンブリレイヤー',
@@ -16717,6 +17028,8 @@ window.__ModuleLoader__.load({
       barSummaryUnconfirmed: '組み立て済み · 未確認',
       barSummaryNotAssembled: '未組み立て',
       barSummaryNone: 'まだなし',
+      barLastSummary: '最近のラウンド · {summary}',
+      barHistoryCommitted: '履歴コミット {sections}',
       barUserLabel: 'ユーザー',
       barWorkspaceLabel: 'ワークスペース',
       barCoverageShort: '上書き {total} · 未反映 {ineffective}',
@@ -16957,6 +17270,11 @@ window.__ModuleLoader__.load({
       assemblyNoSession: 'El selector de espacio de trabajo de la pestaña Avanzado aún no tiene una sesión que nombrar: abre una sesión a la izquierda o haz que el host liste los espacios de trabajo.',
       assemblyNoRecord: 'Aún no se ha observado ningún ensamblado para la sesión seleccionada; el resultado aparecerá aquí tras la siguiente solicitud.',
       assemblyNoNotice: 'El aviso está activado para la sesión seleccionada, pero aún no se ha alcanzado ningún nodo clave (el primer ensamblado de una conversación nueva o la siguiente ejecución tras guardar un prompt).',
+      assemblyLastTitle: 'Última ronda',
+      assemblyLastAssembled: 'Se ensambló la sección de prompt de este plugin.',
+      assemblyLastEmpty: 'No se ensambló la sección de prompt de este plugin (la sección está vacía).',
+      assemblyLastBasis: ' (basis: {basis})',
+      assemblyHistoryCommitted: 'Sesión histórica: {sections} sección(es) confirmadas (del registro de la sesión); la entrega de esta ronda no se observó.',
       assemblyKindFirst: 'Primer ensamblado de una conversación nueva',
       assemblyKindChange: 'Siguiente ejecución tras guardar un prompt',
       assemblyLayerAssembly: 'Capa de ensamblado',
@@ -17331,6 +17649,8 @@ window.__ModuleLoader__.load({
       barSummaryUnconfirmed: 'Ensamblado · sin confirmar',
       barSummaryNotAssembled: 'No ensamblado',
       barSummaryNone: 'Ninguno todavía',
+      barLastSummary: 'Última ronda · {summary}',
+      barHistoryCommitted: 'Historial confirmado: {sections}',
       barUserLabel: 'Usuario',
       barWorkspaceLabel: 'Espacio de trabajo',
       barCoverageShort: 'Sobrescrituras {total} · omitidas {ineffective}',
@@ -17571,6 +17891,11 @@ window.__ModuleLoader__.load({
       assemblyNoSession: 'Le sélecteur d\'espace de travail de l\'onglet Avancé n\'a pas encore de session : ouvrez une session à gauche, ou laissez l\'hôte lister les espaces de travail.',
       assemblyNoRecord: 'Aucun assemblage n\'a encore été observé pour la session sélectionnée ; le résultat apparaîtra ici après la prochaine requête.',
       assemblyNoNotice: 'L\'avis est activé pour la session sélectionnée, mais aucun nœud clé n\'a encore été atteint (premier assemblage d\'une nouvelle conversation, ou exécution suivante après l\'enregistrement d\'un prompt).',
+      assemblyLastTitle: 'Dernière exécution',
+      assemblyLastAssembled: 'La section de prompt de ce plugin a été assemblée.',
+      assemblyLastEmpty: 'La section de prompt de ce plugin n\'a pas été assemblée (la section est vide).',
+      assemblyLastBasis: ' (basis : {basis})',
+      assemblyHistoryCommitted: 'Session historique : {sections} section(s) validée(s) (depuis le journal de session) ; la livraison de cette exécution n\'a pas été observée.',
       assemblyKindFirst: 'Premier assemblage d\'une nouvelle conversation',
       assemblyKindChange: 'Exécution suivante après l\'enregistrement d\'un prompt',
       assemblyLayerAssembly: 'Couche d\'assemblage',
@@ -17945,6 +18270,8 @@ window.__ModuleLoader__.load({
       barSummaryUnconfirmed: 'Assemblé · non confirmé',
       barSummaryNotAssembled: 'Non assemblé',
       barSummaryNone: 'Aucun pour l\'instant',
+      barLastSummary: 'Dernière exécution · {summary}',
+      barHistoryCommitted: 'Historique validé : {sections}',
       barUserLabel: 'Utilisateur',
       barWorkspaceLabel: 'Espace de travail',
       barCoverageShort: 'Remplacements {total} · manqués {ineffective}',
@@ -18185,6 +18512,11 @@ window.__ModuleLoader__.load({
       assemblyNoSession: 'Die Arbeitsbereich-Auswahl im Tab „Erweitert“ hat noch keine Sitzung, die sie benennen könnte: öffne links eine Sitzung oder lass den Host die Arbeitsbereiche auflisten.',
       assemblyNoRecord: 'Für die ausgewählte Sitzung wurde noch keine Zusammenstellung beobachtet; das Ergebnis erscheint hier nach der nächsten Anfrage.',
       assemblyNoNotice: 'Der Hinweis ist für die ausgewählte Sitzung ein, aber es wurde noch kein Schlüsselknoten erreicht (die erste Zusammenstellung eines neuen Gesprächs oder der nächste Lauf, nachdem ein Prompt gespeichert wurde).',
+      assemblyLastTitle: 'Letzte Runde',
+      assemblyLastAssembled: 'Der Prompt-Abschnitt dieses Plugins wurde zusammengestellt.',
+      assemblyLastEmpty: 'Der Prompt-Abschnitt dieses Plugins wurde nicht zusammengestellt (der Abschnitt ist leer).',
+      assemblyLastBasis: ' (Basis: {basis})',
+      assemblyHistoryCommitted: 'Historische Sitzung: {sections} Abschnitt(e) übernommen (aus dem Sitzungsprotokoll); die Zustellung dieser Runde wurde nicht beobachtet.',
       assemblyKindFirst: 'Erste Zusammenstellung eines neuen Gesprächs',
       assemblyKindChange: 'Nächster Lauf, nachdem ein Prompt gespeichert wurde',
       assemblyLayerAssembly: 'Zusammenstellungs-Ebene',
@@ -18559,6 +18891,8 @@ window.__ModuleLoader__.load({
       barSummaryUnconfirmed: 'Zusammengestellt · unbestätigt',
       barSummaryNotAssembled: 'Nicht zusammengestellt',
       barSummaryNone: 'Noch keine',
+      barLastSummary: 'Letzte Runde · {summary}',
+      barHistoryCommitted: 'Verlauf übernommen: {sections}',
       barUserLabel: 'Benutzer',
       barWorkspaceLabel: 'Arbeitsbereich',
       barCoverageShort: 'Überschreibungen {total} · verfehlt {ineffective}',
@@ -18799,6 +19133,11 @@ window.__ModuleLoader__.load({
       assemblyNoSession: 'Выбору рабочей области на вкладке «Дополнительно» пока нечего назвать: откройте сеанс слева или пусть хост перечислит рабочие области.',
       assemblyNoRecord: 'Для выбранного сеанса сборка ещё не наблюдалась; результат появится здесь после следующего запроса.',
       assemblyNoNotice: 'Уведомление для выбранного сеанса включено, но ключевой узел ещё не достигнут (первая сборка нового диалога или следующий запуск после сохранения промпта).',
+      assemblyLastTitle: 'Последний раунд',
+      assemblyLastAssembled: 'Раздел промпта этого плагина был собран.',
+      assemblyLastEmpty: 'Раздел промпта этого плагина не был собран (раздел пуст).',
+      assemblyLastBasis: ' (basis: {basis})',
+      assemblyHistoryCommitted: 'Исторический сеанс: разделов зафиксировано: {sections} (из журнала сеанса); доставка этого раунда не наблюдалась.',
       assemblyKindFirst: 'Первая сборка нового диалога',
       assemblyKindChange: 'Следующий запуск после сохранения промпта',
       assemblyLayerAssembly: 'Слой сборки',
@@ -19173,6 +19512,8 @@ window.__ModuleLoader__.load({
       barSummaryUnconfirmed: 'Собрано · не подтверждено',
       barSummaryNotAssembled: 'Не собрано',
       barSummaryNone: 'Пока нет',
+      barLastSummary: 'Последний раунд · {summary}',
+      barHistoryCommitted: 'В истории: {sections}',
       barUserLabel: 'Пользователь',
       barWorkspaceLabel: 'Рабочая область',
       barCoverageShort: 'Переопределений {total} · не сработало {ineffective}',
@@ -19413,6 +19754,11 @@ window.__ModuleLoader__.load({
       assemblyNoSession: 'O seletor de área de trabalho da aba Avançado ainda não tem sessão para indicar: abra uma sessão à esquerda ou faça o host listar as áreas de trabalho.',
       assemblyNoRecord: 'Nenhuma montagem foi observada ainda para a sessão selecionada; o resultado aparece aqui após a próxima solicitação.',
       assemblyNoNotice: 'O aviso está ativado para a sessão selecionada, mas nenhum nó-chave foi atingido ainda (a primeira montagem de uma nova conversa, ou a próxima execução depois que um prompt é salvo).',
+      assemblyLastTitle: 'Última rodada',
+      assemblyLastAssembled: 'A seção de prompt deste plugin foi montada.',
+      assemblyLastEmpty: 'A seção de prompt deste plugin não foi montada (a seção está vazia).',
+      assemblyLastBasis: ' (basis: {basis})',
+      assemblyHistoryCommitted: 'Sessão histórica: {sections} seção(ões) confirmada(s) (do log da sessão); a entrega desta rodada não foi observada.',
       assemblyKindFirst: 'Primeira montagem de uma nova conversa',
       assemblyKindChange: 'Próxima execução depois de salvar um prompt',
       assemblyLayerAssembly: 'Camada de montagem',
@@ -19787,6 +20133,8 @@ window.__ModuleLoader__.load({
       barSummaryUnconfirmed: 'Montado · não confirmado',
       barSummaryNotAssembled: 'Não montado',
       barSummaryNone: 'Nada ainda',
+      barLastSummary: 'Última rodada · {summary}',
+      barHistoryCommitted: 'Histórico confirmado: {sections}',
       barUserLabel: 'Usuário',
       barWorkspaceLabel: 'Área de trabalho',
       barCoverageShort: 'Substituições {total} · não aplicadas {ineffective}',

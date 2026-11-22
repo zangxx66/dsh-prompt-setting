@@ -581,6 +581,18 @@
      */
     const ASSEMBLY_POLL_MS = 2500;
     /**
+     * g-100: how many follow-up reads the「高级」block makes while it has **no
+     * record at all** but the session log already carries committed sections.
+     *
+     * That shape is a historical conversation, or one reopened after a Host
+     * restart: nothing is in memory, yet the session's own `system/message`
+     * records are already folded. The block keeps reading for a bounded window so
+     * a message sent from this conversation becomes visible without the user
+     * having to switch tabs (2.5 s × 8 = 20 s), and then stops — a settings panel
+     * must not poll forever for a conversation that stays quiet.
+     */
+    const ASSEMBLY_HISTORY_POLL_LIMIT = 8;
+    /**
      * g-062 (Revision 46): the toaster's own cadence.
      *
      * The **primary** trigger is an event the client really has — a change in the

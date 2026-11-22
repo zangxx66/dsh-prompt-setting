@@ -82,7 +82,7 @@ import {
   createAssemblyWatch,
   sectionTextOf,
 } from './core/assembly-watch.js';
-import { foldSystemMessages } from './core/committed.js';
+import { committedTextOf, foldSystemMessages } from './core/committed.js';
 import { EXPERIMENTS } from './core/experiments.js';
 import {
   INSTALL_REQUEST_LIMIT,
@@ -3393,15 +3393,25 @@ function mount(ctx, config, cleanups) {
     const rawSince = url.searchParams.get('since');
     const since =
       typeof rawSince === 'string' && /^[0-9]{1,15}$/.test(rawSince.trim()) ? Number(rawSince.trim()) : null;
+    // g-100: the authoritative committed fold is read once and handed to the
+    // watch so a **historical** conversation — one this mount never observed
+    // (created before the plugin was mounted, or reopened after a Host restart)
+    // — can still state its latest round when that round committed no message.
+    // The fold is a read of the session log; nothing here writes anything, and
+    // the watch settles only the returned copy (its record keeps `waiting`, so a
+    // later event still owns the real verdict).
+    const committed = sessionId === null ? null : committedViewFor(sessionId);
+    const committedText =
+      committed !== null && committed.available === true ? committedTextOf(committed, CUSTOM_SECTION_NAME) : null;
     sendJson(res, 200, {
       ok: true,
       enabled: assemblyNoticeEnabled(),
       session: sessionId,
-      record: sessionId === null ? null : assemblyWatch.status(sessionId),
+      record: sessionId === null ? null : assemblyWatch.status(sessionId, { committedText }),
       // The authoritative committed fold for the selected session, from the same
       // source the snapshot uses. `record.committed` is the mount's own observed
       // subset (it may predate this mount); this one is the whole log.
-      committed: sessionId === null ? null : committedViewFor(sessionId),
+      committed,
       counts: assemblyWatch.stats(),
       notifications: assemblyWatch.pendingNotices(since),
       basis: {

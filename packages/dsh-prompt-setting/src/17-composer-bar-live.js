@@ -452,7 +452,27 @@
     function composerBarAssemblyFactOf(payload) {
       if (payload === null || typeof payload !== 'object') return 'absent';
       const notice = composerBarNoticeOf(payload);
-      if (notice === null) return 'none';
+      if (notice === null) {
+        // g-100: no key node is not「no fact」. The signature must change when
+        // the latest round (or the session log's committed set) changes,
+        // otherwise the bar would keep rendering「暂无」for a conversation that
+        // just gained a verdict.
+        const last = lastRoundOf(payload);
+        if (last !== null) {
+          return {
+            kind: 'last',
+            assembled: last.assemblyState === 'assembled',
+            assemblyState: String(last.assemblyState),
+            deliveryState: String(last.deliveryState),
+            deliveryBasis: typeof last.deliveryBasis === 'string' ? last.deliveryBasis : null,
+            textMatched: last.textMatched === true ? true : last.textMatched === false ? false : null,
+            at: Number.isFinite(last.at) ? last.at : null,
+          };
+        }
+        const count = committedSectionCountOf(payload);
+        if (count !== null && count > 0) return { kind: 'history', sections: count };
+        return 'none';
+      }
       const assembly = notice.assembly !== null && typeof notice.assembly === 'object' ? notice.assembly : null;
       const delivery = notice.delivery !== null && typeof notice.delivery === 'object' ? notice.delivery : null;
       return {

@@ -160,8 +160,13 @@ const ERROR_KEY_COUNT = 51;
  * plus the verdict sentences), so the count is 559 main keys / 610 total. To make
  * room inside the 1200-line segment budget, the generator's stale five-line
  * header comment was compressed to one line (the facts live in CONTRACT §14.5).
+ *
+ * g-100 added 7 keys for the latest-round / historical-session surfaces
+ * (`assemblyLastTitle`, `assemblyLastAssembled`, `assemblyLastEmpty`,
+ * `assemblyLastBasis`, `assemblyHistoryCommitted`, `barLastSummary`,
+ * `barHistoryCommitted`), so the baseline is now 566 main keys / 617 total.
  */
-const MAIN_KEY_COUNT = 559;
+const MAIN_KEY_COUNT = 566;
 /** The full key count both files must hold, in the same order. */
 const TOTAL_KEY_COUNT = MAIN_KEY_COUNT + ERROR_KEY_COUNT;
 
@@ -169,7 +174,7 @@ test('locale: both JSON files are valid, key-aligned dictionaries', () => {
   const { dictionaries, keys } = readDictionaries(packageRoot);
   assert.deepEqual(Object.keys(dictionaries), Object.keys(LOCALES));
   assert.equal(keys.length, TOTAL_KEY_COUNT);
-  assert.equal(keys.length, 610);
+  assert.equal(keys.length, 617);
   for (const name of Object.keys(LOCALES)) {
     const dict = dictionaries[name];
     assert.equal(Object.keys(dict).length, TOTAL_KEY_COUNT, `${name}: ${TOTAL_KEY_COUNT} keys`);
@@ -183,7 +188,7 @@ test('locale: both JSON files are valid, key-aligned dictionaries', () => {
 test('locale: every dictionary carries the plugin-page meta block (0.2.2)', () => {
   // The settings → Plugins page reads `meta.title` / `meta.description` from
   // each locale file directly (dsh-app-boot's `readPluginMeta`); these fields are
-  // display metadata, not dictionary entries, so they must not disturb the 610.
+  // display metadata, not dictionary entries, so they must not disturb the 617.
   for (const name of Object.keys(LOCALES)) {
     const meta = readLocaleMeta(packageRoot, name);
     assert.ok(meta, `${name}.json: a meta block`);
@@ -212,7 +217,7 @@ test('locale: a malformed meta block is rejected, not silently dropped (negative
   }
 });
 
-test('locale: the 610 keys split into 559 main entries and 51 error codes', () => {
+test('locale: the 617 keys split into 566 main entries and 51 error codes', () => {
   const { dictionaries, keys } = readDictionaries(packageRoot);
   const errorKeys = keys.filter((key) => key.startsWith('error.'));
   assert.equal(errorKeys.length, ERROR_KEY_COUNT);
@@ -502,13 +507,13 @@ test('locale: adding a key to the JSON still lets --write locate the segment', (
 test('locale: a batch of +80 keys still lets --write locate the segment (U1)', () => {
   // 返工 U1：用 max 作分母时，纯加 N 键的得分是 S/(S+N)，带基线键数时 +66 就掉到 90% 以下
   // ⇒ --write 报「真源缺失」，而基线在同样副本里 exit 0（行为回归）。改用 min 分母后，
-  // 纯加键恒为 100%。这里用评审实测的 +80 键钉住它（0.3.0 起基线是 610 键）。
+  // 纯加键恒为 100%。这里用评审实测的 +80 键钉住它（g-100 起基线是 617 键）。
   const root = throwawayPackage();
   try {
     appendProbeKeys(root, 80);
     const write = run(root, 'scripts/locale-pack.mjs', '--write');
     assert.equal(write.status, 0, `加 80 键后的 --write 必须仍能定位真源\n${write.stdout}\n${write.stderr}`);
-    assert.match(write.stdout, /690 键\/语言/, '--write 要按 610+80=690 键写');
+    assert.match(write.stdout, /697 键\/语言/, '--write 要按 617+80=697 键写');
     const segmentText = readdirSync(join(root, CLIENT_SRC_DIR))
       .filter((name) => /-locale[.-]/.test(name))
       .map((name) => readFileSync(join(root, CLIENT_SRC_DIR, name), 'utf8'))

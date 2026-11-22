@@ -11477,3 +11477,66 @@ scrim 与面板都显式 `pointerEvents: 'auto'`。**不**做 DOM 增强、**不
   **没有**改负责人 `~/.dsh/profiles/web`。真机结果与遗留风险见交付回报。
 - 未验证：npm 发布 / tag / push（人工 gate）；真实 `~/.dsh` profile 的 bundle 行恢复（负责人动作）；
   真机上的「面板目视」证据若本轮环境不允许起服务，则在回报中明确标注未完成，不写成已完成。
+
+## 178. g-100 返工：历史会话与重启后的装配状态可见（2026-11-23，基线 `1a89e37`，隔离工作树 `g-100-att-02`）
+
+### 一、现象与根因
+
+负责人真机：**历史会话**（插件挂载前已存在）的输入框上方状态栏与「设置页 → 高级 → 装配状态提示」显示
+「暂无」；即使在该会话发消息、交付已发生也不更新。重启 `dsh` 服务后同样「暂无」。
+
+根因是状态栏只读 `record.notice`：`notice` 仅由 `first-assembly` / `after-save` 两类关键节点产生，历史
+会话两者都不触发，于是 `notice` 恒为 null；而 `record.lastAssembly` 当时只有 `{at,digest,length,configured}`，
+没有装配/交付 verdict，客户端即使读到也无法渲染。会话日志里的 committed（`system/message` 折叠）一直
+存在，但没有任何界面消费者。
+
+### 二、改动（单一优先级链，两个界面共用一套函数）
+
+1. **host `core/assembly-watch.js`**：`record.lastAssembly` 扩展为
+   `{at,digest,length,configured,assemblyState,deliveryState,deliveryBasis,textMatched,name,turn,step,surfaceOp}`。
+   每次 `observeAssembly` 写入（含「无变化」轮次）；由该 step 自己的 `system/message` 或 `step/end` 结算：
+   committed 文本 digest 匹配 ⇒ `delivered`（本步无消息时 `basis:'committed'`；事件确实携带本段时
+   `basis:'system-message'`），已知不匹配才 `unconfirmed`，看不到 committed 则保持 `waiting` 不猜。
+   下一次 `agent/pre-step` 同时给上一轮补 tag / 兜底结算。
+2. **纯读兜底**：`status(sessionId, {committedText})` 仅在返回的**副本**上结算仍 `waiting` 的最近一轮——
+   历史/重启会话的第一轮无变化、不会产生 `system/message`，本 mount 的 fold 无从判断，而路由每次都会把
+   会话日志折叠成 `committed`，把该段文本传进来即可判定。record 保持 `waiting`，后续事件仍拥有真实结论。
+3. **`index.js`**：`GET /assembly-status` 先 `committedViewFor` 再 `status(..., {committedText})`，仍是纯读，
+   不新增每次读盘/每次装配的 IO（committed 折叠本来就在这次请求内做）。
+4. **客户端**（`src/04-helpers-a.js` 共享、`src/10` 设置页、`src/16` 状态栏、`src/17` 签名）：优先级
+   `notice → record.lastAssembly → committed.sections.length > 0 → 旧空态`。状态栏一格显示
+   「最近一轮 · <短词>」，tooltip 给出两层完整句与 basis；「高级」块新增
+   `data-region="assembly-last-round"`，历史/重启句为 `data-assembly-note="history-committed"`。
+   同一套判断函数被两处调用，避免两套措辞。
+5. **设置页刷新**：高级块的 follow-up 读从「仅 notice waiting」扩为三种（notice waiting / 最近一轮
+   waiting / 历史态），历史态最多 8 次 × 2.5 s ≈ 20 s 后停止，避免对安静会话无限轮询；发消息后下一次
+   读即进入实时观察。状态栏沿用 g-089 的 session-status tick + 20 s 兜底。
+6. **locale**：新增 7 键（`assemblyLastTitle` / `assemblyLastAssembled` / `assemblyLastEmpty` /
+   `assemblyLastBasis` / `assemblyHistoryCommitted` / `barLastSummary` / `barHistoryCommitted`），8 语言
+   同步，617 键/语言；`test/locale.test.mjs` 的基准数与 `ja` 的「必须含日文」门禁同步更新（`ja` 用
+   「（基準: …）」）。
+
+### 三、不持久化（负责人明确选择）
+
+只用**会话日志恢复「已提交」**，不新增任何磁盘持久化：不写观察记录、不新增状态文件，`assembly-status`
+读多少次都不产生写。重启后 `record` 为 null 是预期行为；页面显示「历史已提交 N 段（来自会话日志）；
+本轮送达未观察」，**禁止**伪装成实时观察。`route.test.mjs` 新增用例断言连续两次读取 payload 完全相同、
+且临时 `home` 目录的文件集合不变。
+
+### 四、验证
+
+- `test/assembly-watch.test.mjs` +5：历史会话最近一轮 + committed 兜底（且读不改 record）、未变化轮次
+  `delivered`/`basis:'committed'` 且 notice 数不变、变化轮次 `system-message`、空段不造假、三态与纯读。
+- `test/route.test.mjs` +2：重启 mount（record null + committed）→ 发一条消息（无 `system/message`）后
+  返回最近一轮 `delivered`/`committed`；纯读无写盘。
+- `test/client.test.mjs` +2：高级块三态与「notice 优先」、状态栏最近一轮/历史已提交/暂无。
+- `node --test test/*.test.mjs`：全量 0 fail；`node scripts/verify.mjs`：6 步 0 失败。
+- 真机：临时 `DSH_HOME` + `--port 3199` 验证挂载与路由；重启场景与 UI 目视证据见交付回报（若本轮环境
+  不允许起服务/无浏览器自动化，如实标注未完成）。
+
+### 五、残余与未验证
+
+- 「最近一轮」是**本 mount** 的观察：重启后未发消息前不存在最近一轮，页面只能显示会话日志的已提交段，
+  这是设计选择，不是缺陷。
+- 交付层仍不声称 HTTP 请求真的发出（与 §21 既有口径一致）。
+- 空插件段（未配置 Prompt）的轮次保持 `waiting`，界面显示未装配，不伪造 delivered。

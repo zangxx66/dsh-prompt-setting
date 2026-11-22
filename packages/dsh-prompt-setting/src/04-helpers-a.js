@@ -641,6 +641,243 @@
     }
 
     /**
+     * The latest round's observation (g-100), or `null` when this page has none.
+     *
+     * Since g-100 the host keeps one **latest round** per session outside the
+     * notice chain: a historical conversation — one this plugin never saw born,
+     * or one reopened after a Host restart — has no notice at all, yet its
+     * assemblies keep happening. The shape is the host's `record.lastAssembly`
+     * with `assemblyState` / `deliveryState` / `deliveryBasis` / `textMatched` /
+     * `name` on top of the old `{at,digest,length,configured}` fields; a Host
+     * that only answers the old shape yields `null` here, and the block keeps
+     * its previous empty-state sentence.
+     * @param payload - a `GET /prompt-setting/assembly-status` payload, or null.
+     * @returns the latest round, or null.
+     */
+    function lastRoundOf(payload) {
+      if (payload === null || typeof payload !== 'object') return null;
+      const record = payload.record;
+      if (record === null || typeof record !== 'object') return null;
+      const last = record.lastAssembly;
+      if (last === null || typeof last !== 'object') return null;
+      if (typeof last.assemblyState !== 'string' || typeof last.deliveryState !== 'string') return null;
+      return last;
+    }
+
+    /**
+     * How many sections the **session log** has committed for this session, or
+     * `null` when the authoritative fold is unavailable.
+     *
+     * This is the fact that survives a Host restart: the watch lives in memory
+     * and starts empty, while `committed` is folded from the session's own
+     * `system/message` records on every read. A page holding a committed set
+     * must never say「暂无」merely because nothing has been observed yet — the
+     * sentence that renders it states「来自会话日志」and「本轮送达未观察」, so the
+     * datum is never passed off as a live observation.
+     * @param payload - a `GET /prompt-setting/assembly-status` payload, or null.
+     * @returns the committed section count, or null.
+     */
+    function committedSectionCountOf(payload) {
+      if (payload === null || typeof payload !== 'object') return null;
+      const committed = payload.committed;
+      if (committed === null || typeof committed !== 'object' || committed.available !== true) return null;
+      const sections = Array.isArray(committed.sections) ? committed.sections : [];
+      return sections.length;
+    }
+
+    /**
+     * The latest round's assembly verdict, in the page's own words.
+     *
+     * Unlike a notice's verdict this is not a "was the change read" question:
+     * a round always reports whether this plugin's section made it into the
+     * assembly at all.
+     * @param t - the bound translator.
+     * @param last - one latest-round observation.
+     * @returns the localized verdict.
+     */
+    function lastRoundAssemblyVerdictOf(t, last) {
+      return t(last.assemblyState === 'assembled' ? 'assemblyLastAssembled' : 'assemblyLastEmpty');
+    }
+
+    /**
+     * The latest round's delivery verdict, with its basis stated.
+     *
+     * `delivered` with `basis: 'committed'` is the unchanged-round case: the
+     * step committed no `system/message` and the committed text already matched.
+     * `delivered` with `basis: 'system-message'` is a delta that carried this
+     * section.
+     * @param t - the bound translator.
+     * @param last - one latest-round observation.
+     * @returns the localized verdict.
+     */
+    function lastRoundDeliveryVerdictOf(t, last) {
+      if (last.deliveryState === 'delivered') {
+        const basis = typeof last.deliveryBasis === 'string' ? last.deliveryBasis : 'committed';
+        return basis === 'system-message'
+          ? fmt(t('assemblyDeliveryDelivered'), {
+              op: t(last.surfaceOp === 'replace' ? 'assemblyOpReplace' : 'assemblyOpAppend'),
+            })
+          : t('assemblyDeliveryBasisCommitted');
+      }
+      return last.deliveryState === 'waiting' ? t('assemblyDeliveryWaiting') : t('assemblyDeliveryUnconfirmed');
+    }
+
+    /**
+     * g-100: what the assembly cell prints when there is no key-node notice.
+     *
+     * Two facts can be shown instead of the old「暂无」, in this order:
+     *   - **the latest round** (`record.lastAssembly` with verdicts) — a
+     *     conversation can have assemblies without ever reaching a key node
+     *     (a historical session, or one reopened after a Host restart);
+     *   - **the session log's committed set** (`committed.sections` non-empty)
+     *     — when this mount has observed nothing at all, the session itself
+     *     still knows what it carries, and the cell says so with its source.
+     *
+     * Only when neither exists does the cell keep the old「暂无」. The same
+     * order and the same sentences are used by the「高级」block — the bar must
+     * never disagree with the page it summarizes.
+     * @param t - the bound translator.
+     * @param payload - a `GET /prompt-setting/assembly-status` payload, or null.
+     * @returns `{text, tone, title?}`.
+     */
+    function composerBarAsideValue(t, payload) {
+      const last = lastRoundOf(payload);
+      if (last !== null) {
+        const assembled = last.assemblyState === 'assembled';
+        const delivered = last.deliveryState === 'delivered';
+        const summary = assembled
+          ? delivered
+            ? t('barSummaryDelivered')
+            : t('barSummaryUnconfirmed')
+          : t('barSummaryNotAssembled');
+        const basis = typeof last.deliveryBasis === 'string' ? fmt(t('assemblyLastBasis'), { basis: last.deliveryBasis }) : '';
+        return {
+          text: fmt(t('barLastSummary'), { summary }),
+          tone: assembled && delivered ? 'normal' : 'warn',
+          title: [
+            t('assemblyLastTitle'),
+            `${t('assemblyLayerAssembly')}${t('assemblyLayerSep')}${lastRoundAssemblyVerdictOf(t, last)}`,
+            `${t('assemblyLayerDelivery')}${t('assemblyLayerSep')}${lastRoundDeliveryVerdictOf(t, last)}${basis}`,
+          ].join(' · '),
+        };
+      }
+      const count = committedSectionCountOf(payload);
+      if (count !== null && count > 0) {
+        return {
+          text: fmt(t('barHistoryCommitted'), { sections: String(count) }),
+          tone: 'unknown',
+          title: fmt(t('assemblyHistoryCommitted'), { sections: String(count) }),
+        };
+      }
+      return { text: t('barSummaryNone'), tone: 'unknown' };
+    }
+
+    /**
+     * g-100: whether the「高级」block should read `/assembly-status` once more,
+     * and whether that read advances the bounded historical window.
+     *
+     * Three reasons, and only three (the page must not poll a quiet
+     * conversation forever):
+     *   - a key-node notice whose delivery is still `waiting` (settled by a
+     *     session event that arrives after the assembly);
+     *   - the latest round still `waiting` (g-100: no key node, same reason);
+     *   - a historical/restarted conversation — `record === null` while the
+     *     **session log** already folds to committed sections. A fixed number of
+     *     follow-ups (2.5 s each) is what lets the first message sent from that
+     *     conversation become visible without a tab switch; after the cap the
+     *     window closes and the next tab switch/reload opens a fresh one.
+     * @param payload - a `GET /prompt-setting/assembly-status` payload, or null.
+     * @param historyPolls - follow-up reads already made for the historical shape.
+     * @param historyLimit - the cap of that window.
+     * @returns `{follow, countHistory}` — `follow` schedules one more read,
+     *   `countHistory` says this one belongs to the historical window.
+     */
+    function assemblyFollowUpPlanOf(payload, historyPolls, historyLimit) {
+      const record =
+        payload !== null && typeof payload === 'object' && payload.record !== null && typeof payload.record === 'object'
+          ? payload.record
+          : null;
+      const noticeWaiting =
+        record !== null &&
+        record.notice !== null &&
+        typeof record.notice === 'object' &&
+        record.notice.delivery !== null &&
+        typeof record.notice.delivery === 'object' &&
+        record.notice.delivery.state === 'waiting';
+      const lastWaiting =
+        record !== null &&
+        record.lastAssembly !== null &&
+        typeof record.lastAssembly === 'object' &&
+        record.lastAssembly.deliveryState === 'waiting';
+      const count = committedSectionCountOf(payload);
+      const historyOnly = record === null && count !== null && count > 0;
+      const countHistory = historyOnly && historyPolls < historyLimit;
+      return { follow: noticeWaiting || lastWaiting || countHistory, countHistory };
+    }
+
+    /**
+     * g-100: the「高级」assembly block's non-notice lines — the same order the
+     * composer bar uses, so the two surfaces can never disagree.
+     *
+     * Order (and why):
+     *   1. the **session log's committed set** (`historyCommitted`) when nothing
+     *      is in memory — a historical conversation, or one reopened after a Host
+     *      restart. It says「来自会话日志」so it is never mistaken for a live
+     *      observation;
+     *   2. `no-record` when there is neither a record nor a committed set;
+     *   3. nothing when a key-node notice exists (the callers renders it);
+     *   4. the **latest round** when no notice exists but the watch has one;
+     *   5. `no-notice` only for a record that has no latest round at all (an
+     *      older Host whose watch predates the latest-round fields).
+     * @param t - the bound translator.
+     * @param state - the page's own facts (see the call site).
+     * @returns the element, or null.
+     */
+    function renderAssemblyAside(t, state) {
+      const hasSession = state.hasSession === true;
+      const ready = state.ready === true;
+      if (!hasSession || !ready) return null;
+      if (state.historyCommitted === true) {
+        return h(
+          'p',
+          { 'data-assembly-note': 'history-committed', style: state.noteStyle },
+          fmt(t('assemblyHistoryCommitted'), { sections: String(state.committedCount) }),
+        );
+      }
+      if (state.record === null) {
+        return h('p', { 'data-assembly-note': 'no-record', style: state.noteStyle }, t('assemblyNoRecord'));
+      }
+      if (state.notice !== null) return null;
+      const last = state.lastRound;
+      if (last !== null) {
+        const basisNote =
+          typeof last.deliveryBasis === 'string' ? fmt(t('assemblyLastBasis'), { basis: last.deliveryBasis }) : '';
+        return h(
+          'div',
+          { 'data-region': 'assembly-last-round', style: { display: 'flex', flexDirection: 'column', gap: 4 } },
+          h(
+            'p',
+            { style: { margin: 0, fontWeight: 600 } },
+            state.lastMeta === null || state.lastMeta === undefined
+              ? t('assemblyLastTitle')
+              : `${t('assemblyLastTitle')} · ${state.lastMeta}`,
+          ),
+          h(
+            'p',
+            { 'data-assembly-layer': String(last.assemblyState), style: state.lineStyle },
+            `${t('assemblyLayerAssembly')}${state.sep}${lastRoundAssemblyVerdictOf(t, last)}`,
+          ),
+          h(
+            'p',
+            { 'data-delivery-layer': String(last.deliveryState), style: state.lineStyle },
+            `${t('assemblyLayerDelivery')}${state.sep}${lastRoundDeliveryVerdictOf(t, last)}${basisNote}`,
+          ),
+        );
+      }
+      return h('p', { 'data-assembly-note': 'no-notice', style: state.noteStyle }, t('assemblyNoNotice'));
+    }
+
+    /**
      * The three-state `frozenScope` presentation (CONTRACT.md §2.4, §7.2).
      *
      * - `frozenScope: "session"` → `frozen` describes the selected session;

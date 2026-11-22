@@ -54,6 +54,13 @@ and route-auth contract. Single code path; 0.2.1/0.2.2 are not supported.**
   `system/message`（seq / turn / step / surfaceOp / reset / complete / 每个来源的 contentIndex /
   replacement / retirement 通知 / 正文）。原 effective 分段清单不变。 / The inspector adds committed,
   contexts and cumulative system/message blocks.
+- **历史会话 / 重启后的装配状态（g-100 返工）**：`assembly-status` 的 `record.lastAssembly` 扩展为
+  最近一轮的装配 + 交付结论（`assemblyState` / `deliveryState` / `deliveryBasis` / `textMatched` /
+  `name` / `turn` / `step` / `surfaceOp`）；输入框状态栏与「高级」提示按
+  `notice → 最近一轮 → 会话日志已提交 N 段` 的优先级显示，历史会话（插件挂载前已存在）与重启后的会话
+  不再只显示「暂无」；观察仍只存内存、不写盘，重启后的「历史已提交 N 段（来自会话日志）；本轮送达未
+  观察」明确标注来源。toast / notice 语义不变。 / Latest-round visibility for historical and restarted
+  conversations; no observation is persisted.
 - **测试**：五类事件序列（首次/变化/不变/退役/重建）、hide、order JSON 往返、frozen(complete)、
   多 complete、fence 拒绝路径、committed/contexts 面板与 host 快照双视图。 / Tests for the five
   admission sequences and every changed decision.

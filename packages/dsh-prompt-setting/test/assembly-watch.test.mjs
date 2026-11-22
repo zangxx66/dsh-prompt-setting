@@ -1048,3 +1048,100 @@ test('assembly-watch 0.2.3: a compaction event reaches record.committed.needsReb
   });
   assert.equal(watch.status('s1').committed.needsRebuild, false);
 });
+
+// ---------------------------------------------------------------------------
+// g-100: the latest round, and the historical/restarted conversation.
+//
+// A notice exists only at a key node, so a conversation this mount never saw
+// born had nothing to render even though assemblies kept happening. The watch
+// now keeps one latest round per session. These cases pin the three states a
+// page can be in — a notice, a latest round, or nothing at all — plus the
+// read-only promise and the unchanged notice semantics.
+// ---------------------------------------------------------------------------
+
+test('assembly-watch g-100: a historical conversation reports its latest round, and the session log supplies the verdict', () => {
+  const watch = createAssemblyWatch({ now: () => 0, sectionName: 'prompt-setting:custom-prompt' });
+  // Nothing has been observed: this is a conversation created before the plugin
+  // was mounted (or one reopened after a Host restart).
+  assert.equal(watch.status('s1'), null, 'no record yet — the page says "暂无" only with this and no committed set');
+
+  // The first message is sent from that conversation. Its prompt is already
+  // committed in the session log, so the Host commits NO system/message.
+  watch.observeAssembly({ sessionId: 's1', configuredText: 'MINE', segmentText: 'MINE', at: 1 });
+  watch.observePreStep({ sessionId: 's1', turn: 1, step: 1 });
+  watch.observeSessionEvent({ sessionId: 's1', event: { type: 'step/end', seq: 2, time: 0, data: { turn: 1, step: 1 } }, at: 2 });
+
+  const view = watch.status('s1');
+  assert.equal(view.notice, null, 'a historical conversation has no key node');
+  assert.equal(view.lastAssembly.assemblyState, 'assembled');
+  assert.equal(view.lastAssembly.name, 'prompt-setting:custom-prompt');
+  assert.equal(view.lastAssembly.turn, 1);
+  assert.equal(view.lastAssembly.step, 1);
+  assert.equal(view.lastAssembly.deliveryState, 'waiting', 'the mount observed no projection at all');
+
+  // The route folds the session log and hands the one section in; the returned
+  // copy carries the verdict.
+  const settled = watch.status('s1', { committedText: 'MINE' });
+  assert.equal(settled.lastAssembly.deliveryState, 'delivered');
+  assert.equal(settled.lastAssembly.deliveryBasis, 'committed');
+  assert.equal(settled.lastAssembly.textMatched, true);
+  // ...and the record itself is untouched: a later event still owns the verdict.
+  assert.equal(watch.status('s1').lastAssembly.deliveryState, 'waiting', 'a read never rewrites the record');
+});
+
+test('assembly-watch g-100: an unchanged round is delivered from committed, and the notice count does not move', () => {
+  const watch = createAssemblyWatch({ now: () => 0, sectionName: 'prompt-setting:custom-prompt' });
+  establish(watch, 's1', 'A');
+  watch.observeSessionEvent({ sessionId: 's1', event: systemEvent({ text: 'A', turn: 1, step: 1, seq: 2 }), at: 1 });
+  const noticesBefore = watch.status('s1').notices.length;
+
+  // Second round, same text: no system/message, no notice, but a verdict.
+  watch.observeAssembly({ sessionId: 's1', configuredText: 'A', segmentText: 'A', at: 2 });
+  watch.observePreStep({ sessionId: 's1', turn: 2, step: 1 });
+  watch.observeSessionEvent({ sessionId: 's1', event: { type: 'step/end', seq: 5, time: 0, data: { turn: 2, step: 1 } }, at: 3 });
+
+  const last = watch.status('s1').lastAssembly;
+  assert.equal(last.deliveryState, 'delivered');
+  assert.equal(last.deliveryBasis, 'committed');
+  assert.equal(last.textMatched, true);
+  assert.equal(watch.status('s1').notices.length, noticesBefore, 'the latest round adds no notice');
+});
+
+test('assembly-watch g-100: a changed round is delivered by its own system/message', () => {
+  const watch = createAssemblyWatch({ now: () => 0, sectionName: 'prompt-setting:custom-prompt' });
+  establish(watch, 's1', 'A');
+  watch.observeSessionEvent({ sessionId: 's1', event: systemEvent({ text: 'A', turn: 1, step: 1, seq: 2 }), at: 1 });
+  watch.markPromptWrite({ session: 's1', layer: 'user', action: 'replace', text: 'NEW', at: 2 });
+  watch.observeAssembly({ sessionId: 's1', configuredText: 'NEW', segmentText: 'NEW', at: 2 });
+  watch.observePreStep({ sessionId: 's1', turn: 2, step: 1 });
+  watch.observeSessionEvent({
+    sessionId: 's1',
+    event: systemEvent({ text: 'NEW', turn: 2, step: 1, seq: 3 }),
+    at: 3,
+  });
+  const last = watch.status('s1').lastAssembly;
+  assert.equal(last.deliveryState, 'delivered');
+  assert.equal(last.deliveryBasis, 'system-message');
+  assert.equal(last.surfaceOp, 'append');
+  assert.equal(last.textMatched, true);
+});
+
+test('assembly-watch g-100: an empty section reports "empty" and never fakes a delivery', () => {
+  const watch = createAssemblyWatch({ now: () => 0, sectionName: 'prompt-setting:custom-prompt' });
+  watch.observeAssembly({ sessionId: 's1', configuredText: null, segmentText: '', at: 1 });
+  watch.observePreStep({ sessionId: 's1', turn: 1, step: 1 });
+  watch.observeSessionEvent({ sessionId: 's1', event: { type: 'step/end', seq: 2, time: 0, data: { turn: 1, step: 1 } }, at: 2 });
+  const last = watch.status('s1').lastAssembly;
+  assert.equal(last.assemblyState, 'empty');
+  assert.equal(last.deliveryState, 'waiting', 'there is no committed text to compare, so no verdict is invented');
+  assert.equal(watch.status('s1').notice, null);
+});
+
+test('assembly-watch g-100: the three page states, and a read that never changes the counters', () => {
+  const watch = createAssemblyWatch({ now: () => 0, sectionName: 'prompt-setting:custom-prompt' });
+  // State 3: nothing at all.
+  assert.equal(watch.status('nobody'), null);
+  const before = JSON.stringify(watch.stats());
+  assert.equal(watch.status('nobody'), null);
+  assert.equal(JSON.stringify(watch.stats()), before, 'reads are pure');
+});

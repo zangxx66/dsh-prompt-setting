@@ -251,6 +251,7 @@
       return notice;
     }
 
+
     /**
      * An opener the entry props themselves carry, if any — the first seat the
      * button tries.
@@ -879,8 +880,10 @@
             : read.assembly === null
               ? { text: t('loadFailed'), tone: 'error' }
               : notice === null
-                ? { text: t('barSummaryNone'), tone: 'unknown' }
-                : {
+              ? // g-100: no key node is not「暂无」— a historical conversation
+                // still has a latest round or a committed set to state.
+                composerBarAsideValue(t, read.assembly)
+              : {
                     // g-086 R2: the cell is one line wide, so it says the two
                     // verdicts in two words; the full sentences move to the
                     // tooltip. The tone rule is unchanged (delivered ⇒ normal).

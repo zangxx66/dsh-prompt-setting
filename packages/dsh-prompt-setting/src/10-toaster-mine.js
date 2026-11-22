@@ -34,6 +34,7 @@
       return notice.delivery.state === 'waiting' ? t('assemblyDeliveryWaiting') : t('assemblyDeliveryUnconfirmed');
     }
 
+
     /**
      * One notice as the single line a toast can carry: the key node, then both
      * layers, joined by the language's own separator.
@@ -397,6 +398,12 @@
       const record = ready && payload.record !== null && typeof payload.record === 'object' ? payload.record : null;
       const notice =
         record !== null && record.notice !== null && typeof record.notice === 'object' ? record.notice : null;
+      // g-100: the two facts that make a historical conversation (or one
+      // reopened after a Host restart) visible instead of「暂无」. Both are
+      // read-only; the page states which one it shows.
+      const lastRound = lastRoundOf(ready ? payload : null);
+      const committedCount = committedSectionCountOf(ready ? payload : null);
+      const historyCommitted = record === null && committedCount !== null && committedCount > 0;
       // g-073 (Revision 55): 「高级」's own workspace selector names the session
       // whose assembly record is read (the host keys one record per session id) —
       // no longer the page's「查看范围」, which serves「我的 Prompt」alone. The
@@ -420,6 +427,11 @@
         notice !== null && notice.turn !== null && notice.step !== null
           ? fmt(t('assemblyNodeMeta'), { turn: String(notice.turn), step: String(notice.step) })
           : null;
+      // g-100: what a still-observed latest round prints instead of a key node.
+      const lastMeta =
+        lastRound !== null && Number.isFinite(lastRound.turn) && Number.isFinite(lastRound.step)
+          ? fmt(t('assemblyNodeMeta'), { turn: String(lastRound.turn), step: String(lastRound.step) })
+          : null;
       const errorStyle = { margin: 0, fontSize: 12, color: token.stateError, wordBreak: 'break-word' };
       const noteStyle = { margin: 0, ...metaStyle };
       const lineStyle = { margin: 0, fontSize: 13 };
@@ -437,15 +449,26 @@
           'data-assembly-session': hasSession ? 'yes' : 'none',
           'data-assembly-toast-seat': toastSeat,
           'data-notice-kind': notice === null ? 'none' : String(notice.kind),
+          // g-100: which state the block shows — a key-node notice, the latest
+          // round, or the session log's committed set (nothing observed).
+          'data-assembly-round':
+            notice !== null ? 'notice' : lastRound !== null ? 'last' : historyCommitted ? 'history' : 'none',
           'data-assembly-state':
             notice === null
-              ? 'none'
+              ? lastRound === null
+                ? 'none'
+                : String(lastRound.assemblyState)
               : notice.kind === 'first-assembly'
                 ? notice.assembly.assembled === true
                   ? 'assembled'
                   : 'empty'
                 : String(notice.assembly.state),
-          'data-delivery-state': notice === null ? 'none' : String(notice.delivery.state),
+          'data-delivery-state':
+            notice === null
+              ? lastRound === null
+                ? 'none'
+                : String(lastRound.deliveryState)
+              : String(notice.delivery.state),
           style: { ...cardStyle, display: 'flex', flexDirection: 'column', gap: 6 },
         },
         h(
@@ -485,12 +508,9 @@
         !hasSession
           ? h('p', { 'data-assembly-note': 'no-session', style: noteStyle }, t('assemblyNoSession'))
           : null,
-        hasSession && ready && record === null
-          ? h('p', { 'data-assembly-note': 'no-record', style: noteStyle }, t('assemblyNoRecord'))
-          : null,
-        hasSession && record !== null && notice === null
-          ? h('p', { 'data-assembly-note': 'no-notice', style: noteStyle }, t('assemblyNoNotice'))
-          : null,
+        // g-100: no key node is not「暂无」. The aside states the latest round,
+        // or the session log's committed set, in one shared order.
+        renderAssemblyAside(t, { hasSession, ready, record, notice, lastRound, lastMeta, historyCommitted, committedCount, sep, noteStyle, lineStyle }),
         notice !== null
           ? h(
               'div',

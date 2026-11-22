@@ -7762,7 +7762,7 @@ now classifies presets. One stored document, no new file: `version` becomes 2,
   superseded by Revision 53, and the library (tags included) still travels as
   the export's own top-level `presets` document.
 
-## 21. The in-session assembly-status notice (g-062, Revision 45; toasts added in Revision 46; workspace-root broadcast in g-091)
+## 21. The in-session assembly-status notice (g-062, Revision 45; toasts added in Revision 46; workspace-root broadcast in g-091; latest-round/historical visibility in g-100)
 
 DSH re-assembles the system prompt on **every** model step (`AgentLoop.preStep()`
 → `systemPrompt.assemble()`), but "assembled" is not "delivered":
@@ -7788,7 +7788,20 @@ answer always carries `notifications`, and its meaning is defined in §21.6.
   "record": {
     "session": "s1",
     "firstNoticeDone": true,
-    "lastAssembly": { "at": 1700000000000, "digest": "abcd1234", "length": 4, "configured": true },
+    "lastAssembly": {
+      "at": 1700000000000,
+      "digest": "abcd1234",
+      "length": 4,
+      "configured": true,
+      "assemblyState": "assembled",
+      "deliveryState": "delivered",
+      "deliveryBasis": "committed",
+      "textMatched": true,
+      "name": "prompt-setting:custom-prompt",
+      "turn": 2,
+      "step": 1,
+      "surfaceOp": null
+    },
     "notice": {
       "id": "n2",
       "seq": 2,
@@ -7822,6 +7835,28 @@ answer always carries `notifications`, and its meaning is defined in §21.6.
   purpose (§21.3). `seq` (Revision 46) is the numeric half of `id` and the cursor
   a client keeps; it is monotone within one mount only, which is what `bootId`
   states.
+- **`lastAssembly` is the latest round, not the latest key node (g-100).**
+  `record.lastAssembly` keeps `{at, digest, length, configured}` and adds
+  `assemblyState` (`assembled` | `empty`), `deliveryState` (`waiting` |
+  `delivered` | `unconfirmed`), `deliveryBasis` (`system-message` | `committed` |
+  `null`), `textMatched` (`true` | `false` | `null`), `name` (the reserved
+  section) and the round's `turn` / `step` / `surfaceOp`. It is written on
+  **every** assembly and settled by that step's own `system/message` or
+  `step/end` point — never by a page read. An unchanged step commits no message
+  and is `delivered` with `basis: "committed"`; a round whose committed text is
+  unobservable stays `waiting`, because the watch does not invent a verdict.
+- **A historical or restarted conversation still has state (g-100).** A
+  conversation created before this plugin was mounted — or one reopened after a
+  Host restart — answers `record: null` (the watch lives in memory) while the
+  session log still folds into `committed`. Both surfaces render the same
+  priority chain: `notice` → `record.lastAssembly` → `committed.sections.length
+  > 0` (「历史已提交 N 段（来自会话日志）；本轮送达未观察」) → the old empty state.
+  `assembly-status` hands the folded section text to `status()` **only to settle
+  the returned copy**; the record keeps `waiting`, so a later event still owns
+  the real verdict. **No observation is ever persisted**: no state file exists
+  and a read writes nothing — a restart loses the live observation by design,
+  and the page says which fact came from the session log instead of passing it
+  off as live.
 - **Nothing of the user's prompt text travels.** Only lengths and FNV-1a 32
   digests (`assembly.digest`, `assembly.expectedDigest`).
 - `expected` is present on a `prompt-change` notice: `{length, layer, action}` —
@@ -7974,8 +8009,19 @@ not this block's scope or cache. The block carries
 `data-delivery-state`. The notice itself is `data-region="assembly-notice"` with
 `data-assembly-kind`, `data-assembly-layer` and `data-delivery-layer`; the
 stated limits are `data-region="assembly-limitation"`. `data-action="assembly-toggle"`
-is the switch. Reads happen only while that tab is open, and one short follow-up
-read is made while the reported delivery is still `waiting`.
+is the switch. Reads happen only while that tab is open.
+
+**Follow-up reads (g-100).** A read is followed by one more (2.5 s) in exactly
+three cases: a notice whose delivery is still `waiting`, a latest round whose
+delivery is still `waiting`, and a **historical/restarted** conversation —
+`record: null` while the session log already exposes committed sections. The
+third case is bounded (`ASSEMBLY_HISTORY_POLL_LIMIT` = 8 reads ≈ 20 s): it exists
+so the first message sent from that conversation becomes visible without a tab
+switch, and it stops rather than polling a quiet conversation forever. The block
+carries `data-assembly-round` (`notice` | `last` | `history` | `none`);
+`data-region="assembly-last-round"` is the latest-round block and
+`data-assembly-note="history-committed"` is the session-log sentence, rendered
+when the watch has no record at all.
 
 Revision 46 adds one marker and one attribute to this block and nothing else.
 `data-assembly-toast-seat` is `ready` (an overlay entry is registered), `absent`
@@ -8085,11 +8131,26 @@ re-report it.
   toast is seen when the user returns to the page — this is not a real-time
   channel and does not claim to be.
 
+### 21.7 Notice semantics are unchanged (g-100)
+
+The latest round is **additional** state, never a replacement for the notice
+chain. A key node still produces exactly one notice (§21.4), the feed still
+carries only notices (`notifications.notices`), the switch still gates **new**
+notices, and the toast still renders the two verdicts of that notice with the
+same dedupe keyed on its `id`. Nothing about `first-assembly` / `prompt-change`
+birth, the cursor, or the toast's queue moved.
+
+The page's priority chain (§21.5) is a **rendering** rule: a notice, when one
+exists, always wins over the latest round — a user who saves a prompt sees the
+change notice, never a generic round summary. Conversely, a latest round is never
+toasted: it exists because the user is looking at the page, not because a key
+node happened.
+
 ## 22. The locale dictionaries (g-066, Revision 49)
 
-Every user-visible string this plugin renders — **610** keys per language in
-0.3.0 (Revision 58 added 13 inspector/committed/delivery-basis keys; 597 since
-g-084) — used to
+Every user-visible string this plugin renders — **617** keys per language in
+0.3.0 (Revision 59 added 7 latest-round/historical-session keys; Revision 58 added
+13 inspector/committed/delivery-basis keys; 597 since g-084) — used to
 be hardcoded inside `client.js`: a 513-key `zh` object, a 513-key `en` object,
 and an `ERROR_TEXT` table of 51 `code → [zh, en]` rows that a loop expanded into
 `error.<code>` entries. The copy now lives in JSON files, and the inlined
@@ -8099,7 +8160,7 @@ Since **g-092** the same copy ships in the **eight interface languages the Host
 itself carries** (`@deepseek-ai/dsh-client-locale` 0.2.2: `zh`, `en`, `ja`, `es`,
 `fr`, `de`, `ru`, `pt`; the last six fall back to `en` in the Host). The six new
 dictionaries are real translations, key-for-key and line-count-for-line-count
-with `en`: only values differ, never keys, never the 610-line block shape. The
+with `en`: only values differ, never keys, never the 619-line block shape. The
 translation gate keeps `en` as the baseline: every `{placeholder}` set must match
 `en` verbatim, no non-`zh` file may carry CJK, and `ja` values must carry
 Japanese script (or be an untranslated technical skeleton).
@@ -8107,7 +8168,7 @@ Japanese script (or be an untranslated technical skeleton).
 ### 22.1 Source of truth
 
 - `locale/<language>.json` — eight files, one per Host language — are the
-  **only** human source. Each holds exactly 610 string values: the 559 main keys
+  **only** human source. Each holds exactly 617 string values: the 566 main keys
   plus 51 `error.<code>` keys. Keys are identical across all eight files, **in
   the same order** (the order is what the generated block follows, so a
   reordered file is a 546-line diff rather than a copy change).
@@ -8117,7 +8178,7 @@ Japanese script (or be an untranslated technical skeleton).
   From it the script derives (a) the JSON files it reads, (b) the generated
   segment groups — **one language per segment** since Revision 58: 610 keys × 2
   languages + two headers used to be 1220 lines, over the 1200-line segment
-  budget, so each dictionary now owns its slice (~612 lines) — and (c) the boot
+  budget, so each dictionary now owns its slice (~619 lines) — and (c) the boot
   segment's index (`19 + segments - 1`; slot 18 is the plugin's
   prompt-inspector slice, so 0.3.0's boot is `26-boot.js`). Adding a ninth
   language therefore means one entry in `LOCALES` + one JSON; a test pins that
@@ -8158,7 +8219,7 @@ forms and the g-092 compatibility ladder are §22.6).
 | `scripts/locale-pack.mjs --write` | Re-renders every segment from the JSON (creates a missing language segment, renumbers boot if the group count grew). Idempotent: a second run changes nothing. |
 | `scripts/locale-pack.mjs --check` | Fails (exit 1) when a segment is not byte-for-byte what `--write` would produce, or when one language's block appears in two segments. |
 | `scripts/prepare.mjs` → `LOCALE-SYNC` | The same check on the **install/publish** path, plus a `files` allowlist test for all eight JSONs (a source that does not ship cannot be re-derived from the installed package). |
-| `test/locale.test.mjs` | Key parity across all eight files, the 559 + 51 split, no placeholder drift, byte equality with `--write`, a negative control (one drifted character is refused), non-zh copy carrying no CJK, the `ja` stage hook (placeholder == en, translation must carry Japanese script), the derived segment table (every language once, one per segment, boot index), and that adding a ninth language needs no other edit. |
+| `test/locale.test.mjs` | Key parity across all eight files, the 566 + 51 split, no placeholder drift, byte equality with `--write`, a negative control (one drifted character is refused), non-zh copy carrying no CJK, the `ja` stage hook (placeholder == en, translation must carry Japanese script), the derived segment table (every language once, one per segment, boot index), and that adding a ninth language needs no other edit. |
 | `test/client.test.mjs` | The registration shape: baseline object form first, then one single-language call per extra locale; two compatibility seats (an old Host refusing the single-language form keeps zh/en; a Host rejecting one locale id drops only that language) still apply without a white screen. |
 
 ### 22.4 Error codes
@@ -8398,7 +8459,7 @@ history; the state is reported unknown until a message is observed.
 - `dsh.client.inject`: `@deepseek-ai/dsh-client-ui-primitives`,
   `@deepseek-ai/dsh-client-connection`, `@deepseek-ai/dsh-client-locale`,
   `@deepseek-ai/dsh-client-ui-settings`.
-- Locale layout: one dictionary per generated segment (610 keys each), segments
+- Locale layout: one dictionary per generated segment (617 keys each), segments
   `02-locale.js` + `19`–`25`; boot is `26-boot.js` (§22).
 
 ### 24.6 Real-machine verification recipe

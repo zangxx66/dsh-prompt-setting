@@ -3949,3 +3949,65 @@ test('assembly-status 0.2.3: the committed fold is the authoritative session vie
   assert.equal(payload.committed.available, true);
   assert.equal(payload.committed.sections[0].text, 'MINE');
 });
+
+// ---------------------------------------------------------------------------
+// g-100: the latest round, and the historical/restarted conversation.
+//
+// The watch is in-memory: a Host restart empties it while the session's own
+// `system/message` records survive. These cases pin what the route answers in
+// that state — a committed set from the session log, never an invented live
+// observation — and that the read itself writes nothing.
+// ---------------------------------------------------------------------------
+
+test('assembly-status g-100: a restarted mount answers the session log, then a latest round after one message', async () => {
+  const sessions = sessionsWith([
+    {
+      seq: 7,
+      event: committedEvent(7, [{ name: CUSTOM_SECTION_NAME, state: 'active', order: 1000000, contentIndex: 0 }], ['MINE']),
+    },
+  ]);
+  const harness = mount({ agents: [{ id: 's1' }], sessions });
+  const { ctx, route } = harness;
+  // The prompt this plugin will assemble is the one the session log already
+  // carries — the restart did not change it.
+  assert.equal((await savePrompt(route, { text: 'MINE' })).statusCode, 200);
+
+  // A fresh mount has observed nothing: `record: null`, but the committed set
+  // is folded from the session log, which is what the page must show instead
+  // of「暂无」.
+  const cold = await readStatus(route, 's1');
+  assert.equal(cold.record, null);
+  assert.equal(cold.committed.available, true);
+  assert.equal(cold.committed.sections.find((section) => section.name === CUSTOM_SECTION_NAME).text, 'MINE');
+
+  // Send one message. The assembly runs, the prompt is unchanged, so the Host
+  // commits no `system/message` at all.
+  await ctx.systemPrompt.assemble({ agent: { id: 's1' }, scope: { marker: 'g100' } });
+  harness.emit('agent/pre-step', { agent: { id: 's1' }, turn: 1, step: 1, messages: [] });
+  harness.emit('session/event', { id: 's1' }, { type: 'step/end', seq: 8, time: 0, data: { turn: 1, step: 1 } });
+
+  const warm = await readStatus(route, 's1');
+  assert.equal(warm.record.notice, null, 'a message is not a key node');
+  assert.equal(warm.record.lastAssembly.assemblyState, 'assembled');
+  assert.equal(warm.record.lastAssembly.deliveryState, 'delivered', 'the session log supplies the verdict');
+  assert.equal(warm.record.lastAssembly.deliveryBasis, 'committed');
+  assert.equal(warm.record.lastAssembly.name, CUSTOM_SECTION_NAME);
+  assert.equal(warm.record.lastAssembly.turn, 1);
+  assert.equal(warm.record.lastAssembly.step, 1);
+  assert.equal(warm.counts.notices, 0, 'the latest round produces no notice and no toast');
+});
+
+test('assembly-status g-100: the read is pure — repeated reads are identical and no file is written', async () => {
+  const sessions = sessionsWith([
+    {
+      seq: 7,
+      event: committedEvent(7, [{ name: CUSTOM_SECTION_NAME, state: 'active', order: 1000000, contentIndex: 0 }], ['MINE']),
+    },
+  ]);
+  const { route } = mount({ agents: [{ id: 's1' }], sessions });
+  const before = readdirSync(home).sort();
+  const first = await readStatus(route, 's1');
+  const second = await readStatus(route, 's1');
+  assert.deepEqual(second, first, 'the route is a pure read');
+  assert.deepEqual(readdirSync(home).sort(), before, 'no observation record or state file appears on disk');
+});

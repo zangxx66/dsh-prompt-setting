@@ -577,6 +577,26 @@ export function createAssemblyWatch(options = {}) {
         digest: textDigest(segmentText),
         length: segmentText.length,
         configured: configuredText !== null,
+        // g-100: the round's own two verdicts. A notice only exists at a key
+        // node (the first assembly, or the run after a save), which is why a
+        // historical conversation — one this mount never saw born — had nothing
+        // to render even though assemblies kept happening. These five fields are
+        // written on **every** assembly and settled by that step's own
+        // `system/message` or `step/end`; a page read never rewrites them.
+        assemblyState: segmentText.length > 0 ? 'assembled' : 'empty',
+        deliveryState: 'waiting',
+        deliveryBasis: null,
+        textMatched: null,
+        // Which section this round read, so a client can find the same section
+        // in the authoritative committed fold (the session log) without guessing
+        // the reserved name.
+        name: typeof sectionName === 'string' && sectionName.length > 0 ? sectionName : null,
+        // Filled by the `agent/pre-step` that follows this assembly (it fires
+        // immediately after it), which is what aligns the round with the
+        // projection that follows.
+        turn: null,
+        step: null,
+        surfaceOp: null,
       };
 
       const write = writeFor(sessionId, workspaceRoot, record.consumedWriteSeq);
@@ -710,6 +730,21 @@ export function createAssemblyWatch(options = {}) {
           record.active = null;
         }
       }
+      // g-100: the same pre-step is what labels the **latest round**, and the
+      // moment that settles a round the mount never saw an end for. An assembly
+      // runs before this event, so a label-less `lastAssembly` is this step's
+      // own; one already labeled with an earlier turn/step is over, and its
+      // committed text is the only evidence left.
+      const last = record.lastAssembly;
+      if (last !== null && last.deliveryState === 'waiting') {
+        const labelled = Number.isFinite(last.turn) && Number.isFinite(last.step);
+        if (!labelled) {
+          if (turn !== null) last.turn = turn;
+          if (step !== null) last.step = step;
+        } else if (last.turn !== turn || last.step !== step) {
+          settleLastAssembly(last, lastAssemblyMatches(record, last), 'committed');
+        }
+      }
       const target =
         record.active !== null && record.active.delivery?.state === 'waiting' ? record.active : record.pendingFirst;
       if (target === null || target === undefined) return;
@@ -718,6 +753,86 @@ export function createAssemblyWatch(options = {}) {
     } catch {
       // Fail open.
     }
+  }
+
+  /**
+   * The committed text this mount folded for the reserved section, or `null`
+   * when its own observations cannot name one.
+   *
+   * The section name is injected by the Host adapter. A caller that does not
+   * name one (a unit test, an older mount) still gets a truthful answer when
+   * the committed set holds exactly one section; otherwise the state is
+   * unknown rather than guessed.
+   * @param record - the session record.
+   * @returns the committed text, or null.
+   */
+  function committedSectionText(record) {
+    return typeof sectionName === 'string' && sectionName.length > 0
+      ? committedTextOf(record?.committed, sectionName)
+      : (record?.committed?.sections?.length === 1 ? record.committed.sections[0].text : null);
+  }
+
+  /**
+   * Settle the latest round in place from a committed-text comparison.
+   *
+   * `basis` states what proved a delivery: `'system-message'` when this step's
+   * own projection arrived, `'committed'` when the committed text already
+   * matched and the unchanged step legitimately sent nothing.
+   * @param last - `record.lastAssembly`.
+   * @param matched - `true` / `false` / `null` (unknown).
+   * @param basis - `'system-message'` or `'committed'`.
+   * @returns the same object, for chaining.
+   */
+  function settleLastAssembly(last, matched, basis) {
+    if (last === null || last === undefined) return last;
+    if (matched === true) {
+      last.deliveryState = 'delivered';
+      last.deliveryBasis = basis;
+      last.textMatched = true;
+    } else if (matched === false) {
+      last.deliveryState = 'unconfirmed';
+      last.deliveryBasis = null;
+      last.textMatched = false;
+    }
+    return last;
+  }
+
+  /**
+   * Whether the committed reserved text matches the latest round's assembly.
+   *
+   * The round's `digest` is the text **this plugin** returned, and the committed
+   * section is the same text after admission — so a digest equality is the exact
+   * question "is this round's text what the session carries". `null` means this
+   * mount cannot see the committed section at all (the route supplies the
+   * session log's fold for that case, see {@link status}).
+   * @param record - the session record.
+   * @param last - `record.lastAssembly`.
+   * @returns true, false or null.
+   */
+  function lastAssemblyMatches(record, last) {
+    const committed = committedSectionText(record);
+    if (committed === null) return null;
+    return textDigest(committed) === last.digest;
+  }
+
+  /**
+   * Whether one `system/message` event's admission record carries the reserved
+   * section — i.e. whether this delta really belongs to this plugin's text.
+   *
+   * Used only to word the latest round's `basis` honestly: a delta of another
+   * source leaves our committed text unchanged, which is still a delivery proof,
+   * but the proof is the committed section, not this message.
+   * @param event - one `system/message` session event.
+   * @returns true when the event's `source.sections[]` names this plugin's
+   *   section in a non-retired record.
+   */
+  function eventCarriesSection(event) {
+    if (typeof sectionName !== 'string' || sectionName.length === 0) return false;
+    const records = event?.data?.message?.source?.sections;
+    if (!Array.isArray(records)) return false;
+    return records.some(
+      (record) => record !== null && typeof record === 'object' && record.name === sectionName && record.state !== 'retired',
+    );
   }
 
   /**
@@ -731,13 +846,7 @@ export function createAssemblyWatch(options = {}) {
    * @returns true, false or null.
    */
   function committedMatches(record, notice) {
-    // The section name is injected by the Host adapter. A caller that does not
-    // name one (a unit test, an older mount) still gets a truthful answer when
-    // the committed set holds exactly one section; otherwise the state is
-    // unknown rather than guessed.
-    const committed = typeof sectionName === 'string' && sectionName.length > 0
-      ? committedTextOf(record?.committed, sectionName)
-      : (record?.committed?.sections?.length === 1 ? record.committed.sections[0].text : null);
+    const committed = committedSectionText(record);
     if (committed === null) return null;
     const expected = notice?.expectedText;
     if (typeof expected === 'string') {
@@ -935,6 +1044,27 @@ export function createAssemblyWatch(options = {}) {
           text: systemTextOf(event),
           at,
         };
+        // g-100: the latest round is settled by the same evidence. Its label is
+        // normally the pre-step that follows its assembly, but a retry — or a
+        // mount that started mid-step — can leave it unlabeled, and this event
+        // is then the first fact that names it; it adopts the label once.
+        const lastRound = record.lastAssembly;
+        if (lastRound !== null && lastRound.deliveryState === 'waiting') {
+          if (!Number.isFinite(lastRound.turn) && Number.isFinite(turn)) lastRound.turn = turn;
+          if (!Number.isFinite(lastRound.step) && Number.isFinite(step)) lastRound.step = step;
+          if (lastRound.turn === turn && lastRound.step === step) {
+            const matched = lastAssemblyMatches(record, lastRound);
+            if (matched === true) {
+              // `system-message` only when **this** event carries our section;
+              // a delta from another source still proves the committed text,
+              // which is the `committed` basis.
+              settleLastAssembly(lastRound, true, eventCarriesSection(event) ? 'system-message' : 'committed');
+              lastRound.surfaceOp = record.recentSystem.surfaceOp;
+            } else if (matched === false) {
+              settleLastAssembly(lastRound, false, null);
+            }
+          }
+        }
         const active = record.active;
         if (active === null || active.delivery?.state !== 'waiting') return null;
         // Alignment is the only proof that this projection belongs to this
@@ -957,10 +1087,21 @@ export function createAssemblyWatch(options = {}) {
       if (event.type === 'step/end') {
         // An exact fact, and a better deadline than any clock: the step is over,
         // so no further `system/message` can belong to it (review P2.2).
-        const active = record.active;
-        if (active === null || active.delivery?.state !== 'waiting') return null;
         const turn = event?.data?.turn;
         const step = event?.data?.step;
+        // g-100: the latest round is settled by the same deadline. An unchanged
+        // prompt commits nothing at all, so the committed text — not the absence
+        // of an event — is the verdict.
+        const lastRound = record.lastAssembly;
+        if (lastRound !== null && lastRound.deliveryState === 'waiting') {
+          if (!Number.isFinite(lastRound.turn) && Number.isFinite(turn)) lastRound.turn = turn;
+          if (!Number.isFinite(lastRound.step) && Number.isFinite(step)) lastRound.step = step;
+          if (lastRound.turn === turn && lastRound.step === step) {
+            settleLastAssembly(lastRound, lastAssemblyMatches(record, lastRound), 'committed');
+          }
+        }
+        const active = record.active;
+        if (active === null || active.delivery?.state !== 'waiting') return null;
         if (!Number.isFinite(active.turn) || !Number.isFinite(active.step)) return null;
         if (turn !== active.turn || step !== active.step) return null;
         // 0.2.3: no message is a legitimate outcome — an unchanged prompt emits
@@ -1047,6 +1188,45 @@ export function createAssemblyWatch(options = {}) {
   }
 
   /**
+   * The read-only view of the latest round, with the session log's fold as the
+   * last piece of evidence for a still-`waiting` delivery.
+   *
+   * Why it exists: a **historical** conversation — one created before this
+   * plugin was mounted, or one reopened after a Host restart — has no in-memory
+   * observation, and its first unchanged round commits **no** `system/message`
+   * at all. This mount's own fold then cannot prove the delivery, while the
+   * session log already can (the committed section is right there). The route
+   * folds that log on every read and hands the one section's text in as
+   * `committedText`; deciding from it costs no IO here and writes nothing.
+   *
+   * **Read-only is a contract** (review W4): the returned object is a copy. The
+   * record keeps `waiting`, so the step's own later `system/message` or
+   * `step/end` still owns — and may still change — the real verdict.
+   * @param record - the session record.
+   * @param options - `{committedText}`: the authoritative fold's text for the
+   *   reserved section (a string), or absent when this mount only has its own.
+   * @returns the public last-round view, or null.
+   */
+  function lastAssemblyView(record, options) {
+    const last = record === null || record === undefined ? null : record.lastAssembly;
+    if (last === null) return null;
+    const view = { ...last };
+    if (view.deliveryState !== 'waiting') return view;
+    const committedText =
+      options !== null && typeof options === 'object' && typeof options.committedText === 'string'
+        ? options.committedText
+        : null;
+    if (committedText === null) {
+      // Without the session log's fold, only this mount's own observation may
+      // answer — and only when the committed section is a real text to compare.
+      const own = committedSectionText(record);
+      if (own === null) return view;
+      return settleLastAssembly(view, textDigest(own) === view.digest, 'committed');
+    }
+    return settleLastAssembly(view, textDigest(committedText) === view.digest, 'committed');
+  }
+
+  /**
    * The public, read-only view of one session.
    *
    * **Read-only is a contract, not a description** (review W4): this function
@@ -1055,9 +1235,13 @@ export function createAssemblyWatch(options = {}) {
    * `system/message` — so polling the page cannot freeze a late projection out
    * of its own verdict.
    * @param sessionId - the session id.
+   * @param options - `{committedText}`: the session log's committed text for the
+   *   reserved section, used **only** to render a still-waiting latest round
+   *   truthfully (a historical conversation commits no message). Absent means
+   *   "this mount has only its own observations".
    * @returns the view, or null when this mount has never seen the session.
    */
-  function status(sessionId) {
+  function status(sessionId, options) {
     try {
       const record = records.get(sessionId);
       if (record === undefined) return null;
@@ -1065,7 +1249,7 @@ export function createAssemblyWatch(options = {}) {
       return {
         session: record.sessionId,
         firstNoticeDone: record.firstNoticeDone,
-        lastAssembly: record.lastAssembly === null ? null : { ...record.lastAssembly },
+        lastAssembly: lastAssemblyView(record, options),
         committed: {
           sections: record.committed.sections.map((section) => ({ ...section })),
           complete: record.committed.complete === true,
