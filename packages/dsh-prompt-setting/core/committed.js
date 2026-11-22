@@ -9,13 +9,19 @@
  * the text of the newest one.
  *
  * This module is that fold, and it is deliberately pure: no `fs`, no `ctx`, no
- * clock. It mirrors `@deepseek-ai/dsh-system-prompt`'s `sectionAdmissions`
- * projection (`src/projection.ts`) rule for rule, so the snapshot's `committed`
- * view and the plugin's delivery verdict describe the same state the service
- * itself derives:
+ * clock. It follows the same admission semantics as
+ * `@deepseek-ai/dsh-system-prompt`'s `sectionAdmissions` projection
+ * (`src/projection.ts`), so the snapshot's `committed` view and the plugin's
+ * delivery verdict describe the state the service itself derives. Two deliberate
+ * differences are stated rather than hidden: a `compaction/summary` event sets
+ * `needsRebuild` (the projection does the same), and the returned `sections`
+ * are sorted by `order` for a stable display (the projection keeps insertion
+ * order; `committedTextOf` is order-independent).
  *   - `source.sections === undefined` ⇒ legacy whole-prompt message: the
  *     committed state is dropped and a rebuild is pending;
  *   - `source.reset` clears the previous set before applying;
+ *   - an empty, non-reset `source.sections` leaves the committed state
+ *     **unchanged** (the Host projection short-circuits it too);
  *   - a `state: 'retired'` record removes that name;
  *   - an `active` record stores `{name, order, text}` where `text` is the block
  *     at `contentIndex` (an empty text block is still a block);
@@ -113,7 +119,14 @@ export function foldSystemMessages(entries, options = {}) {
   const list = Array.isArray(entries) ? entries : [];
   for (const entry of list) {
     const event = entry !== null && typeof entry === 'object' && entry.event !== undefined ? entry.event : entry;
-    if (event === null || typeof event !== 'object' || event.type !== 'system/message') continue;
+    if (event === null || typeof event !== 'object') continue;
+    if (event.type === 'compaction/summary') {
+      // The Host projection marks a rebuild pending; the next model attempt
+      // rewrites the head. This event contributes no panel message.
+      needsRebuild = true;
+      continue;
+    }
+    if (event.type !== 'system/message') continue;
     const seq = Number.isFinite(entry?.seq) ? entry.seq : Number.isFinite(event?.seq) ? event.seq : null;
     const message = event?.data?.message;
     const content = Array.isArray(message?.content) ? message.content : [];
@@ -137,22 +150,32 @@ export function foldSystemMessages(entries, options = {}) {
       messages.push({ ...described, text: content.map(blockTextOf).join('') });
     } else {
       const records = Array.isArray(source.sections) ? source.sections : [];
-      if (source.reset === true) sections.clear();
-      described.sections = records.map((record) => describeSection(record, content));
-      for (const record of described.sections) {
-        if (record.state === 'retired') {
-          sections.delete(record.name);
-        } else if (record.name.length > 0 && Number.isFinite(record.order)) {
-          sections.set(record.name, { name: record.name, order: record.order, text: record.text ?? '' });
+      if (source.reset !== true && records.length === 0) {
+        // The Host projection returns the previous state unchanged for an empty
+        // delta (projection.ts). Keep the panel row (the event exists) but do
+        // not touch sections/complete/needsRebuild.
+        messages.push({ ...described, sections: [], text: content.map(blockTextOf).join('') });
+      } else {
+        if (source.reset === true) sections.clear();
+        described.sections = records.map((record) => describeSection(record, content));
+        for (const record of described.sections) {
+          if (record.state === 'retired') {
+            sections.delete(record.name);
+          } else if (record.name.length > 0 && Number.isFinite(record.order)) {
+            sections.set(record.name, { name: record.name, order: record.order, text: record.text ?? '' });
+          }
         }
+        complete = source.complete === true;
+        if (source.reset === true) needsRebuild = false;
+        messages.push({ ...described, text: content.map(blockTextOf).join('') });
       }
-      complete = source.complete === true;
-      if (source.reset === true) needsRebuild = false;
-      messages.push({ ...described, text: content.map(blockTextOf).join('') });
     }
     if (messages.length > limit) messages.splice(0, messages.length - limit);
   }
   return {
+    // Display order only: the Host projection keeps insertion order (Map
+    // iteration). `committedTextOf` and delivery are order-independent, so this
+    // sort never changes a verdict — it only makes the snapshot/panel stable.
     sections: [...sections.values()].sort((a, b) => a.order - b.order),
     complete,
     needsRebuild,

@@ -3372,8 +3372,9 @@ function mount(ctx, config, cleanups) {
    *   - `assembly: 'plugin-return'` — the recorded text is the section list this
    *     plugin returned, and a `{prepend: true}` listener registered **after**
    *     this plugin may still rewrite it;
-   *   - `delivery: 'surface-system-message'` — delivered means this step
-   *     committed a `system/message` on the surface (append or head replace);
+   *   - `delivery: 'committed-sections'` — delivered means the committed
+   *     section text matches the notice's expectation; an unchanged step may
+   *     commit no message at all and is still delivered (`basis: 'committed'`).
    *     `httpObservable: false` — whether the HTTP request was really sent is not
    *     observable from a plugin, and this route does not claim it.
    * @param url - the parsed request URL (`?session=`, `?since=`).

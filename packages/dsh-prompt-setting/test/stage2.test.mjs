@@ -87,7 +87,9 @@ function mount(options = {}) {
     (options.workspaces ?? []).flatMap((workspace) => (workspace.sessionIds ?? []).map((id) => [id, { id }])),
   );
   const ctx = {
-    connection: { admit: options.admit ?? (() => ({ peer: { id: 'test-peer' } })) },
+    connection: options.omitConnection === true
+      ? undefined
+      : { admit: options.admit ?? (() => ({ peer: { id: 'test-peer' } })) },
     webServer: {
       register(route) {
         routes.push(route);
@@ -344,15 +346,18 @@ test('stage2: the new routes answer 405 with their own allow list, unchanged for
   assert.equal(json(await call(route, { url: `${HISTORY_PATH}?layer=nope` })).code, 'unknown-layer');
 });
 
-test('stage2: the carrier auth gate covers every new route too', async () => {
-  const { route } = mount();
-  // One prefix registration covers every route under /prompt-setting, so the
-  // single `auth: 'required'` policy protects history, diff, rollback, export
-  // and import alike. Nothing here needs a per-route fence.
+test('stage2: the auth dependency fails closed for every new route too', async () => {
+  // One prefix registration covers every route under /prompt-setting, so one
+  // `auth: 'required'` policy protects history, diff, rollback, export and
+  // import alike. With the Connection service absent, the handler's fail-closed
+  // guard answers 503 for each path before any layer/file work could run.
+  const { route } = mount({ omitConnection: true });
   assert.equal(route.auth, 'required');
   assert.equal(route.path, '/prompt-setting');
   for (const url of [HISTORY_PATH, DIFF_PATH, ROLLBACK_PATH, EXPORT_PATH, IMPORT_PATH]) {
-    assert.equal(typeof url, 'string');
+    const res = await call(route, { url });
+    assert.equal(res.statusCode, 503, `${url} is refused when the fence is unavailable`);
+    assert.equal(json(res).code, 'trust-fence-unavailable');
   }
 });
 

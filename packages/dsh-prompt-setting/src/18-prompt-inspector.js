@@ -649,6 +649,11 @@
       // same shape for the selected session, so either answer can fill the block.
       const committedSource = phase === 'ready' ? (read.snapshot.committed ?? read.assembly?.committed ?? null) : null;
       const committedRows = phase === 'ready' ? promptInspectorCommittedRows({ committed: committedSource }) : [];
+      // "The view could not be built" is not the same fact as "nothing is
+      // committed yet": the first carries a reason and must be shown (0.2.3
+      // profiles without a sessions service, a session missing from the store).
+      const committedUnavailable =
+        committedSource !== null && typeof committedSource === 'object' && committedSource.available === false;
       const contextRows = phase === 'ready' ? promptInspectorContextRows(read.snapshot) : [];
       const messageRows = phase === 'ready' ? promptInspectorMessageRows({ committed: committedSource }) : [];
       const layers = phase === 'ready'
@@ -960,13 +965,27 @@
                   {
                     'data-inspector-block': 'committed',
                     'data-committed-available': committedSource !== null && committedSource.available === true ? 'true' : 'false',
+                    'data-committed-unavailable': committedUnavailable ? 'true' : 'false',
                     'data-committed-count': String(committedRows.length),
                     style: PROMPT_INSPECTOR_STYLE.block,
                   },
                   h('h3', { style: PROMPT_INSPECTOR_STYLE.heading }, t('inspCommitted')),
-                  committedRows.length === 0
-                    ? h('p', { 'data-inspector-empty': 'committed', style: PROMPT_INSPECTOR_STYLE.line }, t('inspNoCommitted'))
-                    : h('ul', { style: PROMPT_INSPECTOR_STYLE.list }, committedRows.map(committedRow)),
+                  committedUnavailable
+                    ? h(
+                        'p',
+                        {
+                          'data-inspector-committed-unavailable': 'true',
+                          'data-inspector-committed-reason': typeof committedSource.reason === 'string' ? committedSource.reason : '',
+                          style: { ...PROMPT_INSPECTOR_STYLE.line, color: token.stateWarn },
+                        },
+                        `${t('inspCommitted')}${t('assemblyLayerSep')}${t('stDisabled')}`
+                          + `${committedSource.reason === undefined || committedSource.reason === null || committedSource.reason === ''
+                            ? ''
+                            : ` · ${fmt(t('mineLayerDisabledReason'), { reason: String(committedSource.reason) })}`}`,
+                      )
+                    : committedRows.length === 0
+                      ? h('p', { 'data-inspector-empty': 'committed', style: PROMPT_INSPECTOR_STYLE.line }, t('inspNoCommitted'))
+                      : h('ul', { style: PROMPT_INSPECTOR_STYLE.list }, committedRows.map(committedRow)),
                 )
               : null,
             phase === 'ready'

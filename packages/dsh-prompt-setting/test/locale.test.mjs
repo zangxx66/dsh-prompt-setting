@@ -183,7 +183,7 @@ test('locale: both JSON files are valid, key-aligned dictionaries', () => {
 test('locale: every dictionary carries the plugin-page meta block (0.2.2)', () => {
   // The settings → Plugins page reads `meta.title` / `meta.description` from
   // each locale file directly (dsh-app-boot's `readPluginMeta`); these fields are
-  // display metadata, not dictionary entries, so they must not disturb the 597.
+  // display metadata, not dictionary entries, so they must not disturb the 610.
   for (const name of Object.keys(LOCALES)) {
     const meta = readLocaleMeta(packageRoot, name);
     assert.ok(meta, `${name}.json: a meta block`);

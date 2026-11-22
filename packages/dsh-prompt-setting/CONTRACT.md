@@ -771,13 +771,17 @@ reading them as an override or a fault:
 session's log says the model was given. Since 0.2.3 a `system/message` is a
 per-source delta (`source.sections[]` with `contentIndex` / `noticeIndex`), an
 unchanged step commits **no** message at all, and a compaction rebuilds the head.
-`committed` is the fold of the session's system messages, rule for rule the same
-as the Host's `systemSections` projection:
+`committed` folds the session's system messages with the same admission
+semantics as the Host's `systemSections` projection. Two differences are
+stated rather than hidden: a `compaction/summary` event sets `needsRebuild`
+(the next attempt rebuilds the head), and `sections[]` is sorted by `order` for
+stable display while the projection keeps insertion order.
 
 - `sections[]` — the active committed instructions (`{name, order, text}`), sorted
-  by `order`. A `retired` record removes the name; `source.reset` clears the set
-  first; a message without `source.sections` (legacy whole prompt) drops the set
-  and sets `needsRebuild: true`;
+  by `order` for display. A `retired` record removes the name; `source.reset`
+  clears the set first; an empty non-reset delta leaves the state unchanged; a
+  message without `source.sections` (legacy whole prompt) drops the set and sets
+  `needsRebuild: true`;
 - `complete` — the last message's `source.complete`;
 - `messages[]` — one entry per system message, newest last: `seq`, `turn`, `step`,
   `surfaceOp` (`append` \| `replace` \| `null`), `reset`, `complete`, its
@@ -8359,18 +8363,47 @@ history; the state is reported unknown until a message is observed.
 
 ### 24.6 Real-machine verification recipe
 
+The commands below are the ones that were actually run against `0.2.3-alpha.2`
+for this revision (with `/ABS/PATH` and the token replaced). They never touch the
+user's real `~/.dsh`: `DSH_HOME` is a throwaway directory.
+
 ```sh
 # 1. a throwaway profile — never the user's ~/.dsh
 export DSH_HOME=$(mktemp -d)
-dsh preset add --from-default-profile web --name verify   # or: dsh --from-default-profile web
-dsh --profile verify plugin add file:/abs/path/packages/dsh-prompt-setting
-dsh web --profile verify --port 3199
-# 2. judge the status codes, not the body:
-curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3199/prompt-setting/ping        # 401 (not 404/400)
-curl -s -o /dev/null -w '%{http_code}\n' 'http://127.0.0.1:3199/prompt-setting/snapshot'   # 401
-# 3. in that profile, plugin_manager must list dsh-prompt-setting with fiberPhase=active
-# 4. cleanup: stop the server, rm -rf "$DSH_HOME"
+dsh --profile verify --from-default-profile web --dump-config >/dev/null
+dsh plugin --profile verify add file:/ABS/PATH/to/packages/dsh-prompt-setting
+dsh --profile verify --port 3199 --no-open   # keep it running; use a second terminal
+# 2. copy TOKEN from the printed boot line:  dsh web: http://127.0.0.1:3199/?token=...
+TOKEN='paste-the-token-here'
+curl -c /tmp/prompt-setting.jar -o /dev/null "http://127.0.0.1:3199/?token=$TOKEN"
+# 3. authenticated: the route serves (200), and the second view is explicit
+curl -b /tmp/prompt-setting.jar -o /dev/null -w '%{http_code}\n' \
+  http://127.0.0.1:3199/prompt-setting/ping                                   # 200
+curl -b /tmp/prompt-setting.jar \
+  'http://127.0.0.1:3199/prompt-setting/snapshot?session=none'                 # 200 + committed.available:false
+                                                                              #   + committed.reason (session not in the store)
+# 4. unauthenticated: the carrier refuses before the handler (401)
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3199/prompt-setting/ping   # 401
+# 5. optional: the plugin_manager entry must be active
+curl -s -b /tmp/prompt-setting.jar -X POST \
+  http://127.0.0.1:3199/api/pluginManager/listPlugins \
+  -H 'content-type: application/json' \
+  -d '{"type":"client-request","rpcId":"r1","method":"pluginManager/listPlugins","payload":{"args":{}}}'
+#   → result.value[...].fiberPhase === "active" for moduleName "dsh-prompt-setting"
+# 6. cleanup
+lsof -ti tcp:3199 | xargs kill 2>/dev/null || true
+rm -rf "$DSH_HOME" /tmp/prompt-setting.jar
 ```
+
+**Reading the status codes** (the whole point of the recipe):
+
+| Status | Meaning |
+| --- | --- |
+| `200` | Authenticated and the route served. `ping` returns `version: "0.3.0"`; `snapshot` returns the two views. |
+| `401` | Mounted and `auth: "required"` is in force — the correct unauthenticated answer. |
+| `404` | The route is not mounted: the bundle is absent from the profile's `dsh.profile.bundles`, or the plugin did not load. |
+| `400` **plus a terminal `warn`** | The handler threw after admission — the old `connection.requestRejection` fence is still being called somewhere. |
+| `503 trust-fence-unavailable` | The `connection` service is absent, so the route fails closed (expected only on a host without it). |
 
 The migration deliberately does **not** edit any real profile: restoring the
 bundle row in `~/.dsh/profiles/web/package.json` is the owner's action, and the

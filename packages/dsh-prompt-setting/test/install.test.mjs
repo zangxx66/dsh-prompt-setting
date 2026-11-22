@@ -241,6 +241,7 @@ function makeRequest({ method = 'GET', url = UPDATE_CHECK_PATH, body } = {}) {
  * @param options.manager - a stub manager, or `null` for "no pluginManager service".
  * @param options.transport - the stub transport.
  * @param options.rejection - what the connection service's `admit()` answers.
+ * @param options.omitConnection - mount without a connection service.
  * @param options.profileName - the official profile name that decides the g-036
  *   launch shape; `undefined` means "no profileContext service".
  * @returns the captured prefix route and the stub manager's calls.
@@ -250,7 +251,9 @@ function mountHost(options = {}) {
   const manager = options.manager === undefined ? makeManager() : options.manager;
   const ctx = {
     // 0.2.3 Connection: `admit()` only; the route's auth is carrier-enforced.
-    connection: { admit: options.rejection ?? (() => ({ peer: { id: 'test-peer' } })) },
+    connection: options.omitConnection === true
+      ? undefined
+      : { admit: options.rejection ?? (() => ({ peer: { id: 'test-peer' } })) },
     webServer: {
       register(route) {
         routes.push(route);
@@ -1274,20 +1277,26 @@ test('install route: shape mistakes are 400, and no shape mistake is ever a 5xx'
   assert.equal(unknown.status.status, 'unknown');
 });
 
-test('install route: the carrier auth gate runs before anything else on all three routes', async () => {
+test('install route: the auth dependency fails closed before any install side effect', async () => {
   writeProfile({ 'dsh-prompt-setting': '0.1.1' });
   const transport = makeTransport();
   const manager = makeManager();
   const { route } = mountHost({ manager, transport });
-  // 0.2.3: the route declares `auth: 'required'`; the carrier answers 401/403
-  // before the handler. A refused request must reach neither the manager nor
-  // the network — modelled by not invoking the handler at all.
-  assert.equal(route.auth, 'required');
-  for (const url of [UPDATE_APPLY_PATH, `${UPDATE_APPLY_PATH}?requestId=req-1`, UPDATE_APPLY_CANCEL_PATH]) {
-    assert.equal(typeof url, 'string');
+  assert.equal(route.auth, 'required', 'the carrier is told to require authentication');
+
+  // Without the Connection service the handler's fail-closed guard answers 503
+  // *before* dispatch: no package manager call and no network call happen.
+  const unfenced = mountHost({ manager, transport, omitConnection: true });
+  for (const callOptions of [
+    { method: 'POST', url: UPDATE_APPLY_PATH, body: '{}' },
+    { method: 'POST', url: UPDATE_APPLY_CANCEL_PATH, body: JSON.stringify({ requestId: 'req-1' }) },
+  ]) {
+    const res = await call(unfenced.route, callOptions);
+    assert.equal(res.statusCode, 503, `${callOptions.url} is refused when the fence is unavailable`);
+    assert.equal(json(res).code, 'trust-fence-unavailable');
   }
-  assert.equal(manager.calls.length, 0);
-  assert.equal(transport.calls.length, 0, 'a rejected request never reaches GitHub');
+  assert.equal(manager.calls.length, 0, 'no install/cancel reached the manager');
+  assert.equal(transport.calls.length, 0, 'no request reached the network');
 });
 
 test('install route: an unreachable release check refuses to start anything', async () => {

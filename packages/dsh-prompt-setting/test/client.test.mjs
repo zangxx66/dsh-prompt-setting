@@ -14848,6 +14848,16 @@ test('client: the toast names the key node and both layers, in the language the 
   assert.ok(change.includes(page.zh.assemblyToastChange));
   assert.ok(change.includes(page.zh.assemblyChangeNotRead), 'a change that was not re-read says so');
   assert.ok(change.includes(page.zh.assemblyDeliveryUnconfirmed), 'and an unproven delivery is not dressed up as one');
+  const committedBasis = policy.composeToast(
+    t,
+    assemblyNoticeFixture({
+      delivery: { state: 'delivered', basis: 'committed', at: 1, seq: 12, surfaceOp: null, textMatched: true },
+    }),
+  );
+  assert.ok(
+    committedBasis.includes(page.zh.assemblyDeliveryBasisCommitted),
+    'an unchanged step delivered from committed text says so (0.2.3 basis)',
+  );
 
   // The English dictionary carries the same two key-node headings (判据 8: the
   // surface follows the DSH language, it is not zh-only copy).
@@ -19577,3 +19587,48 @@ test('client: the panel draws effective, committed, contexts and the system/mess
 });
 
 // #endregion
+
+test('client: an unavailable committed view prints its reason instead of an empty list (g-100)', async () => {
+  const page = makePage({ primitives: 'throw', responses: defaultResponses() });
+  const inspector = page.loaded.module.__internals.promptInspector;
+  const payload = snapshotFixture({
+    committed: {
+      available: false,
+      reason: 'the sessions service is not available',
+      sections: [],
+      complete: false,
+      needsRebuild: false,
+      messages: [],
+    },
+  });
+  const rows = inspector.committedRows(payload);
+  assert.equal(rows.length, 0, 'no rows are invented for an unavailable view');
+  // Render through the real read path so the panel's branch is exercised.
+  page.router.set(PATHS.snapshot, { payload });
+  inspector.open({ sessionId: 's1' });
+  const tree = await makeInspectorPanel(page).flush();
+  const block = collect(tree, (node) => node.props && node.props['data-inspector-block'] === 'committed')[0];
+  assert.equal(block.props['data-committed-available'], 'false');
+  assert.equal(block.props['data-committed-unavailable'], 'true');
+  const unavailable = collect(
+    tree,
+    (node) => node.props && node.props['data-inspector-committed-unavailable'] !== undefined,
+  )[0];
+  assert.notEqual(unavailable, undefined, 'the unavailable state is on screen');
+  assert.equal(unavailable.props['data-inspector-committed-reason'], 'the sessions service is not available');
+  assert.match(String(unavailable.props.children), /未启用|Disabled/);
+  assert.match(String(unavailable.props.children), /the sessions service is not available/);
+  // The normal empty state still exists when the fold succeeded and is empty.
+  inspector.close();
+  page.router.set(PATHS.snapshot, {
+    payload: snapshotFixture({
+      committed: { available: true, reason: null, sections: [], complete: false, needsRebuild: false, messages: [] },
+    }),
+  });
+  inspector.open({ sessionId: 's1' });
+  const emptyTree = await makeInspectorPanel(page).flush();
+  const emptyBlock = collect(emptyTree, (node) => node.props && node.props['data-inspector-block'] === 'committed')[0];
+  assert.equal(emptyBlock.props['data-committed-unavailable'], 'false');
+  const empty = collect(emptyTree, (node) => node.props && node.props['data-inspector-empty'] === 'committed')[0];
+  assert.notEqual(empty, undefined, 'the successful-but-empty state keeps its own empty copy');
+});

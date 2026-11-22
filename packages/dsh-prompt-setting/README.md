@@ -278,7 +278,7 @@
 ```bash
 ls ~/.dsh/sessions                              # 先找到你的工作区目录（转义形式，非 ASCII 变成 ~XXXX~）
 F=~/.dsh/sessions/<工作区目录>/<会话id>/session.v4.jsonl.zstd   # 例：--Users-me-Documents-proj--
-zstd -dc "$F" | jq -r 'select(.type=="system/message") | .data.message.content[0].text[-200:]'
+zstd -dc "$F" | jq -r 'select(.type=="system/message") | .data.message.content[]?.text' | tail -20
 ```
 
 末位能看到你写的那几句 ⇒ **注入正常**（此时模型若不照做，原因在模型遵从或 agent preset 冻结，不在注入）；

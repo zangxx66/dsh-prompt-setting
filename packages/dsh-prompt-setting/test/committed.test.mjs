@@ -167,3 +167,43 @@ test('committed: the surface operation has the two words the panel shows', () =>
   assert.equal(surfaceOperationOf({ surfaceOp: { op: 'replace', startSeq: 1, endSeq: 2 } }), 'replace');
   assert.equal(surfaceOperationOf({}), null);
 });
+
+test('committed: a compaction/summary sets needsRebuild, and the next normal delta keeps it pending', () => {
+  const compacted = { type: 'compaction/summary', seq: 5, time: 0, data: {} };
+  const folded = foldSystemMessages([
+    messageEvent({ seq: 1, texts: ['MINE'], sections: [active(NAME)] }),
+    compacted,
+  ]);
+  assert.equal(folded.needsRebuild, true);
+  assert.deepEqual(folded.sections.map((section) => section.name), [NAME], 'the compacted state is still readable until the rebuild');
+  assert.equal(folded.messages.length, 1, 'a compaction is not a system/message row');
+  // A normal (non-reset) delta after compaction does NOT clear the pending flag.
+  const after = foldSystemMessages([
+    messageEvent({ seq: 1, texts: ['MINE'], sections: [active(NAME)] }),
+    compacted,
+    messageEvent({ seq: 6, texts: ['MINE2'], sections: [active(NAME)] }),
+  ]);
+  assert.equal(after.needsRebuild, true, 'only the reset-written rebuild ends it');
+  assert.equal(committedTextOf(after, NAME), 'MINE2');
+  // A reset message ends the pending rebuild.
+  const rebuilt = foldSystemMessages([
+    compacted,
+    messageEvent({ seq: 7, reset: true, texts: ['R'], sections: [active(NAME)] }),
+  ]);
+  assert.equal(rebuilt.needsRebuild, false);
+});
+
+test('committed: an empty non-reset delta leaves the committed state unchanged', () => {
+  const first = messageEvent({ seq: 1, complete: true, texts: ['MINE'], sections: [active(NAME)] });
+  const empty = messageEvent({ seq: 2, texts: [], sections: [] });
+  const folded = foldSystemMessages([first, empty]);
+  assert.deepEqual(folded.sections, [{ name: NAME, order: 1000000, text: 'MINE' }]);
+  assert.equal(folded.complete, true, 'complete is a state, not a property of the empty delta');
+  assert.equal(folded.needsRebuild, false);
+  assert.equal(folded.messages.length, 2, 'the empty event still appears in the panel history');
+  assert.deepEqual(folded.messages[1].sections, []);
+  // An empty RESET is different: it clears the set.
+  const cleared = foldSystemMessages([first, messageEvent({ seq: 3, reset: true, texts: [], sections: [] })]);
+  assert.deepEqual(cleared.sections, []);
+  assert.equal(cleared.complete, false);
+});

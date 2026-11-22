@@ -68,6 +68,7 @@ function makeRequest({ method = 'GET', url = PING_PATH, headers = {} } = {}) {
  * Mount the plugin against doubles.
  * @param options.admit - what the connection service's `admit()` returns (0.2.3
  *   shape; the removed `requestRejection` deliberately does not exist here).
+ * @param options.connection - an explicit connection-service double.
  * @param options.omitConnection - mount without a connection service.
  * @param options.profileName - the official profile name that decides the g-036
  *   launch shape; `undefined` means "no profileContext service".
@@ -86,7 +87,7 @@ function mount(options = {}) {
     connection:
       options.omitConnection === true
         ? undefined
-        : { admit: options.admit ?? (() => ({ peer: { id: 'test-peer' } })) },
+        : (options.connection ?? { admit: options.admit ?? (() => ({ peer: { id: 'test-peer' } })) }),
     webServer: {
       register(route) {
         routes.push(route);
@@ -426,15 +427,27 @@ test('host: a non-GET request never records a report', async () => {
   assert.equal(JSON.parse((await call(route)).body).clientRenderer, null);
 });
 
-test('host: an unauthenticated request never records a report', async () => {
-  const { route } = mount();
-  // 0.2.3: `auth: 'required'` makes the carrier answer 401 before this handler.
-  // Model exactly that: the refused request never reaches the route, so it can
-  // never record a renderer report. The first real read must still be null.
-  assert.equal(route.auth, 'required');
+test('host: auth is carrier-owned, so the handler never touches the connection and a refused request records nothing', async () => {
+  // A handler that consulted the connection for admission would touch at least
+  // one member. This proxy makes that a test failure: `rejected()` may only read
+  // the service's presence.
+  const guarded = new Proxy({}, {
+    get(_target, property) {
+      throw new Error(`handler must not read connection.${String(property)} — the carrier owns auth`);
+    },
+  });
+  const { route } = mount({ connection: guarded });
+  assert.equal(route.auth, 'required', 'the carrier needs the declared policy');
+  const ok = await call(route, { url: `${PING_PATH}?renderer=primitives` });
+  assert.equal(ok.statusCode, 200, 'the handler runs with only the service present');
+  assert.equal(JSON.parse(ok.body).clientRenderer, 'primitives', 'and records the report it was given');
+
+  // A request the carrier refuses never reaches the handler: on a fresh mount
+  // (same doubles) the report is still null, because no successful read happened.
+  const fresh = mount();
   const refused = { statusCode: 401, body: '' };
   assert.equal(refused.statusCode, 401);
-  assert.equal(JSON.parse((await call(route)).body).clientRenderer, null);
+  assert.equal(JSON.parse((await call(fresh.route)).body).clientRenderer, null);
 });
 
 test('host: the auth policy is declared, and the removed requestRejection is never touched', async () => {
