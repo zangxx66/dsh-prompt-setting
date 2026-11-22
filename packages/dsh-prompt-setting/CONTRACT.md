@@ -772,10 +772,17 @@ session's log says the model was given. Since 0.2.3 a `system/message` is a
 per-source delta (`source.sections[]` with `contentIndex` / `noticeIndex`), an
 unchanged step commits **no** message at all, and a compaction rebuilds the head.
 `committed` folds the session's system messages with the same admission
-semantics as the Host's `systemSections` projection. Two differences are
-stated rather than hidden: a `compaction/summary` event sets `needsRebuild`
-(the next attempt rebuilds the head), and `sections[]` is sorted by `order` for
-stable display while the projection keeps insertion order.
+semantics as the Host's `systemSections` projection, and it also folds a
+`compaction/summary` event into `needsRebuild` (the projection does the same; the
+next attempt rebuilds the head). The one stated difference is display order:
+`sections[]` is sorted by `order` for a stable panel, while the projection keeps
+insertion order.
+
+The snapshot build reads `session.surface.systemNodes`, which only exposes
+`system/message` nodes. A compaction event is therefore **not** wired into the
+snapshot's `needsRebuild`: it stays `false` there unless the session log can
+expose that event through this source. The assembly watch's own fold does consume
+`compaction/summary` and reports `record.committed.needsRebuild`.
 
 - `sections[]` — the active committed instructions (`{name, order, text}`), sorted
   by `order` for display. A `retired` record removes the name; `source.reset`
@@ -8368,11 +8375,13 @@ for this revision (with `/ABS/PATH` and the token replaced). They never touch th
 user's real `~/.dsh`: `DSH_HOME` is a throwaway directory.
 
 ```sh
-# 1. a throwaway profile — never the user's ~/.dsh
-export DSH_HOME=$(mktemp -d)
-dsh --profile verify --from-default-profile web --dump-config >/dev/null
-dsh plugin --profile verify add file:/ABS/PATH/to/packages/dsh-prompt-setting
-dsh --profile verify --port 3199 --no-open   # keep it running; use a second terminal
+# 1. a throwaway profile — never the user's ~/.dsh.
+# Use a dedicated variable: do NOT export DSH_HOME globally, and never
+# `rm -rf "$DSH_HOME"` — an inherited DSH_HOME may point at the real profile.
+VERIFY_HOME=$(mktemp -d)
+DSH_HOME="$VERIFY_HOME" dsh --profile verify --from-default-profile web --dump-config >/dev/null
+DSH_HOME="$VERIFY_HOME" dsh plugin --profile verify add file:/ABS/PATH/to/packages/dsh-prompt-setting
+DSH_HOME="$VERIFY_HOME" dsh --profile verify --port 3199 --no-open   # keep it running; use a second terminal
 # 2. copy TOKEN from the printed boot line:  dsh web: http://127.0.0.1:3199/?token=...
 TOKEN='paste-the-token-here'
 curl -c /tmp/prompt-setting.jar -o /dev/null "http://127.0.0.1:3199/?token=$TOKEN"
@@ -8392,7 +8401,7 @@ curl -s -b /tmp/prompt-setting.jar -X POST \
 #   → result.value[...].fiberPhase === "active" for moduleName "dsh-prompt-setting"
 # 6. cleanup
 lsof -ti tcp:3199 | xargs kill 2>/dev/null || true
-rm -rf "$DSH_HOME" /tmp/prompt-setting.jar
+rm -rf "$VERIFY_HOME" /tmp/prompt-setting.jar
 ```
 
 **Reading the status codes** (the whole point of the recipe):
@@ -8403,7 +8412,8 @@ rm -rf "$DSH_HOME" /tmp/prompt-setting.jar
 | `401` | Mounted and `auth: "required"` is in force — the correct unauthenticated answer. |
 | `404` | The route is not mounted: the bundle is absent from the profile's `dsh.profile.bundles`, or the plugin did not load. |
 | `400` **plus a terminal `warn`** | The handler threw after admission — the old `connection.requestRejection` fence is still being called somewhere. |
-| `503 trust-fence-unavailable` | The `connection` service is absent, so the route fails closed (expected only on a host without it). |
+| `503 authentication unavailable` (plain carrier body) | The webServer has no Connection service at all: `webserver/authorize` cannot authenticate, so the carrier refuses before the route runs. |
+| `503 {"code":"trust-fence-unavailable"}` (JSON) | The carrier admitted the request but the handler cannot see the Connection service (a restricted/test host shape); this is the plugin's own fail-closed guard. |
 
 The migration deliberately does **not** edit any real profile: restoring the
 bundle row in `~/.dsh/profiles/web/package.json` is the owner's action, and the

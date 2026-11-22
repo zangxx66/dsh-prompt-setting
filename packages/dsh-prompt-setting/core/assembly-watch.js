@@ -901,6 +901,18 @@ export function createAssemblyWatch(options = {}) {
         }));
       }
 
+      if (event.type === 'compaction/summary') {
+        // The Host marks a rebuild pending on compaction. Keep the event in the
+        // bounded fold so `record.committed.needsRebuild` reports it; there is no
+        // delivery evidence to settle from a compaction itself.
+        record.committedEvents.push(event);
+        if (record.committedEvents.length > COMMITTED_EVENT_LIMIT) {
+          record.committedEvents.splice(0, record.committedEvents.length - COMMITTED_EVENT_LIMIT);
+        }
+        record.committed = foldSystemMessages(record.committedEvents);
+        return null;
+      }
+
       if (event.type === 'system/message') {
         const turn = event?.data?.turn;
         const step = event?.data?.step;

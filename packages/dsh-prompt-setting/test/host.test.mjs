@@ -445,8 +445,6 @@ test('host: auth is carrier-owned, so the handler never touches the connection a
   // A request the carrier refuses never reaches the handler: on a fresh mount
   // (same doubles) the report is still null, because no successful read happened.
   const fresh = mount();
-  const refused = { statusCode: 401, body: '' };
-  assert.equal(refused.statusCode, 401);
   assert.equal(JSON.parse((await call(fresh.route)).body).clientRenderer, null);
 });
 

@@ -1026,3 +1026,25 @@ test('assembly-watch 0.2.3: a rebuild/reset replaces the committed set, and comp
   assert.equal(committed.complete, true);
   assert.equal(committed.needsRebuild, false);
 });
+
+test('assembly-watch 0.2.3: a compaction event reaches record.committed.needsRebuild', () => {
+  const watch = createAssemblyWatch({ now: () => 0, sectionName: 'prompt-setting:custom-prompt' });
+  establish(watch, 's1');
+  watch.observeSessionEvent({ sessionId: 's1', event: systemEvent({ text: 'MINE', turn: 1, step: 1, seq: 2 }), at: 2 });
+  assert.equal(watch.status('s1').committed.needsRebuild, false);
+  watch.observeSessionEvent({
+    sessionId: 's1',
+    event: { type: 'compaction/summary', seq: 3, time: 0, data: {} },
+    at: 3,
+  });
+  const committed = watch.status('s1').committed;
+  assert.equal(committed.needsRebuild, true, 'the watch feeds compaction into the committed fold');
+  assert.deepEqual(committed.sections.map((section) => section.text), ['MINE'], 'the pre-rebuild state stays readable');
+  // A reset rebuild ends it.
+  watch.observeSessionEvent({
+    sessionId: 's1',
+    event: systemEvent({ text: 'REBUILT', turn: 1, step: 2, seq: 4, reset: true }),
+    at: 4,
+  });
+  assert.equal(watch.status('s1').committed.needsRebuild, false);
+});

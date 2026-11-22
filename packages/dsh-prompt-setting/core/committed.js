@@ -12,11 +12,11 @@
  * clock. It follows the same admission semantics as
  * `@deepseek-ai/dsh-system-prompt`'s `sectionAdmissions` projection
  * (`src/projection.ts`), so the snapshot's `committed` view and the plugin's
- * delivery verdict describe the state the service itself derives. Two deliberate
- * differences are stated rather than hidden: a `compaction/summary` event sets
- * `needsRebuild` (the projection does the same), and the returned `sections`
- * are sorted by `order` for a stable display (the projection keeps insertion
- * order; `committedTextOf` is order-independent).
+ * delivery verdict describe the state the service itself derives. It consumes
+ * `compaction/summary` events into `needsRebuild` just like the projection; the
+ * one stated difference is display order: the returned `sections` are sorted by
+ * `order` for a stable panel (the projection keeps insertion order;
+ * `committedTextOf` is order-independent).
  *   - `source.sections === undefined` ⇒ legacy whole-prompt message: the
  *     committed state is dropped and a rebuild is pending;
  *   - `source.reset` clears the previous set before applying;
