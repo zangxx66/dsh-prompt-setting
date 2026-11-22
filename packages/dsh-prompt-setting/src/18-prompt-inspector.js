@@ -47,11 +47,11 @@
       header: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8, padding: '10px 12px', borderBottom: `1px solid ${token.borderL2}`, cursor: 'move', touchAction: 'none' },
       close: { flex: 'none', width: 24, height: 24, padding: 0, border: 'none', borderRadius: 6, background: 'transparent', color: token.labelSecondary, cursor: 'pointer', font: 'inherit', fontSize: 16, lineHeight: '24px' },
       body: { display: 'flex', flexDirection: 'column', gap: 10, padding: '10px 12px 12px', overflowY: 'auto', minHeight: 0 },
-      // g-101 rework: no strip hairline / UA focus ring; the strip also sits outside the scrolling body.
-      tabs: { display: 'flex', flexWrap: 'wrap', gap: 2, margin: 0, padding: '0 12px', listStyle: 'none', border: 'none', borderBottom: 'none' },
-      // A transparent 2px bottom border keeps the row height; `outline: none` kills the UA focus ring.
-      tab: { flex: 'none', padding: '4px 10px', margin: 0, border: 'none', borderBottom: '2px solid transparent', borderRadius: '6px 6px 0 0', background: 'transparent', color: token.labelSecondary, cursor: 'pointer', font: 'inherit', fontSize: 12, lineHeight: '18px', outline: 'none', boxShadow: 'none' },
-      tabActive: { color: token.labelPrimary, fontWeight: 600, borderBottomColor: token.stateBusiness },
+      tabs: { display: 'flex', flexWrap: 'wrap', gap: 2, margin: 0, padding: '0 12px', listStyle: 'none' },
+      // Never draw the indicator with border*: React deletes a per-state longhand, and the shorthand's `transparent` is not remembered (falls back to currentColor).
+      tab: { position: 'relative', flex: 'none', padding: '4px 10px', margin: 0, background: 'transparent', color: token.labelSecondary, cursor: 'pointer', font: 'inherit', fontSize: 12, lineHeight: '18px', outline: 'none', boxShadow: 'none' },
+      tabActive: { color: token.labelPrimary, fontWeight: 600 },
+      tabUnderline: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 2, background: token.stateBusiness, borderRadius: 1 },
       tabPanel: { display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0, outline: 'none' },
       conclusion: { display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0, paddingTop: 10, borderTop: `1px solid ${token.borderL2}` },
       button: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 28, height: 28, flex: 'none', padding: 0, border: 'none', borderRadius: 8, background: 'transparent', cursor: 'pointer', font: 'inherit' },
@@ -76,12 +76,8 @@
     function promptInspectorNextTab(current, key) {
       const index = PROMPT_INSPECTOR_TABS.indexOf(current);
       if (index === -1) return null;
-      if (key === 'ArrowLeft' || key === 'Left') {
-        return PROMPT_INSPECTOR_TABS[(index + PROMPT_INSPECTOR_TABS.length - 1) % PROMPT_INSPECTOR_TABS.length];
-      }
-      if (key === 'ArrowRight' || key === 'Right') {
-        return PROMPT_INSPECTOR_TABS[(index + 1) % PROMPT_INSPECTOR_TABS.length];
-      }
+      if (key === 'ArrowLeft' || key === 'Left') return PROMPT_INSPECTOR_TABS[(index + PROMPT_INSPECTOR_TABS.length - 1) % PROMPT_INSPECTOR_TABS.length];
+      if (key === 'ArrowRight' || key === 'Right') return PROMPT_INSPECTOR_TABS[(index + 1) % PROMPT_INSPECTOR_TABS.length];
       if (key === 'Home') return PROMPT_INSPECTOR_TABS[0];
       if (key === 'End') return PROMPT_INSPECTOR_TABS[PROMPT_INSPECTOR_TABS.length - 1];
       return null;
@@ -1041,11 +1037,11 @@
               style: PROMPT_INSPECTOR_STYLE.tabs,
             },
             PROMPT_INSPECTOR_TABS.map((tab) =>
+              // A div on purpose: a native button carries a UA border that returns once inline `border:none` drops.
               h(
-                'button',
+                'div',
                 {
                   key: tab,
-                  type: 'button',
                   role: 'tab',
                   id: promptInspectorTabId(tab),
                   'aria-selected': activeTab === tab ? 'true' : 'false',
@@ -1060,9 +1056,13 @@
                     ? { ...PROMPT_INSPECTOR_STYLE.tab, ...PROMPT_INSPECTOR_STYLE.tabActive }
                     : PROMPT_INSPECTOR_STYLE.tab,
                 },
-                // No counts here on purpose: the top summary and the panel-level
-                // `data-inspector-total-*` stay the one place the numbers live.
-                t(PROMPT_INSPECTOR_TAB_LABEL_KEYS[tab]),
+                // No counts here on purpose: totals stay on the summary and the panel root.
+                [
+                  t(PROMPT_INSPECTOR_TAB_LABEL_KEYS[tab]),
+                  activeTab === tab
+                    ? h('span', { key: 'underline', 'data-inspector-tab-underline': '', style: PROMPT_INSPECTOR_STYLE.tabUnderline })
+                    : null,
+                ],
               ),
             ),
           )

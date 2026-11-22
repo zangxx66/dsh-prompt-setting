@@ -226,8 +226,8 @@ const REFS = [
   // ── 仓库内文档（零编译承诺 / 客户端入口为生成物；g-075 阶段 2 按 §9-1 裁决改口）──────
   { ref: 'README.md:139', file: 'README.md', from: 139, expect: '**零运行时依赖、零编译 / Zero runtime dependencies, zero compilation**' },
   { ref: 'NOTES.md:3635', file: 'NOTES.md', from: 3635, expect: '本包是**零编译**包（无 bundler / JSX / TypeScript）' },
-  { ref: 'CONTRACT.md:4600', file: 'CONTRACT.md', from: 4600, expect: '## 14. Client build stamp' },
-  { ref: 'CONTRACT.md:7999', file: 'CONTRACT.md', from: 7999, expect: 'no build step' },
+  { ref: 'CONTRACT.md:4610', file: 'CONTRACT.md', from: 4610, expect: '## 14. Client build stamp' },
+  { ref: 'CONTRACT.md:8009', file: 'CONTRACT.md', from: 8009, expect: 'no build step' },
   // ── 文档里实际引用的区间（补全，减少人工核对项）──────────────────────────
   { ref: 'client.js:55-55', file: 'client.js', from: 55, to: 55, expect: 'Two hard rules', toExpect: "*" },
   { ref: 'client.js:62-62', file: 'client.js', from: 62, to: 62, expect: 'Markers the page carries', toExpect: "*" },
@@ -267,7 +267,7 @@ const REFS = [
   { ref: 'index.js:2513-2876', file: 'index.js', from: 2513, to: 2876, expect: 'function handleHistory', toExpect: "*/", loose: true },
   { ref: 'CONTRACT.md:633', file: 'CONTRACT.md', from: 633, expect: '## 1. Routes and methods' },
   { ref: 'CONTRACT.md:2375', file: 'CONTRACT.md', from: 2375, expect: '## 13. Client-side contract' },
-  { ref: 'CONTRACT.md:4882-4890', file: 'CONTRACT.md', from: 4882, to: 4890, expect: 'what the page is running', toExpect: "moment." },
+  { ref: 'CONTRACT.md:4892-4900', file: 'CONTRACT.md', from: 4892, to: 4900, expect: 'what the page is running', toExpect: "moment." },
   { ref: 'README.md:370', file: 'README.md', from: 370, expect: '（本包零编译，客户端入口 `client.js` 是 `src/` 的生成物' },
   { ref: 'README.md:389', file: 'README.md', from: 389, expect: 'node --test' },
   { ref: 'NOTES.md:3679', file: 'NOTES.md', from: 3679, expect: '这一条对用户是' },

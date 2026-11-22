@@ -19701,9 +19701,10 @@ test('client: the inspector body is four tabs, only the active one is mounted, a
     ['sections', 'committed', 'contexts', 'messages'],
     '四个 tab，按固定顺序',
   );
-  // 标签复用既有 locale 键：不带计数、不新增词条。
+  // 标签复用既有 locale 键：不带计数、不新增词条（children = [label, underline|null]）。
+  const tabLabelOf = (node) => (Array.isArray(node.props.children) ? node.props.children[0] : node.props.children);
   assert.deepEqual(
-    tabs.map((node) => node.props.children),
+    tabs.map(tabLabelOf),
     [page.zh.viewSections, page.zh.inspCommitted, page.zh.inspContexts, page.zh.inspMessages],
   );
   assert.equal(collect(tree, (node) => node.props && node.props['data-inspector-tablist'] !== undefined).length, 1);
@@ -19750,7 +19751,7 @@ test('client: the inspector body is four tabs, only the active one is mounted, a
     `${page.zh.viewSections}${page.zh.assemblyLayerSep}5 · ${fmtExpected(page.zh.colChars, '58')}`,
   );
   // 标签文本里不得出现计数（「5」「2」等）。
-  for (const tab of tabs) assert.doesNotMatch(String(tab.props.children), /\b\d+\b/);
+  for (const tab of tabs) assert.doesNotMatch(String(tabLabelOf(tab)), /\b\d+\b/);
 });
 
 test('client: clicking a tab switches the view without a new read, and the conclusion stays (g-101)', async () => {
@@ -19864,39 +19865,48 @@ test('client: each tab keeps its own empty state, and the totals never reset (g-
   assert.equal(panel.props['data-inspector-total-sections'], '5', '总数不因 tab 隐藏而清零');
 });
 
-test('client: an inactive tab draws no line at all, and the old active tab returns to that exact style (g-101 rework)', async () => {
+test('client: the active indicator is its own element and no tab ever carries a border (g-101 rework)', async () => {
   const page = makePage({ primitives: 'throw', responses: defaultResponses() });
   page.loaded.module.__internals.promptInspector.open({ sessionId: 's1' });
   const entry = makeInspectorPanel(page);
   let tree = await entry.flush();
-  // (a) The strip itself must not draw a full-width hairline under the tabs.
-  const tablist = collect(tree, (node) => node.props && node.props['data-inspector-tablist'] !== undefined)[0];
-  assert.equal(tablist.props.style.borderBottom, 'none', 'tablist 无贯穿下边框');
-  assert.equal(tablist.props.style.border, 'none');
+  const borderKeysOf = (style) => Object.keys(style).filter((key) => key.toLowerCase().startsWith('border'));
+  const underlineOf = (tab) =>
+    collect(tab, (node) => node.props && node.props['data-inspector-tab-underline'] !== undefined);
   const stylesOf = (drawn) => inspectorTabNodes(drawn).map((tab) => ({ ...tab.props.style }));
+  // (a) The strip declares no border at all (not even a transparent placeholder).
+  const tablist = collect(tree, (node) => node.props && node.props['data-inspector-tablist'] !== undefined)[0];
+  assert.deepEqual(borderKeysOf(tablist.props.style), [], 'tablist 不含任何 border 属性');
+  // (b) An inactive tab has no border longhand/shorthand and no underline element.
   const initial = stylesOf(tree);
-  // (b) Every inactive tab is visually empty: transparent underline placeholder + no outline/ring.
   for (const position of [1, 2, 3]) {
-    assert.equal(initial[position].borderBottom, '2px solid transparent', '非激活 tab 只有透明占位');
+    assert.deepEqual(borderKeysOf(initial[position]), [], '非激活 tab 的 inline style 不含任何 border 属性');
     assert.equal(initial[position].outline, 'none', '非激活 tab 无 focus outline');
     assert.equal(initial[position].boxShadow, 'none');
-    assert.equal(initial[position].borderBottomColor, undefined, '非激活 tab 没有下划线颜色');
+    assert.equal(underlineOf(inspectorTabNodes(tree)[position]).length, 0, '非激活 tab 不渲染下划线元素');
   }
-  // (c) The active tab is the one with the business-colour underline.
-  assert.match(String(initial[0].borderBottomColor), /state-business-primary/, '激活 tab 的蓝色下划线');
-  assert.equal(initial[0].outline, 'none');
-  // (d) After switching, the old active tab's style is exactly the initial inactive style —
-  //     not just "not selected": no residual line, focus ring or colour survives.
+  // (c) The active tab owns the one underline element; its colour is the business token.
+  const initialTabs = inspectorTabNodes(tree);
+  assert.deepEqual(borderKeysOf(initial[0]), [], '激活 tab 也不靠 border 画线');
+  const activeUnderline = underlineOf(initialTabs[0]);
+  assert.equal(activeUnderline.length, 1, '激活 tab 渲染一个独立下划线元素');
+  assert.match(String(activeUnderline[0].props.style.background), /state-business-primary/);
+  assert.equal(activeUnderline[0].props.style.height, 2);
+  assert.equal(activeUnderline[0].props.style.position, 'absolute');
+  // (d) Switching removes the element from the old tab and leaves its inline style with no border keys.
   tree = clickInspectorTab(entry, 'committed');
-  const after = stylesOf(tree);
-  assert.deepEqual(after[0], initial[1], '原激活 tab 回到初始非激活样式（逐字段）');
-  assert.deepEqual(after[2], initial[1]);
-  assert.deepEqual(after[3], initial[1]);
-  assert.match(String(after[1].borderBottomColor), /state-business-primary/, '新激活 tab 接管下划线');
-  assert.equal(after[1].outline, 'none');
-  // 再切回来：原激活样式仍是同一份快照。
+  const afterTabs = inspectorTabNodes(tree);
+  assert.equal(underlineOf(afterTabs[0]).length, 0, '原激活 tab 的 DOM 里不再有下划线元素');
+  assert.deepEqual(borderKeysOf({ ...afterTabs[0].props.style }), [], '原激活 tab 的 inline style 不含任何 border 属性');
+  assert.deepEqual({ ...afterTabs[0].props.style }, initial[1], '原激活 tab 与初始非激活样式逐字段一致');
+  assert.equal(underlineOf(afterTabs[1]).length, 1, '新激活 tab 接管下划线元素');
+  assert.deepEqual(borderKeysOf({ ...afterTabs[1].props.style }), []);
+  // And back: the old tab stays border-free and the element only ever exists on the active tab.
   tree = clickInspectorTab(entry, 'sections');
-  assert.deepEqual(stylesOf(tree)[1], initial[1], '切回后同一个 tab 仍无残留标识');
+  const backTabs = inspectorTabNodes(tree);
+  assert.equal(underlineOf(backTabs[1]).length, 0);
+  assert.deepEqual(borderKeysOf({ ...backTabs[1].props.style }), []);
+  assert.equal(underlineOf(backTabs[0]).length, 1);
 });
 
 test('client: the tab strip sits outside the scrolling body, so it cannot scroll away (g-101 rework)', async () => {
