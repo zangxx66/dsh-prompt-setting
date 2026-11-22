@@ -19078,6 +19078,13 @@ function inspectorTabPanelNode(tree) {
   return found[0];
 }
 
+/** The one scrolling body node (g-101 rework: it no longer contains the tab strip). */
+function inspectorBodyNode(tree) {
+  const found = collect(tree, (node) => node.props && node.props['data-inspector-body'] !== undefined);
+  assert.equal(found.length, 1, 'exactly one body node');
+  return found[0];
+}
+
 /** Click one tab, then re-render — `draw` never re-runs the read effects (g-101). */
 function clickInspectorTab(panel, tab) {
   const node = inspectorTabNodes(panel.draw()).find((candidate) => candidate.props['data-inspector-tab'] === tab);
@@ -19855,6 +19862,76 @@ test('client: each tab keeps its own empty state, and the totals never reset (g-
   assert.equal(panel.props['data-inspector-total-messages'], '0');
   assert.equal(panel.props['data-inspector-total-committed'], '0');
   assert.equal(panel.props['data-inspector-total-sections'], '5', '总数不因 tab 隐藏而清零');
+});
+
+test('client: an inactive tab draws no line at all, and the old active tab returns to that exact style (g-101 rework)', async () => {
+  const page = makePage({ primitives: 'throw', responses: defaultResponses() });
+  page.loaded.module.__internals.promptInspector.open({ sessionId: 's1' });
+  const entry = makeInspectorPanel(page);
+  let tree = await entry.flush();
+  // (a) The strip itself must not draw a full-width hairline under the tabs.
+  const tablist = collect(tree, (node) => node.props && node.props['data-inspector-tablist'] !== undefined)[0];
+  assert.equal(tablist.props.style.borderBottom, 'none', 'tablist 无贯穿下边框');
+  assert.equal(tablist.props.style.border, 'none');
+  const stylesOf = (drawn) => inspectorTabNodes(drawn).map((tab) => ({ ...tab.props.style }));
+  const initial = stylesOf(tree);
+  // (b) Every inactive tab is visually empty: transparent underline placeholder + no outline/ring.
+  for (const position of [1, 2, 3]) {
+    assert.equal(initial[position].borderBottom, '2px solid transparent', '非激活 tab 只有透明占位');
+    assert.equal(initial[position].outline, 'none', '非激活 tab 无 focus outline');
+    assert.equal(initial[position].boxShadow, 'none');
+    assert.equal(initial[position].borderBottomColor, undefined, '非激活 tab 没有下划线颜色');
+  }
+  // (c) The active tab is the one with the business-colour underline.
+  assert.match(String(initial[0].borderBottomColor), /state-business-primary/, '激活 tab 的蓝色下划线');
+  assert.equal(initial[0].outline, 'none');
+  // (d) After switching, the old active tab's style is exactly the initial inactive style —
+  //     not just "not selected": no residual line, focus ring or colour survives.
+  tree = clickInspectorTab(entry, 'committed');
+  const after = stylesOf(tree);
+  assert.deepEqual(after[0], initial[1], '原激活 tab 回到初始非激活样式（逐字段）');
+  assert.deepEqual(after[2], initial[1]);
+  assert.deepEqual(after[3], initial[1]);
+  assert.match(String(after[1].borderBottomColor), /state-business-primary/, '新激活 tab 接管下划线');
+  assert.equal(after[1].outline, 'none');
+  // 再切回来：原激活样式仍是同一份快照。
+  tree = clickInspectorTab(entry, 'sections');
+  assert.deepEqual(stylesOf(tree)[1], initial[1], '切回后同一个 tab 仍无残留标识');
+});
+
+test('client: the tab strip sits outside the scrolling body, so it cannot scroll away (g-101 rework)', async () => {
+  const page = makePage({ primitives: 'throw', responses: defaultResponses() });
+  page.loaded.module.__internals.promptInspector.open({ sessionId: 's1' });
+  const entry = makeInspectorPanel(page);
+  let tree = await entry.flush();
+  const panel = inspectorPanelNode(tree);
+  const body = inspectorBodyNode(tree);
+  // (a) The strip is a direct child of the panel and is not inside the body.
+  const panelChildren = Array.isArray(panel.props.children) ? panel.props.children : [panel.props.children];
+  const directTablist = panelChildren.find((child) => child && child.props && child.props['data-inspector-tablist'] !== undefined);
+  const directBody = panelChildren.find((child) => child && child.props && child.props['data-inspector-body'] !== undefined);
+  assert.notEqual(directTablist, undefined, 'tablist 是 panel 的直接子节点（不在 body 内）');
+  assert.notEqual(directBody, undefined);
+  assert.ok(panelChildren.indexOf(directTablist) < panelChildren.indexOf(directBody), 'tablist 在 body 之前');
+  assert.equal(collect(body, (node) => node.props && node.props['data-inspector-tablist'] !== undefined).length, 0, 'body 不再包含 tablist');
+  // (b) The scrolling body still carries summary + the active tabpanel + the standing conclusion.
+  assert.equal(body.props.style.overflowY, 'auto', 'body 仍是滚动容器');
+  assert.equal(collect(body, (node) => node.props && node.props['data-inspector-summary'] !== undefined).length, 1);
+  assert.equal(collect(body, (node) => node.props && node.props['data-inspector-tabpanel'] !== undefined).length, 1);
+  assert.equal(collect(body, (node) => node.props && node.props['data-inspector-conclusion'] !== undefined).length, 1);
+  // (c) Switching leaves the strip in place and re-reads nothing.
+  const readsAfterOpen = page.router.calls.length;
+  tree = clickInspectorTab(entry, 'messages');
+  const switched = inspectorPanelNode(tree);
+  const switchedChildren = Array.isArray(switched.props.children) ? switched.props.children : [switched.props.children];
+  assert.ok(
+    switchedChildren.indexOf(switchedChildren.find((child) => child && child.props && child.props['data-inspector-tablist'] !== undefined))
+      < switchedChildren.indexOf(switchedChildren.find((child) => child && child.props && child.props['data-inspector-body'] !== undefined)),
+    '切换后 tablist 仍在 body 之前',
+  );
+  assert.equal(collect(inspectorBodyNode(tree), (node) => node.props && node.props['data-inspector-tabpanel'] !== undefined)[0]
+    .props['data-inspector-tabpanel'], 'messages');
+  assert.equal(page.router.calls.length, readsAfterOpen, '切换不新增请求');
 });
 
 // #endregion

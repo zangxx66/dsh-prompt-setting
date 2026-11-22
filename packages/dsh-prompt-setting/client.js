@@ -14357,8 +14357,10 @@ window.__ModuleLoader__.load({
       header: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8, padding: '10px 12px', borderBottom: `1px solid ${token.borderL2}`, cursor: 'move', touchAction: 'none' },
       close: { flex: 'none', width: 24, height: 24, padding: 0, border: 'none', borderRadius: 6, background: 'transparent', color: token.labelSecondary, cursor: 'pointer', font: 'inherit', fontSize: 16, lineHeight: '24px' },
       body: { display: 'flex', flexDirection: 'column', gap: 10, padding: '10px 12px 12px', overflowY: 'auto', minHeight: 0 },
-      tabs: { display: 'flex', flexWrap: 'wrap', gap: 2, margin: 0, padding: 0, listStyle: 'none', borderBottom: `1px solid ${token.borderL2}` },
-      tab: { flex: 'none', padding: '4px 10px', margin: 0, border: 'none', borderBottom: '2px solid transparent', borderRadius: '6px 6px 0 0', background: 'transparent', color: token.labelSecondary, cursor: 'pointer', font: 'inherit', fontSize: 12, lineHeight: '18px' },
+      // g-101 rework: no strip hairline / UA focus ring; the strip also sits outside the scrolling body.
+      tabs: { display: 'flex', flexWrap: 'wrap', gap: 2, margin: 0, padding: '0 12px', listStyle: 'none', border: 'none', borderBottom: 'none' },
+      // A transparent 2px bottom border keeps the row height; `outline: none` kills the UA focus ring.
+      tab: { flex: 'none', padding: '4px 10px', margin: 0, border: 'none', borderBottom: '2px solid transparent', borderRadius: '6px 6px 0 0', background: 'transparent', color: token.labelSecondary, cursor: 'pointer', font: 'inherit', fontSize: 12, lineHeight: '18px', outline: 'none', boxShadow: 'none' },
       tabActive: { color: token.labelPrimary, fontWeight: 600, borderBottomColor: token.stateBusiness },
       tabPanel: { display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0, outline: 'none' },
       conclusion: { display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0, paddingTop: 10, borderTop: `1px solid ${token.borderL2}` },
@@ -15437,6 +15439,7 @@ window.__ModuleLoader__.load({
               '×',
             ),
           ),
+          tabList,
           h(
             'div',
             { 'data-inspector-body': '', style: PROMPT_INSPECTOR_STYLE.body },
@@ -15451,7 +15454,6 @@ window.__ModuleLoader__.load({
               },
               summaryText,
             ),
-            tabList,
             tabPanel,
             // g-101: the conclusion block (layers + assembly + frozen + time)
             // lives below the tab content and never switches with the tab.

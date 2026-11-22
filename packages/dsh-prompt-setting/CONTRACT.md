@@ -4574,25 +4574,28 @@ closes through the close button, the scrim click or Escape — focus returns to 
 composer editor. Per-row `data-section-*` / `data-inspector-*` attributes are the
 probe surface; no class name is part of the contract.
 
-**g-101 — the body is four tabs plus a standing conclusion block.** The body
-renders a `role="tablist"` (`data-inspector-tablist`) with four `role="tab"`
-buttons — 分段 / 已提交 / 上下文 / 累计 system/message — labelled by the existing
-`viewSections` / `inspCommitted` / `inspContexts` / `inspMessages` keys: no new
-string, and no count on a tab label. Each tab carries `data-inspector-tab`
-(its key), `data-inspector-tab-active` (`"true"` only for the active one), an
-`id`, `aria-selected`, `aria-controls`, and a roving `tabIndex`. Exactly one
-`role="tabpanel"` (`data-inspector-tabpanel`, `aria-labelledby` = the active
-tab's `id`) is mounted at a time, and it keeps that view's existing
-`data-inspector-block` value (`sections` / `committed` / `contexts` /
-`messages`) together with its empty-state and committed-unavailable semantics.
-分段 is the default on every open — the choice is not persisted. Click and
-←/→/Home/End switch tabs (the arrows wrap; Home/End jump to the ends); a switch
-is local state only, so it issues **no** request and does not re-read the three
-`GET`s. Below the tab content, `data-inspector-conclusion` always carries the
-unchanged `layers` + `assembly` blocks, the frozen fact and the injection time;
-it never switches with the tab. The top summary and the panel-root
-`data-inspector-total-*` keep reporting **all** views' totals regardless of
-which tab is showing.
+**g-101 — the body is four tabs plus a standing conclusion block.** The panel
+renders a `role="tablist"` (`data-inspector-tablist`) as a sibling **above** the
+scrolling body, so a long list scrolls without taking the tabs away; it holds
+four `role="tab"` buttons — 分段 / 已提交 / 上下文 / 累计 system/message —
+labelled by the existing `viewSections` / `inspCommitted` / `inspContexts` /
+`inspMessages` keys: no new string, and no count on a tab label. Each tab carries
+`data-inspector-tab` (its key), `data-inspector-tab-active` (`"true"` only for
+the active one), an `id`, `aria-selected`, `aria-controls`, and a roving
+`tabIndex`. Exactly one `role="tabpanel"` (`data-inspector-tabpanel`,
+`aria-labelledby` = the active tab's `id`) is mounted at a time, and it keeps
+that view's existing `data-inspector-block` value (`sections` / `committed` /
+`contexts` / `messages`) together with its empty-state and committed-unavailable
+semantics. An inactive tab draws no visible border, ring or marker at all — only
+the active tab carries the business-colour underline (a transparent 2px
+placeholder keeps the row height stable). 分段 is the default on every open —
+the choice is not persisted. Click and ←/→/Home/End switch tabs (the arrows wrap;
+Home/End jump to the ends); a switch is local state only, so it issues **no**
+request and does not re-read the three `GET`s. Below the tab content,
+`data-inspector-conclusion` always carries the unchanged `layers` + `assembly`
+blocks, the frozen fact and the injection time; it never switches with the tab.
+The top summary and the panel-root `data-inspector-total-*` keep reporting
+**all** views' totals regardless of which tab is showing.
 
 ## 14. Client build stamp (Revision 6; the bundle ships chunks in Revision 29)
 
