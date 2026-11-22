@@ -11496,11 +11496,11 @@ scrim 与面板都显式 `pointerEvents: 'auto'`。**不**做 DOM 增强、**不
    `{at,digest,length,configured,assemblyState,deliveryState,deliveryBasis,textMatched,name,turn,step,surfaceOp}`。
    每次 `observeAssembly` 写入（含「无变化」轮次）；由该 step 自己的 `system/message` 或 `step/end` 结算：
    committed 文本 digest 匹配 ⇒ `delivered`（本步无消息时 `basis:'committed'`；事件确实携带本段时
-   `basis:'system-message'`），已知不匹配才 `unconfirmed`，看不到 committed 则保持 `waiting` 不猜。
+   `basis:'system-message'`），已知不匹配才 `unconfirmed`；看不到 committed 时本轮边界前保持 `waiting`、边界后收敛 `unknown`（§179 的新状态机已取代本节此处的表述）。
    下一次 `agent/pre-step` 同时给上一轮补 tag / 兜底结算。
 2. **纯读兜底**：`status(sessionId, {committedText})` 仅在返回的**副本**上结算仍 `waiting` 的最近一轮——
    历史/重启会话的第一轮无变化、不会产生 `system/message`，本 mount 的 fold 无从判断，而路由每次都会把
-   会话日志折叠成 `committed`，把该段文本传进来即可判定。record 保持 `waiting`，后续事件仍拥有真实结论。
+   会话日志折叠成 `committed`，把该段文本传进来即可判定。record 在边界前保持 `waiting`、边界后收敛 `unknown`；后续事件仍拥有真实结论（§179）。
 3. **`index.js`**：`GET /assembly-status` 先 `committedViewFor` 再 `status(..., {committedText})`，仍是纯读，
    不新增每次读盘/每次装配的 IO（committed 折叠本来就在这次请求内做）。
 4. **客户端**（`src/04-helpers-a.js` 共享、`src/10` 设置页、`src/16` 状态栏、`src/17` 签名）：优先级
@@ -11539,7 +11539,7 @@ scrim 与面板都显式 `pointerEvents: 'auto'`。**不**做 DOM 增强、**不
 - 「最近一轮」是**本 mount** 的观察：重启后未发消息前不存在最近一轮，页面只能显示会话日志的已提交段，
   这是设计选择，不是缺陷。
 - 交付层仍不声称 HTTP 请求真的发出（与 §21 既有口径一致）。
-- 空插件段（未配置 Prompt）的轮次保持 `waiting`，界面显示未装配，不伪造 delivered。
+- 空插件段（未配置 Prompt）的轮次在边界收敛为 `not-applicable`（§179 的新状态机；本节早先写作「保持 waiting」），界面显示未装配，不伪造 delivered。
 
 ## 179. g-100 att-002 返工：最近一轮的终态与有界 follow-up（2026-11-23，基线 `ab3c2f8`，隔离工作树 `g-100-att-02`）
 
@@ -11595,3 +11595,25 @@ scrim 与面板都显式 `pointerEvents: 'auto'`。**不**做 DOM 增强、**不
 - `test/assembly-watch.test.mjs` 57 pass（新增/改写 6 条）；`test/client.test.mjs` 401 pass（新增 3 条，
   含 follow-up 纯函数与切 tab 重置）；`test/route.test.mjs` 116 pass。
 - 全量 **1149 pass / 0 fail**；`node scripts/verify.mjs` 6 步 0 失败。
+
+## 180. g-100 att-002 收尾：残项微修（2026-11-23，基线 `39bf3de`，隔离工作树 `g-100-att-02`）
+
+增量评审 PASS，另点名 7 条非阻断残留；本轮只修其中 1–5 与 6（JSDoc），不动 `src/13-page-a.js:905-911`。
+
+1. **CONTRACT §22 键数与行数**：旧值（617 / 619 / 566+51）统一为 **620 键 / 569 词条 + 51 error /
+   624 行**；Revision 59 的句子补上 B1 轮新增的 3 个终态键（`assemblyDeliveryNotApplicable`、
+   `assemblyDeliveryUnknown`、`barSummaryUnknown`），数据文件与测试此前已正确，只改契约文字。
+2. **architecture-map 入口函数行号**：按当前真源逐条重算（段区间/行数已对，函数列漏更新），44 处更新，
+   例如 `editGate` 3313、`renderStatusLine` 5152、`planAssemblyToasts` 6759、`ComposerAssemblyBar`
+   13113、`useComposerBarLiveRead` 14306、`safeT` 2226（评审示例值比真源小 1，以真源实际行为准）。
+3. **NOTES §178 旧句**：三处「保持 waiting / record 保持 waiting」改为边界前 waiting、边界后
+   `unknown`/`not-applicable`，并注明由 §179 取代，避免与 §179 自相矛盾。
+4. **补测**：非空 `waiting` 轮次在传入匹配的 `committedText` 时 `status()` 仍返回 `waiting` 且 record
+   不变（读不结算在飞行中的轮次）；边界后由 `step/end` 结算。
+5. **统一结算判定**：`settleLastAtBoundary(last, matched, basis, boundary)` 现在同时服务边界与同 step
+   `system/message`。空段即使 complete/rebuild 消息为本段写入空文本块（digest 相同），也判
+   `not-applicable` 而非 `delivered`；`system/message` 的 `matched === null` 仍保持 `waiting`（本 step
+   可能还有证据），边界才收敛 `unknown`。补对应用例。
+6. **`lastAssemblyView` JSDoc**：改为现状（`committedText` 只重开 `unknown`；非空 `waiting` 原样返回）。
+
+验证：`client-build --check` ok；`verify` 6 步 0 失败；全量 **1151 pass / 0 fail**。

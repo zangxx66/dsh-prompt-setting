@@ -800,22 +800,28 @@ export function createAssemblyWatch(options = {}) {
   }
 
   /**
-   * Settle the latest round **at a round boundary** (its own `step/end`, or the
-   * next `agent/pre-step` when that end was never observed).
+   * Settle the latest round from one piece of evidence — the shared judge for
+   * **both** this round's `system/message` and a round boundary (`step/end`, or
+   * the next `agent/pre-step` when that end was never observed).
    *
-   * A boundary is the last moment a round can still gain evidence, so this is
-   * where `waiting` must end — every time, for every round. Two cases would
-   * otherwise hang forever (review g-100 B1):
+   * The two call sites must agree on the two never-provable shapes, otherwise
+   * the same empty round could be `delivered` from one path and
+   * `not-applicable` from the other (review g-100 residual #5):
    *   - **an empty section** (`assemblyState: 'empty'`): nothing could have been
-   *     delivered, so the honest state is `not-applicable`, not "still waiting";
-   *   - **an unreadable committed section** (`matched === null`): no later event
-   *     can fill the gap, so the state converges to `unknown` instead of waiting
-   *     on evidence that will never arrive.
+   *     delivered — even when a complete/rebuild message writes an empty text
+   *     block for this section — so the answer is `not-applicable`;
+   *   - **an unreadable committed section** (`matched === null`): at a boundary
+   *     no later event can fill the gap, so it converges to `unknown`; a
+   *     `system/message` may still be followed by the step's other evidence, so
+   *     it leaves the round `waiting`.
    * @param last - `record.lastAssembly`.
    * @param matched - `lastAssemblyMatches`'s answer (`true` / `false` / `null`).
+   * @param basis - `'system-message'` / `'committed'`, used when delivered.
+   * @param boundary - `true` for `step/end` / next `pre-step`, `false` for a
+   *   same-step `system/message`.
    * @returns the same object, for chaining.
    */
-  function settleLastAtBoundary(last, matched) {
+  function settleLastAtBoundary(last, matched, basis = 'committed', boundary = true) {
     if (last === null || last === undefined) return last;
     if (last.assemblyState === 'empty') {
       last.deliveryState = 'not-applicable';
@@ -824,12 +830,13 @@ export function createAssemblyWatch(options = {}) {
       return last;
     }
     if (matched === null) {
+      if (boundary !== true) return last;
       last.deliveryState = 'unknown';
       last.deliveryBasis = null;
       last.textMatched = null;
       return last;
     }
-    return settleLastAssembly(last, matched, 'committed');
+    return settleLastAssembly(last, matched, basis);
   }
 
   /**
@@ -1088,16 +1095,17 @@ export function createAssemblyWatch(options = {}) {
           if (!Number.isFinite(lastRound.turn) && Number.isFinite(turn)) lastRound.turn = turn;
           if (!Number.isFinite(lastRound.step) && Number.isFinite(step)) lastRound.step = step;
           if (lastRound.turn === turn && lastRound.step === step) {
-            const matched = lastAssemblyMatches(record, lastRound);
-            if (matched === true) {
-              // `system-message` only when **this** event carries our section;
-              // a delta from another source still proves the committed text,
-              // which is the `committed` basis.
-              settleLastAssembly(lastRound, true, eventCarriesSection(event) ? 'system-message' : 'committed');
-              lastRound.surfaceOp = record.recentSystem.surfaceOp;
-            } else if (matched === false) {
-              settleLastAssembly(lastRound, false, null);
-            }
+            // One shared judge with the two boundary paths (review #5): an empty
+            // section is `not-applicable` even when this message wrote an empty
+            // text block for it (complete/rebuild), and a `null` comparison
+            // stays `waiting` because this step's own end may still add evidence.
+            settleLastAtBoundary(
+              lastRound,
+              lastAssemblyMatches(record, lastRound),
+              eventCarriesSection(event) ? 'system-message' : 'committed',
+              false,
+            );
+            if (lastRound.deliveryState === 'delivered') lastRound.surfaceOp = record.recentSystem.surfaceOp;
           }
         }
         const active = record.active;
@@ -1225,20 +1233,22 @@ export function createAssemblyWatch(options = {}) {
   }
 
   /**
-   * The read-only view of the latest round, with the session log's fold as the
-   * last piece of evidence for a still-`waiting` delivery.
+   * The read-only view of the latest round, using the session log's fold to
+   * re-open a boundary-converged `unknown` delivery.
    *
    * Why it exists: a **historical** conversation — one created before this
    * plugin was mounted, or one reopened after a Host restart — has no in-memory
    * observation, and its first unchanged round commits **no** `system/message`
-   * at all. This mount's own fold then cannot prove the delivery, while the
-   * session log already can (the committed section is right there). The route
-   * folds that log on every read and hands the one section's text in as
-   * `committedText`; deciding from it costs no IO here and writes nothing.
+   * at all. At that round's boundary this mount folds nothing, so the record
+   * converges to `unknown` (g-100 B1); the session log, however, already carries
+   * the committed section. The route folds that log on every read and hands the
+   * one section's text in as `committedText`; deciding from it costs no IO here
+   * and writes nothing.
    *
-   * **Read-only is a contract** (review W4): the returned object is a copy. The
-   * record keeps `waiting`, so the step's own later `system/message` or
-   * `step/end` still owns — and may still change — the real verdict.
+   * **Read-only is a contract** (review W4): the returned object is a copy, and
+   * `committedText` can only re-open `unknown` — a non-empty `waiting` round is
+   * genuinely in flight and is returned untouched, while `not-applicable` /
+   * `delivered` / `unconfirmed` are final. The record keeps its own state.
    * @param record - the session record.
    * @param options - `{committedText}`: the authoritative fold's text for the
    *   reserved section (a string), or absent when this mount only has its own.

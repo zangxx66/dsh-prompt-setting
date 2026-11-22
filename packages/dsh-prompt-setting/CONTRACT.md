@@ -8162,7 +8162,7 @@ transient one:
 | `waiting` | The round was assembled and its boundary — its own `step/end`, or the next `agent/pre-step` when that end was missed — has not been observed yet. A read never settles it: inventing a verdict from an older committed text is the mistake §21.3 forbids. | no |
 | `delivered` | At the boundary (or from a same-step `system/message`): the committed reserved text matches the round's digest. `basis: "committed"` when the step legitimately committed no message; `basis: "system-message"` only when that very event carried this section. | yes |
 | `unconfirmed` | The boundary saw a committed text that **differs** from this round's. | yes |
-| `not-applicable` | The round's plugin section was empty (`assemblyState: "empty"`): there was nothing to deliver. Settled at the boundary; a read also collapses a still-waiting empty round. | yes |
+| `not-applicable` | The round's plugin section was empty (`assemblyState: "empty"`): there was nothing to deliver. Settled at the boundary; a same-step `system/message` agrees (one shared judge, below), and a read also collapses a still-waiting empty round. | yes |
 | `unknown` | The boundary arrived while this mount could not read the committed section at all. No later event can fill the gap, so `waiting` would hang forever. | yes |
 
 Rules that follow from the table:
@@ -8175,7 +8175,13 @@ Rules that follow from the table:
 - **A read never writes a verdict.** `status()` re-opens `unknown` **in the
   returned copy only** when the route passes the session log's fold; the record
   keeps `unknown`. A non-empty `waiting` round is left alone — it is genuinely in
-  flight.
+  flight. (A matching `committedText` handed to a read of an in-flight round is
+  therefore **not** used: it would turn "not ended yet" into a verdict.)
+- **One judge for messages and boundaries.** A same-step `system/message` and
+  both boundary events call the same settle function. The consequence worth
+  stating: an empty round stays `not-applicable` even when a complete/rebuild
+  message writes an empty text block for this section — matching digests do not
+  turn "nothing to deliver" into `delivered`.
 - **The follow-up window still matters** (§21.5): an empty or unreadable round
   never triggers another request, and every follow-up reason shares the 8-read
   cap, so no surface can poll a quiet conversation forever.
@@ -8186,9 +8192,11 @@ form is `barSummaryUnknown`).「等待」is used only for `waiting`.
 
 ## 22. The locale dictionaries (g-066, Revision 49)
 
-Every user-visible string this plugin renders — **617** keys per language in
-0.3.0 (Revision 59 added 7 latest-round/historical-session keys; Revision 58 added
-13 inspector/committed/delivery-basis keys; 597 since g-084) — used to
+Every user-visible string this plugin renders — **620** keys per language in
+0.3.0 (Revision 59 added the 7 latest-round/historical-session keys **and, in the B1
+rework, 3 terminal delivery-state keys** — `assemblyDeliveryNotApplicable`,
+`assemblyDeliveryUnknown`, `barSummaryUnknown`; Revision 58 added 13
+inspector/committed/delivery-basis keys; 597 since g-084) — used to
 be hardcoded inside `client.js`: a 513-key `zh` object, a 513-key `en` object,
 and an `ERROR_TEXT` table of 51 `code → [zh, en]` rows that a loop expanded into
 `error.<code>` entries. The copy now lives in JSON files, and the inlined
@@ -8198,7 +8206,7 @@ Since **g-092** the same copy ships in the **eight interface languages the Host
 itself carries** (`@deepseek-ai/dsh-client-locale` 0.2.2: `zh`, `en`, `ja`, `es`,
 `fr`, `de`, `ru`, `pt`; the last six fall back to `en` in the Host). The six new
 dictionaries are real translations, key-for-key and line-count-for-line-count
-with `en`: only values differ, never keys, never the 619-line block shape. The
+with `en`: only values differ, never keys, never the 624-line block shape. The
 translation gate keeps `en` as the baseline: every `{placeholder}` set must match
 `en` verbatim, no non-`zh` file may carry CJK, and `ja` values must carry
 Japanese script (or be an untranslated technical skeleton).
@@ -8206,7 +8214,7 @@ Japanese script (or be an untranslated technical skeleton).
 ### 22.1 Source of truth
 
 - `locale/<language>.json` — eight files, one per Host language — are the
-  **only** human source. Each holds exactly 617 string values: the 566 main keys
+  **only** human source. Each holds exactly 620 string values: the 569 main keys
   plus 51 `error.<code>` keys. Keys are identical across all eight files, **in
   the same order** (the order is what the generated block follows, so a
   reordered file is a 546-line diff rather than a copy change).
@@ -8216,7 +8224,7 @@ Japanese script (or be an untranslated technical skeleton).
   From it the script derives (a) the JSON files it reads, (b) the generated
   segment groups — **one language per segment** since Revision 58: 610 keys × 2
   languages + two headers used to be 1220 lines, over the 1200-line segment
-  budget, so each dictionary now owns its slice (~619 lines) — and (c) the boot
+  budget, so each dictionary now owns its slice (624 lines) — and (c) the boot
   segment's index (`19 + segments - 1`; slot 18 is the plugin's
   prompt-inspector slice, so 0.3.0's boot is `26-boot.js`). Adding a ninth
   language therefore means one entry in `LOCALES` + one JSON; a test pins that
@@ -8257,7 +8265,7 @@ forms and the g-092 compatibility ladder are §22.6).
 | `scripts/locale-pack.mjs --write` | Re-renders every segment from the JSON (creates a missing language segment, renumbers boot if the group count grew). Idempotent: a second run changes nothing. |
 | `scripts/locale-pack.mjs --check` | Fails (exit 1) when a segment is not byte-for-byte what `--write` would produce, or when one language's block appears in two segments. |
 | `scripts/prepare.mjs` → `LOCALE-SYNC` | The same check on the **install/publish** path, plus a `files` allowlist test for all eight JSONs (a source that does not ship cannot be re-derived from the installed package). |
-| `test/locale.test.mjs` | Key parity across all eight files, the 566 + 51 split, no placeholder drift, byte equality with `--write`, a negative control (one drifted character is refused), non-zh copy carrying no CJK, the `ja` stage hook (placeholder == en, translation must carry Japanese script), the derived segment table (every language once, one per segment, boot index), and that adding a ninth language needs no other edit. |
+| `test/locale.test.mjs` | Key parity across all eight files, the 569 + 51 split, no placeholder drift, byte equality with `--write`, a negative control (one drifted character is refused), non-zh copy carrying no CJK, the `ja` stage hook (placeholder == en, translation must carry Japanese script), the derived segment table (every language once, one per segment, boot index), and that adding a ninth language needs no other edit. |
 | `test/client.test.mjs` | The registration shape: baseline object form first, then one single-language call per extra locale; two compatibility seats (an old Host refusing the single-language form keeps zh/en; a Host rejecting one locale id drops only that language) still apply without a white screen. |
 
 ### 22.4 Error codes
@@ -8497,7 +8505,7 @@ history; the state is reported unknown until a message is observed.
 - `dsh.client.inject`: `@deepseek-ai/dsh-client-ui-primitives`,
   `@deepseek-ai/dsh-client-connection`, `@deepseek-ai/dsh-client-locale`,
   `@deepseek-ai/dsh-client-ui-settings`.
-- Locale layout: one dictionary per generated segment (617 keys each), segments
+- Locale layout: one dictionary per generated segment (620 keys each), segments
   `02-locale.js` + `19`–`25`; boot is `26-boot.js` (§22).
 
 ### 24.6 Real-machine verification recipe

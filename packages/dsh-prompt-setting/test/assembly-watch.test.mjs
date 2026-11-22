@@ -1227,3 +1227,31 @@ test('assembly-watch g-100: a delta from another source proves "committed", not 
     'this message did not carry our section, so the proof is the committed text',
   );
 });
+
+test('assembly-watch g-100 #4: committedText never settles an in-flight, non-empty round', () => {
+  const watch = createAssemblyWatch({ now: () => 0, sectionName: 'prompt-setting:custom-prompt' });
+  watch.observeAssembly({ sessionId: 's1', configuredText: 'MINE', segmentText: 'MINE', at: 1 });
+  watch.observePreStep({ sessionId: 's1', turn: 1, step: 1 });
+  // The route may already hand the session log's fold in, and it may match —
+  // but this round has not reached its boundary, so it is genuinely in flight.
+  const view = watch.status('s1', { committedText: 'MINE' });
+  assert.equal(view.lastAssembly.deliveryState, 'waiting', 'a read never settles an in-flight round');
+  assert.equal(watch.status('s1').lastAssembly.deliveryState, 'waiting', 'record is unchanged');
+  // The round's own end then owns the verdict.
+  watch.observeSessionEvent({ sessionId: 's1', event: { type: 'step/end', seq: 2, time: 0, data: { turn: 1, step: 1 } }, at: 2 });
+  assert.equal(watch.status('s1').lastAssembly.deliveryState, 'unknown');
+});
+
+test('assembly-watch g-100 #5: an empty round is not-applicable even when a message carries its empty section', () => {
+  const watch = createAssemblyWatch({ now: () => 0, sectionName: 'prompt-setting:custom-prompt' });
+  watch.observeAssembly({ sessionId: 's1', configuredText: null, segmentText: '', at: 1 });
+  watch.observePreStep({ sessionId: 's1', turn: 1, step: 1 });
+  // A complete/rebuild admission writes this section as an empty text block;
+  // the digest of '' matches the round's digest — the old path would have said
+  // `delivered`. The shared judge keeps the empty round `not-applicable`.
+  watch.observeSessionEvent({ sessionId: 's1', event: systemEvent({ text: '', turn: 1, step: 1, seq: 2 }), at: 2 });
+  const last = watch.status('s1').lastAssembly;
+  assert.equal(last.assemblyState, 'empty');
+  assert.equal(last.deliveryState, 'not-applicable');
+  assert.equal(last.deliveryBasis, null);
+});
