@@ -1,6 +1,6 @@
 {
   "name": "dsh-prompt-setting",
-  "version": "0.2.7",
+  "version": "0.3.0",
   "description": "DeepSeek Harness 默认 System Prompt 管理插件：在 Web GUI「设置」里浏览、检索并覆盖最终装配进每轮会话的系统提示词。",
   "icon": "./icon.svg",
   "license": "MIT",
@@ -25,7 +25,8 @@
   "files": [
     "index.js",
     "core",
-    "client.js", "src",
+    "client.js",
+    "src",
     "client.*.js",
     "locale",
     "icon.svg",
@@ -52,10 +53,11 @@
     "ui"
   ],
   "engines": {
-    "node": ">=22"
+    "node": ">=22",
+    "dsh": ">=0.2.3-0 <0.3.0-0"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh": ">=0.2.1-0 <0.3.0-0"
+    "@deepseek-ai/dsh": ">=0.2.3-0 <0.3.0-0"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/dsh": {
@@ -70,7 +72,7 @@
     "client": {
       "platform": "web",
       "inject": [
-        "@deepseek-ai/dsh-client-runtime",
+        "@deepseek-ai/dsh-client-ui-primitives",
         "@deepseek-ai/dsh-client-connection",
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-client-ui-settings"

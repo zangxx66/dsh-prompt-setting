@@ -14,8 +14,8 @@
 > `node_modules` — overwritten by the next upgrade, globally polluted, no record of what changed, and
 > **no way at all to see what the finally assembled prompt looks like**.
 
-**这个插件**把这件事搬进设置页：装配结果按段展开；你自己写的那部分单独成段、稳定排在最后；
-其余内置段保持只读。改动有历史、可 diff、可导出 / 导入。**全程不碰 DSH 安装包**，
+**这个插件**把这件事搬进设置页：装配结果按段展开；你自己写的那部分单独成段、按注册 `order` 排在
+内置段之后（不承诺「绝对最后」：别的插件注册更大的 `order` 会排在它后面）；其余内置段保持只读。改动有历史、可 diff、可导出 / 导入。**全程不碰 DSH 安装包**，
 配置只写插件自己的数据目录，升级 / 重装 DSH 不会丢。
 
 > **This plugin** moves that into Settings: the assembly is laid out section by section; the text you
@@ -313,16 +313,17 @@ zstd -dc "$F" | jq -r 'select(.type=="system/message") | .data.message.content[0
 
 ## 安装 / Install
 
-**首选从 npm 装**（本包已发布，npm 上的 `latest` 为 `0.2.2`；本仓库为 `0.2.7`，发布后两者一致）。需要 DSH
-`>= 0.2.1-0 < 0.3.0-0`：`0.2.1` 的全部预发布（`-0` / `alpha` / `beta` / `rc.N`）、`0.2.1` 正式版以及**其后整条
-0.2.x 的每个 patch**（`0.2.2`、`0.2.9` …）都在范围内；`0.2.1` 以下的 0.1.x 与 0.2.0 线不在范围内，**0.3.0
-及以后同样不在**——下一个 minor 需要重新声明（验证）之后才放行。
+**首选从 npm 装**（本包已发布，npm 上的 `latest` 为 `0.2.2`；本仓库为 `0.3.0`，发布后两者一致）。需要 DSH
+`>= 0.2.3-0 < 0.3.0-0`：`0.2.3` 的全部预发布（含本版本适配的 `0.2.3-alpha.2`）、`0.2.3` 正式版以及**其后整条
+0.2.x 的每个 patch**都在范围内。**0.2.1 / 0.2.2 不在**：0.3.0 是迁移到 0.2.3 的 `system/message` 准入模型与
+`auth` / `admit` 路由契约的单一路径版本，没有旧运行时分支。**0.3.0 及以后同样不在**——下一个 minor 需要
+重新声明（验证）之后才放行。
 
-> **Install from npm** — the primary route (this package is published; npm `latest` is `0.2.2`, this repository is `0.2.7`). Requires
-> DSH `>= 0.2.1-0 < 0.3.0-0`: every `0.2.1` prerelease (`alpha`, `beta`, `rc.N`, and the synthetic `-0` floor), the
-> **`0.2.1` release itself**, and **every later `0.2.x` patch** (`0.2.2`, `0.2.9`, …) are in range; the
-> 0.1.x and 0.2.0 lines below `0.2.1` are out, and so is the whole **0.3.0 line and everything after it** — the
-> next minor has to be re-declared (tested) before it is admitted.
+> **Install from npm** — the primary route (this package is published; npm `latest` is `0.2.2`, this repository is `0.3.0`). Requires
+> DSH `>= 0.2.3-0 < 0.3.0-0`: every `0.2.3` prerelease (including the `0.2.3-alpha.2` runtime this release was
+> built against), the `0.2.3` release, and every later `0.2.x` patch. 0.2.1/0.2.2 are out — 0.3.0 is a
+> single-path migration (no old-runtime branch). The whole **0.3.0 line and everything after it** is out until
+> the next minor is re-declared.
 
 ```sh
 dsh plugin --profile <profile> add dsh-prompt-setting
@@ -437,8 +438,8 @@ node packages/dsh-prompt-setting/scripts/verify.mjs
 
 - **改文案只改 `locale/*.json` / Copy lives in `locale/*.json`**：`client.js` 里的 8 个语言块
   （`zh`/`en`/`ja`/`es`/`fr`/`de`/`ru`/`pt`）是**生成物**，由 `scripts/locale-pack.mjs --write`
-  从 8 份 JSON 渲染进 4 个生成段（每段 2 语言，恰好 1200 行）；`--check` 是门禁（`prepare` 也会跑，
-  测试见 `test/locale.test.mjs`）。JSON 各 597 键/语言（546 主词典 + 51 个 `error.<code>`），是
+  从 8 份 JSON 渲染进 8 个生成段（0.3.0 起每段 1 语言，每段约 614 行）；`--check` 是门禁（`prepare` 也会跑，
+  测试见 `test/locale.test.mjs`）。JSON 各 610 键/语言（559 主词典 + 51 个 `error.<code>`），是
   **唯一人工真源**；语言清单的**唯一真源**是 `locale-pack.mjs` 的 `LOCALES`（段名、段数、boot 段序号
   都从它派生，加一种语言只需加一项 + 一份 JSON）。浏览器运行时**不读**这些 JSON —— bundle 是
   classic script、宿主零转译、插件路由不服务子目录 —— 所以词典必须内联，只是不再手工维护

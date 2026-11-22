@@ -33,6 +33,14 @@
  * @module dsh-prompt-setting/core/assembly-watch
  */
 
+import { committedTextOf, foldSystemMessages, textDigest } from './committed.js';
+
+/**
+ * Re-exported so a caller that imports the digest from the watch (the snapshot
+ * and the tests do) keeps one implementation.
+ */
+export { textDigest };
+
 /** Notice kind: the first assembly of a new conversation. */
 export const FIRST_NOTICE = 'first-assembly';
 /** Notice kind: the next run after the user saved a new prompt. */
@@ -62,28 +70,14 @@ export const NOTICE_HISTORY_LIMIT = 24;
  * unstated instead of costing an unbounded scan.
  */
 export const TEXT_MATCH_LIMIT = 4000;
+/**
+ * How many raw `system/message` events a session record retains for the committed
+ * fold. Larger than {@link COMMITTED_MESSAGE_LIMIT} because a reset/rebuild pair
+ * must survive together; small enough that re-folding on every event stays cheap.
+ */
+export const COMMITTED_EVENT_LIMIT = 80;
 /** The unscoped write bucket: a `user`-layer save that names no session. */
 export const GLOBAL_WRITE = null;
-
-/**
- * FNV-1a 32 over a string, as 8 lowercase hex digits.
- *
- * Not a security hash: it exists to compare one stored prompt with the text an
- * assembly produced without keeping either string around, and it is cheap
- * enough to run on every assembly.
- * @param text - the text to digest.
- * @returns 8 hex digits, or `'empty'` for an empty/absent text.
- */
-export function textDigest(text) {
-  const value = typeof text === 'string' ? text : '';
-  if (value.length === 0) return 'empty';
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < value.length; index += 1) {
-    hash ^= value.charCodeAt(index);
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return (hash >>> 0).toString(16).padStart(8, '0');
-}
 
 /**
  * The surface operation of a `system/message` event, in the two words the page
@@ -236,6 +230,17 @@ export function createAssemblyWatch(options = {}) {
        * misreported as unconfirmed (review R3).
        */
       recentSystem: null,
+      /**
+       * The committed system sections folded from the `system/message` events this
+       * mount has observed (0.2.3 admission model). Delivery is judged against
+       * this state, not against "the newest message text": an unchanged prompt
+       * commits no message, and a message may carry only another source's delta.
+       * The retained raw events are bounded; the fold is recomputed from them, so
+       * a reset/rebuild that fell off the bound cannot leave a section that the
+       * service has already dropped.
+       */
+      committed: { sections: [], complete: false, needsRebuild: false },
+      committedEvents: [],
       lastAssembly: null,
       active: null,
       notices: [],
@@ -689,8 +694,21 @@ export function createAssemblyWatch(options = {}) {
         Number.isFinite(active.step) &&
         (active.turn !== turn || active.step !== step)
       ) {
-        active.delivery = { ...active.delivery, state: 'unconfirmed' };
-        record.active = null;
+        // Same rule as `step/end`: an unchanged step is delivered when the
+        // committed text is the expected one, not when a message happened to be
+        // missing.
+        const matched = committedMatches(record, active);
+        if (matched === true) {
+          settleDelivered(record, active, { at: now(), seq: null, surfaceOp: null }, 'committed');
+          record.active = null;
+        } else {
+          active.delivery = {
+            ...active.delivery,
+            state: 'unconfirmed',
+            textMatched: matched === false ? false : active.delivery.textMatched,
+          };
+          record.active = null;
+        }
       }
       const target =
         record.active !== null && record.active.delivery?.state === 'waiting' ? record.active : record.pendingFirst;
@@ -703,25 +721,61 @@ export function createAssemblyWatch(options = {}) {
   }
 
   /**
-   * Settle one waiting notice as delivered by one observed `system/message`.
+   * Whether the committed reserved text matches a waiting notice's expectation.
+   *
+   * `true` / `false` is a real verdict; `null` means "this mount cannot know"
+   * (no configured text, or no `system/message` observed yet), and callers then
+   * fall back to the event-based evidence instead of inventing a mismatch.
+   * @param record - the session record.
    * @param notice - the waiting notice.
-   * @param input - `{at, seq, surfaceOp, text}` of that event.
+   * @returns true, false or null.
+   */
+  function committedMatches(record, notice) {
+    // The section name is injected by the Host adapter. A caller that does not
+    // name one (a unit test, an older mount) still gets a truthful answer when
+    // the committed set holds exactly one section; otherwise the state is
+    // unknown rather than guessed.
+    const committed = typeof sectionName === 'string' && sectionName.length > 0
+      ? committedTextOf(record?.committed, sectionName)
+      : (record?.committed?.sections?.length === 1 ? record.committed.sections[0].text : null);
+    if (committed === null) return null;
+    const expected = notice?.expectedText;
+    if (typeof expected === 'string') {
+      if (expected.length === 0) return committed.length === 0;
+      if (textDigest(committed) === textDigest(expected)) return true;
+      if (expected.length <= TEXT_MATCH_LIMIT && committed.includes(expected)) return true;
+      return false;
+    }
+    const expectedDigest = notice?.assembly?.expectedDigest;
+    if (typeof expectedDigest === 'string') return textDigest(committed) === expectedDigest;
+    return null;
+  }
+
+  /**
+   * Settle one waiting notice as delivered.
+   *
+   * `basis` states what proved it: `'system-message'` — this step committed a
+   * `system/message`; `'committed'` — the section was already committed with the
+   * expected text, so an unchanged step legitimately emitted no message at all.
+   * `textMatched` compares the **committed** text (never just this message's
+   * increment) with the notice's expectation.
+   * @param record - the session record.
+   * @param notice - the waiting notice.
+   * @param input - `{at, seq, surfaceOp}` of the evidence.
+   * @param basis - `'system-message'` or `'committed'`.
    * @returns the notice.
    */
-  function settleDelivered(notice, input) {
-    const expected = notice.expectedText;
-    const text = typeof input?.text === 'string' ? input.text : '';
+  function settleDelivered(record, notice, input, basis) {
+    const matched = committedMatches(record, notice);
     notice.delivery = {
-      // The agreed verdict: this step committed a `system/message` on the
-      // surface, so the prompt text is in this request's messages.
       state: 'delivered',
+      // Why this is "delivered": a committed delta, or an already-committed
+      // section that the unchanged step correctly did not re-send.
+      basis,
       at: input.at,
       seq: Number.isFinite(input.seq) ? input.seq : null,
       surfaceOp: input.surfaceOp ?? null,
-      textMatched:
-        typeof expected !== 'string' || expected.length === 0 || expected.length > TEXT_MATCH_LIMIT
-          ? null
-          : text.includes(expected),
+      textMatched: matched,
     };
     return notice;
   }
@@ -744,12 +798,16 @@ export function createAssemblyWatch(options = {}) {
     if (recent === null) return notice;
     if (!Number.isFinite(notice.turn) || !Number.isFinite(notice.step)) return notice;
     if (recent.turn !== notice.turn || recent.step !== notice.step) return notice;
-    return settleDelivered(notice, {
+    // An unchanged step commits no message at all, so the same-step cache alone
+    // is not proof of delivery — the committed text is. When this mount cannot
+    // see the committed state (null), fall back to the event's presence, which
+    // is what the pre-0.2.3 watch did.
+    if (committedMatches(record, notice) === false) return notice;
+    return settleDelivered(record, notice, {
       at: recent.at,
       seq: recent.seq,
       surfaceOp: recent.surfaceOp,
-      text: recent.text,
-    });
+    }, 'system-message');
   }
 
   /**
@@ -846,6 +904,14 @@ export function createAssemblyWatch(options = {}) {
       if (event.type === 'system/message') {
         const turn = event?.data?.turn;
         const step = event?.data?.step;
+        // 0.2.3: fold the admission delta into the committed state **before**
+        // judging delivery — the event may carry only another source's section,
+        // or only a replacement notice, and `content` is an increment.
+        record.committedEvents.push(event);
+        if (record.committedEvents.length > COMMITTED_EVENT_LIMIT) {
+          record.committedEvents.splice(0, record.committedEvents.length - COMMITTED_EVENT_LIMIT);
+        }
+        record.committed = foldSystemMessages(record.committedEvents);
         // Cache first, settle second: this event may be the delivery of a notice
         // that does not exist yet (the first-assembly case), and it is the only
         // copy of that fact.
@@ -865,12 +931,15 @@ export function createAssemblyWatch(options = {}) {
         // mistake this feature must never make.
         if (!Number.isFinite(active.turn) || !Number.isFinite(active.step)) return null;
         if (turn !== active.turn || step !== active.step) return null;
-        return settleDelivered(active, {
+        // A step may commit a message that does not carry our section (another
+        // source changed). That is not proof of delivery; stay waiting until
+        // step/end compares the committed state.
+        if (committedMatches(record, active) === false) return null;
+        return settleDelivered(record, active, {
           at,
           seq: record.recentSystem.seq,
           surfaceOp: record.recentSystem.surfaceOp,
-          text: record.recentSystem.text,
-        });
+        }, 'system-message');
       }
 
       if (event.type === 'step/end') {
@@ -882,7 +951,19 @@ export function createAssemblyWatch(options = {}) {
         const step = event?.data?.step;
         if (!Number.isFinite(active.turn) || !Number.isFinite(active.step)) return null;
         if (turn !== active.turn || step !== active.step) return null;
-        active.delivery = { ...active.delivery, state: 'unconfirmed' };
+        // 0.2.3: no message is a legitimate outcome — an unchanged prompt emits
+        // nothing. The verdict is therefore the committed text, not the absence
+        // of an event. Only a real mismatch is `unconfirmed`.
+        const matched = committedMatches(record, active);
+        if (matched === true) {
+          return settleDelivered(record, active, { at, seq: null, surfaceOp: null }, 'committed');
+        }
+        active.delivery = {
+          ...active.delivery,
+          state: 'unconfirmed',
+          // A known mismatch is stated; an unknown committed state stays null.
+          textMatched: matched === false ? false : active.delivery.textMatched,
+        };
         return active;
       }
 
@@ -973,6 +1054,11 @@ export function createAssemblyWatch(options = {}) {
         session: record.sessionId,
         firstNoticeDone: record.firstNoticeDone,
         lastAssembly: record.lastAssembly === null ? null : { ...record.lastAssembly },
+        committed: {
+          sections: record.committed.sections.map((section) => ({ ...section })),
+          complete: record.committed.complete === true,
+          needsRebuild: record.committed.needsRebuild === true,
+        },
         notice: notice === null ? null : publicNotice(notice),
         notices: record.notices.slice(0, 3).map(publicNotice),
         dropped: record.dropped,

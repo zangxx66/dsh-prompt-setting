@@ -233,7 +233,7 @@
   "assemblyChangeNotRead": "Diese Zusammenstellung hat den geänderten Text des Plug-in-Abschnitts NICHT gelesen.",
   "assemblyDeliveryWaiting": "Für diesen Schritt wurde noch kein system/message-Ereignis beobachtet.",
   "assemblyDeliveryDelivered": "In die Nachrichten dieser Anfrage zugestellt ({op}).",
-  "assemblyDeliveryUnconfirmed": "Für diesen Schritt wurde kein system/message-Ereignis beobachtet, daher ist die Zustellung in diese Anfrage unbestätigt (die Projektion hat sie möglicherweise dedupliziert).",
+  "assemblyDeliveryUnconfirmed": "Der bestätigte Text des Schritts entspricht nicht diesem Abschnitt; die Zustellung in diese Anfrage ist unbestätigt.",
   "assemblyOpAppend": "eine angehängte system/message",
   "assemblyOpReplace": "eine umgeschriebene system/message am Kopf",
   "assemblyTextMatchedYes": "der zugestellte Text enthält den vollständigen Prompt",
@@ -599,5 +599,18 @@
   "barWorkspaceLabel": "Arbeitsbereich",
   "barCoverageShort": "Überschreibungen {total} · verfehlt {ineffective}",
   "composerBarSettingTitle": "Statusleiste",
-  "composerBarSettingNote": "Der schreibgeschützte Streifen über dem Eingabefeld. Ist er aus, wird er verborgen und liest überhaupt keine Zusammenstellungsdaten (nur eine lokale Einstellung — es wird keine Host-Konfiguration geschrieben)."
+  "composerBarSettingNote": "Der schreibgeschützte Streifen über dem Eingabefeld. Ist er aus, wird er verborgen und liest überhaupt keine Zusammenstellungsdaten (nur eine lokale Einstellung — es wird keine Host-Konfiguration geschrieben).",
+  "inspEffective": "Aktueller Zusammenbau (effective)",
+  "inspCommitted": "Bestätigt (committed)",
+  "inspContexts": "Laufzeitkontexte (contexts)",
+  "inspMessages": "system/message-Verlauf",
+  "inspNoCommitted": "Noch keine bestätigten Systemanweisungen",
+  "inspNoContexts": "Keine Laufzeitkontexte",
+  "inspMessageMeta": "#{seq} · turn {turn} · step {step} · {op}",
+  "inspMessageSections": "{n} Quellen",
+  "inspSectionRetired": "zurückgezogen",
+  "inspNotice": "Hinweis",
+  "inspNoMessages": "Noch keine system/message",
+  "inspOrder": "order {order}",
+  "assemblyDeliveryBasisCommitted": "Der bestätigte Text entspricht bereits diesem Abschnitt (unveränderter Schritt, nichts erneut gesendet)"
 }

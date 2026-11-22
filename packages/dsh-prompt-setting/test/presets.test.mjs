@@ -211,7 +211,7 @@ function mount(options = {}) {
   };
 
   const ctx = {
-    connection: { requestRejection: () => undefined },
+    connection: { admit: () => ({ peer: { id: 'test-peer' } }) },
     webServer: {
       register(route) {
         routes.push(route);

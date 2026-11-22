@@ -23,6 +23,10 @@
      */
     function deliveryVerdictOf(t, notice) {
       if (notice.delivery.state === 'delivered') {
+        // 0.2.3: an unchanged step commits no `system/message` at all. When the
+        // committed text already matches, the verdict is delivered on that
+        // evidence, not on an event that legitimately does not exist.
+        if (notice.delivery.basis === 'committed') return t('assemblyDeliveryBasisCommitted');
         return fmt(t('assemblyDeliveryDelivered'), {
           op: t(notice.delivery.surfaceOp === 'replace' ? 'assemblyOpReplace' : 'assemblyOpAppend'),
         });

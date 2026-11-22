@@ -233,7 +233,7 @@
   "assemblyChangeNotRead": "Cet assemblage n'a PAS lu le texte modifié de la section du plug-in.",
   "assemblyDeliveryWaiting": "Aucun événement système/message n'a encore été observé pour cette étape.",
   "assemblyDeliveryDelivered": "Livré dans les messages de cette requête ({op}).",
-  "assemblyDeliveryUnconfirmed": "Aucun événement système/message n'a été observé pour cette étape, la livraison dans cette requête n'est donc pas confirmée (la projection a pu la dédupliquer).",
+  "assemblyDeliveryUnconfirmed": "Le texte validé de l’étape ne correspond pas à cette section ; la livraison dans cette requête n’est pas confirmée.",
   "assemblyOpAppend": "un système/message ajouté",
   "assemblyOpReplace": "un système/message de tête réécrit",
   "assemblyTextMatchedYes": "le texte livré contient le prompt complet",
@@ -599,5 +599,18 @@
   "barWorkspaceLabel": "Espace de travail",
   "barCoverageShort": "Remplacements {total} · manqués {ineffective}",
   "composerBarSettingTitle": "Barre d'état",
-  "composerBarSettingNote": "La bande en lecture seule au-dessus du compositeur. Désactivée, elle est masquée et ne lit aucune donnée d'assemblage (préférence locale uniquement — aucune configuration de l'hôte n'est écrite)."
+  "composerBarSettingNote": "La bande en lecture seule au-dessus du compositeur. Désactivée, elle est masquée et ne lit aucune donnée d'assemblage (préférence locale uniquement — aucune configuration de l'hôte n'est écrite).",
+  "inspEffective": "Assemblage actuel (effective)",
+  "inspCommitted": "Validé (committed)",
+  "inspContexts": "Contextes d'exécution (contexts)",
+  "inspMessages": "Historique system/message",
+  "inspNoCommitted": "Aucune instruction système validée pour l'instant",
+  "inspNoContexts": "Aucun contexte d'exécution",
+  "inspMessageMeta": "#{seq} · turn {turn} · step {step} · {op}",
+  "inspMessageSections": "{n} sources",
+  "inspSectionRetired": "retiré",
+  "inspNotice": "avis",
+  "inspNoMessages": "Aucun system/message pour l’instant",
+  "inspOrder": "order {order}",
+  "assemblyDeliveryBasisCommitted": "Le texte validé correspond déjà à cette section (étape inchangée, rien n'a été renvoyé)"
 }

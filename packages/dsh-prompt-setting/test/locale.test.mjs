@@ -157,11 +157,11 @@ const ERROR_KEY_COUNT = 51;
  * (`mineStatusCoverage`) and the「详情」entry (`mineStatusDetail`). The global
  * scope reuses `sessionGlobal`, and the two verdicts reuse the words the
  * assembly block already ships (`assemblyLayerAssembly` / `assemblyLayerDelivery`
- * plus the verdict sentences), so the count is 546 main keys / 597 total. To make
+ * plus the verdict sentences), so the count is 559 main keys / 610 total. To make
  * room inside the 1200-line segment budget, the generator's stale five-line
  * header comment was compressed to one line (the facts live in CONTRACT §14.5).
  */
-const MAIN_KEY_COUNT = 546;
+const MAIN_KEY_COUNT = 559;
 /** The full key count both files must hold, in the same order. */
 const TOTAL_KEY_COUNT = MAIN_KEY_COUNT + ERROR_KEY_COUNT;
 
@@ -169,7 +169,7 @@ test('locale: both JSON files are valid, key-aligned dictionaries', () => {
   const { dictionaries, keys } = readDictionaries(packageRoot);
   assert.deepEqual(Object.keys(dictionaries), Object.keys(LOCALES));
   assert.equal(keys.length, TOTAL_KEY_COUNT);
-  assert.equal(keys.length, 597);
+  assert.equal(keys.length, 610);
   for (const name of Object.keys(LOCALES)) {
     const dict = dictionaries[name];
     assert.equal(Object.keys(dict).length, TOTAL_KEY_COUNT, `${name}: ${TOTAL_KEY_COUNT} keys`);
@@ -212,7 +212,7 @@ test('locale: a malformed meta block is rejected, not silently dropped (negative
   }
 });
 
-test('locale: the 597 keys split into 546 main entries and 51 error codes', () => {
+test('locale: the 610 keys split into 559 main entries and 51 error codes', () => {
   const { dictionaries, keys } = readDictionaries(packageRoot);
   const errorKeys = keys.filter((key) => key.startsWith('error.'));
   assert.equal(errorKeys.length, ERROR_KEY_COUNT);
@@ -486,8 +486,12 @@ test('locale: adding a key to the JSON still lets --write locate the segment', (
     appendProbeKeys(root, 1);
     const write = run(root, 'scripts/locale-pack.mjs', '--write');
     assert.equal(write.status, 0, `加键后的 --write 必须仍能定位真源\n${write.stdout}\n${write.stderr}`);
-    const segment = findLocaleSegment({ packageDir: root });
-    const text = readFileSync(join(root, CLIENT_SRC_DIR, segment.name), 'utf8');
+    // 0.3.0: one language per segment, so `zh` and `en` no longer share a file.
+    // Every generated segment is the source of truth for its own dictionary.
+    const text = readdirSync(join(root, CLIENT_SRC_DIR))
+      .filter((name) => /-locale[.-]/.test(name))
+      .map((name) => readFileSync(join(root, CLIENT_SRC_DIR, name), 'utf8'))
+      .join('\n');
     assert.equal(text.includes("      g079Probe0: '探针0',"), true, 'zh 的新键要写进段真源');
     assert.equal(text.includes("      g079Probe0: 'probe0',"), true, 'en 的新键要写进段真源');
   } finally {
@@ -498,15 +502,17 @@ test('locale: adding a key to the JSON still lets --write locate the segment', (
 test('locale: a batch of +80 keys still lets --write locate the segment (U1)', () => {
   // 返工 U1：用 max 作分母时，纯加 N 键的得分是 S/(S+N)，带基线键数时 +66 就掉到 90% 以下
   // ⇒ --write 报「真源缺失」，而基线在同样副本里 exit 0（行为回归）。改用 min 分母后，
-  // 纯加键恒为 100%。这里用评审实测的 +80 键钉住它（g-084 起基线是 597 键）。
+  // 纯加键恒为 100%。这里用评审实测的 +80 键钉住它（0.3.0 起基线是 610 键）。
   const root = throwawayPackage();
   try {
     appendProbeKeys(root, 80);
     const write = run(root, 'scripts/locale-pack.mjs', '--write');
     assert.equal(write.status, 0, `加 80 键后的 --write 必须仍能定位真源\n${write.stdout}\n${write.stderr}`);
-    assert.match(write.stdout, /677 键\/语言/, '--write 要按 597+80=677 键写');
-    const segment = findLocaleSegment({ packageDir: root });
-    const segmentText = readFileSync(join(root, CLIENT_SRC_DIR, segment.name), 'utf8');
+    assert.match(write.stdout, /690 键\/语言/, '--write 要按 610+80=690 键写');
+    const segmentText = readdirSync(join(root, CLIENT_SRC_DIR))
+      .filter((name) => /-locale[.-]/.test(name))
+      .map((name) => readFileSync(join(root, CLIENT_SRC_DIR, name), 'utf8'))
+      .join('\n');
     const clientText = readFileSync(join(root, 'client.js'), 'utf8');
     for (const [text, label] of [[segmentText, '段真源'], [clientText, 'client.js']]) {
       assert.equal(text.includes("      g079Probe0: '探针0',"), true, `${label} 要含第一个新键`);
@@ -556,7 +562,8 @@ test('locale: the locale segment table is derived from LOCALES (every language e
   assert.deepEqual(LOCALE_SEGMENTS.flatMap((segment) => segment.locales), Object.keys(LOCALES));
   assert.deepEqual(LOCALE_GROUPS.flat(), Object.keys(LOCALES));
   assert.equal(new Set(Object.keys(LOCALES)).size, Object.keys(LOCALES).length, 'no duplicate language id');
-  // Two languages per segment is the budget’s consequence (2×599 block lines ≤ 1200).
+  // 0.3.0: one language per segment (12 inspector keys pushed the 2-language block
+  // over the 1200-line budget), so each generated segment holds one dictionary.
   for (const segment of LOCALE_SEGMENTS) assert.ok(segment.locales.length <= 2, `${segment.name}: at most 2 languages`);
   // Segment names sort in code order (the two-digit prefix == position).
   assert.deepEqual(
@@ -573,7 +580,7 @@ test('locale: the locale segment table is derived from LOCALES (every language e
 });
 
 test('locale: each generated segment ends with the derived LOCALE_DICTS manifest line', () => {
-  // The manifest is how `22-boot.js` learns the language list without a second,
+  // The manifest is how `26-boot.js` learns the language list without a second,
   // hand-written list. Its content is derived (segment order == LOCALES order).
   for (const [index, segment] of LOCALE_SEGMENTS.entries()) {
     const text = readFileSync(join(packageRoot, CLIENT_SRC_DIR, segment.name), 'utf8');
@@ -620,8 +627,8 @@ test('locale: non-zh copy carries no CJK, and ja is either English placeholder o
 
 test('locale: adding a 9th language to LOCALES needs no other edit (--write derives the new segment)', () => {
   // The point of the derived table: one entry in `LOCALES` + one JSON must be enough.
-  // The new group takes the next name (`22-locale-e.js`) and the boot segment moves
-  // one slot down (`23-boot.js`) — no hand-kept list is touched.
+  // The new group takes the next name from the derived table and the boot segment
+  // moves one slot down — no hand-kept list is touched.
   const root = throwawayPackage();
   try {
     const packPath = join(root, 'scripts', 'locale-pack.mjs');
@@ -633,10 +640,10 @@ test('locale: adding a 9th language to LOCALES needs no other edit (--write deri
 
     const write = run(root, 'scripts/locale-pack.mjs', '--write');
     assert.equal(write.status, 0, `--write must accept a 9th language\n${write.stdout}\n${write.stderr}`);
-    assert.equal(existsSync(join(root, CLIENT_SRC_DIR, '22-locale-e.js')), true, 'a new segment is created for the new group');
-    assert.equal(existsSync(join(root, CLIENT_SRC_DIR, '23-boot.js')), true, 'the boot segment is renumbered automatically');
-    assert.equal(existsSync(join(root, CLIENT_SRC_DIR, '22-boot.js')), false, 'the stale boot name is gone');
-    assert.match(readFileSync(join(root, CLIENT_SRC_DIR, '22-locale-e.js'), 'utf8'), /const yue = \{/);
+    assert.equal(existsSync(join(root, CLIENT_SRC_DIR, '26-locale-i.js')), true, 'a new segment is created for the new group');
+    assert.equal(existsSync(join(root, CLIENT_SRC_DIR, '27-boot.js')), true, 'the boot segment is renumbered automatically');
+    assert.equal(existsSync(join(root, CLIENT_SRC_DIR, '26-boot.js')), false, 'the stale boot name is gone');
+    assert.match(readFileSync(join(root, CLIENT_SRC_DIR, '26-locale-i.js'), 'utf8'), /const yue = \{/);
     // Both gates stay green: dictionaries ↔ segments ↔ artifact.
     assert.equal(run(root, 'scripts/locale-pack.mjs', '--check').status, 0, 'locale-pack --check');
     assert.equal(run(root, 'scripts/client-build.mjs', '--check').status, 0, 'client-build --check');

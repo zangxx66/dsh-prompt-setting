@@ -233,7 +233,7 @@
   "assemblyChangeNotRead": "Este ensamblado NO leyó el texto modificado de la sección del complemento.",
   "assemblyDeliveryWaiting": "Aún no se ha observado ningún evento de sistema o mensaje para este paso.",
   "assemblyDeliveryDelivered": "Entregado en los mensajes de esta solicitud ({op}).",
-  "assemblyDeliveryUnconfirmed": "No se observó ningún evento de sistema o mensaje para este paso, así que la entrega en esta solicitud no está confirmada (puede que la proyección la haya deduplicado).",
+  "assemblyDeliveryUnconfirmed": "El texto confirmado del paso no coincide con esta sección, así que no se confirma su entrega en esta solicitud.",
   "assemblyOpAppend": "un sistema o mensaje añadido",
   "assemblyOpReplace": "un sistema o mensaje inicial reescrito",
   "assemblyTextMatchedYes": "el texto entregado lleva el prompt completo",
@@ -599,5 +599,18 @@
   "barWorkspaceLabel": "Espacio de trabajo",
   "barCoverageShort": "Sobrescrituras {total} · omitidas {ineffective}",
   "composerBarSettingTitle": "Barra de estado",
-  "composerBarSettingNote": "La franja de solo lectura sobre el compositor. Cuando está desactivada se oculta y no lee ningún dato de ensamblado (solo una preferencia local — no se escribe ninguna configuración del Host)."
+  "composerBarSettingNote": "La franja de solo lectura sobre el compositor. Cuando está desactivada se oculta y no lee ningún dato de ensamblado (solo una preferencia local — no se escribe ninguna configuración del Host).",
+  "inspEffective": "Ensamblado actual (effective)",
+  "inspCommitted": "Confirmado (committed)",
+  "inspContexts": "Contextos de ejecución (contexts)",
+  "inspMessages": "Historial de system/message",
+  "inspNoCommitted": "Aún no hay instrucciones del sistema confirmadas",
+  "inspNoContexts": "No hay contextos de ejecución",
+  "inspMessageMeta": "#{seq} · turn {turn} · step {step} · {op}",
+  "inspMessageSections": "{n} fuentes",
+  "inspSectionRetired": "retirado",
+  "inspNotice": "aviso",
+  "inspNoMessages": "Aún no hay system/message",
+  "inspOrder": "order {order}",
+  "assemblyDeliveryBasisCommitted": "El texto confirmado ya coincide con esta sección (paso sin cambios, no se reenvió)"
 }

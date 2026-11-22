@@ -9,8 +9,8 @@ Prompt 管理器：**看得见**每一轮会话最终装配出来的系统提示
 全程**不碰 DSH 全局安装包**。
 
 ![license](https://img.shields.io/badge/license-MIT-blue)
-![version](https://img.shields.io/badge/version-0.2.7-blue)
-![dsh](https://img.shields.io/badge/DSH-%3E%3D0.2.1--0%20%3C0.3.0--0-blueviolet)
+![version](https://img.shields.io/badge/version-0.3.0-blue)
+![dsh](https://img.shields.io/badge/DSH-%3E%3D0.2.3--0%20%3C0.3.0--0-blueviolet)
 ![deps](https://img.shields.io/badge/dependencies-0-brightgreen)
 
 - **零运行时依赖、零构建步骤**：装进去就是一整包 JS，不拉依赖、不编译。
@@ -28,8 +28,9 @@ DSH 每轮会话都会注入一段由 `@deepseek-ai/dsh-system-prompt` 装配出
 - 改了什么、改之前是什么，没有任何记录可比对；
 - 最要命的是——**你根本看不到「最终拼出来的 system prompt 到底长什么样」**。
 
-这个插件把这件事搬进设置页：装配结果按段展开给你看，你自己写的那部分单独成段、稳定排在最后，
-其余内置段保持只读，改动有历史、可 diff、可导出备份。
+这个插件把这件事搬进设置页：装配结果按段展开给你看，你自己写的那部分单独成段、按注册 `order` 排在
+内置段之后（不承诺「绝对最后」：别的插件注册更大的 `order` 会排在它后面），其余内置段保持只读，
+改动有历史、可 diff、可导出备份。
 
 ## 二、装完你能看到什么
 
@@ -87,12 +88,17 @@ DSH 每轮会话都会注入一段由 `@deepseek-ai/dsh-system-prompt` 装配出
 
 ## 三、安装
 
-**前置条件**：已安装 DSH，范围 `>= 0.2.1-0 < 0.3.0-0`：`0.2.1` 的全部预发布（`-0` / `alpha` / `beta` /
-`rc.N`）、`0.2.1` 正式版以及**其后整条 0.2.x 的每个 patch**（`0.2.2`、`0.2.9` …）都在范围内；`0.2.1` 以下的
-0.1.x 与 0.2.0 线不在范围内，**0.3.0 及以后同样不在**——下一个 minor 需要重新声明（验证）之后才放行。
-跑测试和开发才需要 Node `>= 22`。
+**前置条件**：已安装 DSH，范围 `>= 0.2.3-0 < 0.3.0-0`：`0.2.3` 的全部预发布（含本版本适配的
+`0.2.3-alpha.2`）、`0.2.3` 正式版以及**其后整条 0.2.x 的每个 patch**都在范围内。**0.2.1 / 0.2.2 不在**：
+0.3.0 是迁移到 0.2.3 的 `system/message` 准入模型与 `auth` / `admit` 路由契约的**单一路径**版本，没有旧运行时
+分支。**0.3.0 及以后同样不在**——下一个 minor 需要重新声明（验证）之后才放行。跑测试和开发才需要
+Node `>= 22`。
 
-**首选从 npm 装**（本包已发布，npm 上的 `latest` 为 `0.2.2`；本仓库为 `0.2.7`，发布后两者一致）：
+> **从 0.2.x 升级？** 0.3.0 是插件的破坏性版本（只支持 DSH 0.2.3+）。DSH 升级后设置页消失时，先确认
+> profile 的 `dsh.profile.bundles` 仍列着本插件——bundle 不在列表里就是根本没加载（路由会 404）。
+> 插件自己的数据文件不需要迁移。
+
+**首选从 npm 装**（本包已发布，npm 上的 `latest` 为 `0.2.2`；本仓库为 `0.3.0`，发布后两者一致）：
 
 ```sh
 dsh plugin --profile <profile 名> add dsh-prompt-setting
@@ -209,7 +215,7 @@ commit（`…#<sha>`）。本包零构建，`prepare` 只做发布自检（入�
 # 路径一（最硬）：读该会话落盘的最终 prompt
 ls ~/.dsh/sessions                              # 先找到你的工作区目录（转义形式，非 ASCII 变成 ~XXXX~）
 F=~/.dsh/sessions/<工作区目录>/<会话id>/session.v4.jsonl.zstd   # 例：--Users-me-Documents-proj--
-zstd -dc "$F" | jq -r 'select(.type=="system/message") | .data.message.content[0].text[-200:]'
+zstd -dc "$F" | jq -r 'select(.type=="system/message") | .data.message.content[]?.text' | tail -20
 ```
 
 - **路径二（GUI）**：设置 → **Prompt settings** →「我的 Prompt」面板看**冻结提示**；「高级」页状态卡看
@@ -272,8 +278,9 @@ DSH 升级后插件没出现、终端也没报错时，先跑 `node scripts/chec
 - **改得动，但不改核心**：注册官方 `system-prompt/assemble` waterfall hook，按段名替换 / 屏蔽 / 追加，
   **不改 DSH 核心、不改全局安装包**。
 - **自己的段自己注册**：插件在 `apply` 期间用 `ctx.systemPrompt.section()` 注册保留段
-  `prompt-setting:custom-prompt`（空文本、`interpolate: false`），用户的文本通过覆盖引擎落到这一段，
-  并被一个最外层监听器搬到最终装配的**最后**。
+  `prompt-setting:custom-prompt`（空文本、`interpolate: false`、`order: 1000000`），用户的文本通过覆盖
+  引擎落到这一段。0.2.3 在瀑布之后按 `order` 重排，所以「最后」只由这个 `order` 决定——0.3.0 已删除
+  Revision 8 的「搬到最后」监听器（它会被重排撤销）。
   `interpolate: false` 不是风格选择：用户文本一旦参与插值，写一个 `{{不存在的变量}}` 就会让之后每一轮装配抛错。
 - **分层可测**：`core/` 下除 `store.js` 外全是纯数据进、纯数据出的纯函数，`store.js` 是唯一碰文件系统的模块，
   且不在装配路径上；装配路径上的监听器只读内存、始终调用 `next()`。
@@ -287,7 +294,7 @@ DSH 升级后插件没出现、终端也没报错时，先跑 `node scripts/chec
 | [`packages/dsh-prompt-setting/README.md`](./packages/dsh-prompt-setting/README.md) | 使用者 / 开发者 | 包简介与功能（中英对照）、安装、维护者要点、出问题时怎么办 |
 | [`CONTRACT.md`](./packages/dsh-prompt-setting/CONTRACT.md) | 开发者 | 冻结的 REST 契约：字段、动作枚举、字段上限、每一个 4xx |
 | [`NOTES.md`](./packages/dsh-prompt-setting/NOTES.md) | 开发者 | 设计取舍与实测记录（含未验证项与已推翻的旧结论） |
-| [`CHANGELOG.md`](./CHANGELOG.md) | 使用者 / 开发者 | 每个版本的用户可感知变更（中英对照；已发布——npm 上的 `latest` 为 `0.2.2`，本仓库为 `0.2.7`） |
+| [`CHANGELOG.md`](./CHANGELOG.md) | 使用者 / 开发者 | 每个版本的用户可感知变更（中英对照；已发布——npm 上的 `latest` 为 `0.2.2`，本仓库为 `0.3.0`） |
 
 ## 九、状态与路线图
 

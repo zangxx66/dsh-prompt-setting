@@ -233,7 +233,7 @@
   "assemblyChangeNotRead": "Эта сборка НЕ прочитала изменённый текст раздела плагина.",
   "assemblyDeliveryWaiting": "Для этого шага пока не наблюдалось событие system/message.",
   "assemblyDeliveryDelivered": "Доставлено в сообщения этого запроса ({op}).",
-  "assemblyDeliveryUnconfirmed": "Для этого шага событие system/message не наблюдалось, поэтому доставка в этот запрос не подтверждена (проекция могла её дедуплицировать).",
+  "assemblyDeliveryUnconfirmed": "Зафиксированный текст шага не совпадает с этим разделом, поэтому доставка в этот запрос не подтверждена.",
   "assemblyOpAppend": "добавленное system/message",
   "assemblyOpReplace": "переписанное головное system/message",
   "assemblyTextMatchedYes": "доставленный текст несёт полный промпт",
@@ -599,5 +599,18 @@
   "barWorkspaceLabel": "Рабочая область",
   "barCoverageShort": "Переопределений {total} · не сработало {ineffective}",
   "composerBarSettingTitle": "Строка состояния",
-  "composerBarSettingNote": "Полоса только для чтения над полем ввода. Когда она выключена, она скрыта и вовсе не читает данные сборки (это лишь локальное предпочтение — конфигурация хоста не записывается)."
+  "composerBarSettingNote": "Полоса только для чтения над полем ввода. Когда она выключена, она скрыта и вовсе не читает данные сборки (это лишь локальное предпочтение — конфигурация хоста не записывается).",
+  "inspEffective": "Текущая сборка (effective)",
+  "inspCommitted": "Зафиксировано (committed)",
+  "inspContexts": "Контексты выполнения (contexts)",
+  "inspMessages": "История system/message",
+  "inspNoCommitted": "Пока нет зафиксированных системных инструкций",
+  "inspNoContexts": "Нет контекстов выполнения",
+  "inspMessageMeta": "#{seq} · turn {turn} · step {step} · {op}",
+  "inspMessageSections": "источников: {n}",
+  "inspSectionRetired": "отозвано",
+  "inspNotice": "уведомление",
+  "inspNoMessages": "Пока нет system/message",
+  "inspOrder": "order {order}",
+  "assemblyDeliveryBasisCommitted": "Зафиксированный текст уже совпадает с этим разделом (шаг без изменений, повторно не отправлялся)"
 }

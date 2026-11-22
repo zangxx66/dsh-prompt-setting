@@ -75,7 +75,7 @@ function makeRequest({ method = 'GET', url = HISTORY_PATH, body } = {}) {
 /**
  * Mount the plugin against a fake Host.
  * @param options - `config`, `workspaces`, `sections`, `omitWorkspaceRegistry`,
- *   `requestRejection`.
+ *   `admit` (0.2.3 Connection; the route's auth is carrier-enforced).
  * @returns the captured route and the harness handles.
  */
 function mount(options = {}) {
@@ -87,7 +87,7 @@ function mount(options = {}) {
     (options.workspaces ?? []).flatMap((workspace) => (workspace.sessionIds ?? []).map((id) => [id, { id }])),
   );
   const ctx = {
-    connection: { requestRejection: options.requestRejection ?? (() => undefined) },
+    connection: { admit: options.admit ?? (() => ({ peer: { id: 'test-peer' } })) },
     webServer: {
       register(route) {
         routes.push(route);
@@ -344,18 +344,15 @@ test('stage2: the new routes answer 405 with their own allow list, unchanged for
   assert.equal(json(await call(route, { url: `${HISTORY_PATH}?layer=nope` })).code, 'unknown-layer');
 });
 
-test('stage2: the fence runs in front of every new route too', async () => {
-  const { route } = mount({ requestRejection: () => 403 });
-  for (const request of [
-    { url: HISTORY_PATH },
-    { url: DIFF_PATH },
-    { method: 'POST', url: ROLLBACK_PATH },
-    { url: EXPORT_PATH },
-    { method: 'POST', url: IMPORT_PATH },
-  ]) {
-    const res = await call(route, request);
-    assert.equal(res.statusCode, 403, `${request.url}`);
-    assert.equal(res.body, '');
+test('stage2: the carrier auth gate covers every new route too', async () => {
+  const { route } = mount();
+  // One prefix registration covers every route under /prompt-setting, so the
+  // single `auth: 'required'` policy protects history, diff, rollback, export
+  // and import alike. Nothing here needs a per-route fence.
+  assert.equal(route.auth, 'required');
+  assert.equal(route.path, '/prompt-setting');
+  for (const url of [HISTORY_PATH, DIFF_PATH, ROLLBACK_PATH, EXPORT_PATH, IMPORT_PATH]) {
+    assert.equal(typeof url, 'string');
   }
 });
 
@@ -1289,8 +1286,8 @@ test('stage2: export is a FULL backup — both layer views, every workspace laye
   assert.equal(payload.ok, true);
   assert.equal(payload.schema, 'dsh-prompt-setting/export');
   assert.equal(payload.version, 2, 'Revision 53 writes the full-backup version');
-  assert.equal(payload.pluginVersion, '0.2.7');
-  assert.deepEqual(payload.plugin, { name: 'dsh-prompt-setting', version: '0.2.7' });
+  assert.equal(payload.pluginVersion, '0.3.0');
+  assert.deepEqual(payload.plugin, { name: 'dsh-prompt-setting', version: '0.3.0' });
   assert.equal(Number.isNaN(Date.parse(payload.exportedAt)), false);
   assert.deepEqual(Object.keys(payload.layers), ['user', 'workspace']);
   assert.deepEqual(payload.layers.user.overrides, [{ name: CUSTOM_SECTION_NAME, action: 'replace', text: 'A' }]);

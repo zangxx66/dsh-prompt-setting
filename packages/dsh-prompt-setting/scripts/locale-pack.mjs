@@ -47,7 +47,7 @@ export const LOCALE_DIR = 'locale';
  *
  * g-092：跟随 DSH 0.2.2-alpha.2 宿主内置的 8 种界面语言
  * （`@deepseek-ai/dsh-client-locale/lib/client.js` 的 `addLanguage` 列表）。
- * **这是插件语言清单的唯一真源**：脚本（读/写/门禁）、`src/22-boot.js` 的注册与
+ * **这是插件语言清单的唯一真源**：脚本（读/写/门禁）、boot 段（0.3.0 为 `src/26-boot.js`）的注册与
  * 测试都从它派生，任何一处再写一份 8 语言清单都是重复真源。
  *
  * zh/en 必须在前：宿主 `register(ns, {zh, en})` 的对象形式要求基线两种语言齐全，
@@ -67,11 +67,13 @@ export const LOCALES = Object.freeze({
 /**
  * 每段最多承载的语言数（g-092）。
  *
- * 一段放 597 键 × 2 语言 = 2×599 = 1198 行（不含段首声明与注释行），仍在
- * `test/client-source.test.mjs` 与 §5.1 表压的 **≤1200 行**预算内。放 3 语言就是
- * 1797 行 —— 所以「每段 2 语言」不是偏好，是预算的函数。
+ * 0.3.0：每段 1 语言。原先 597 键 × 2 语言 = 2×599 = 1198 行，恰好用满
+ * `test/client-source.test.mjs` 与 §5.1 表的 **≤1200 行**预算；0.3.0 给提示词注入
+ * 面板加了 12 个键（609 键），2 语言就是 1220 行，必然超预算。改成每段 1 语言后
+ * 每段约 611 行，预算重新有余量，且段名/段数/boot 序号全部由 `LOCALES` 派生 ——
+ * 这正是生成器设计的扩展方式，不需要手工清单。
  */
-export const LOCALES_PER_SEGMENT = 2;
+export const LOCALES_PER_SEGMENT = 1;
 
 /** 主段文件名（历史名，§5.1 表沿用；其余段由 {@link localeSegmentName} 自动派生）。 */
 export const PRIMARY_SEGMENT_NAME = '02-locale.js';
@@ -122,7 +124,7 @@ export const PRIMARY_LOCALES = LOCALE_SEGMENTS[0].locales;
 /** boot 段的序号：紧随最后一个 locale 段（新增语言时自动顺延）。 */
 export const BOOT_SEGMENT_INDEX = 19 + (LOCALE_SEGMENTS.length - 1);
 
-/** boot 段的目标文件名（`22-boot.js`：8 语言 / 4 段时；序号 18 留给插件的 prompt-inspector 段）。 */
+/** boot 段的目标文件名（0.3.0：8 语言 / 8 段时为 `26-boot.js`；序号 18 留给插件的 prompt-inspector 段）。 */
 export const BOOT_SEGMENT_NAME = `${BOOT_SEGMENT_INDEX}-boot.js`;
 
 /**

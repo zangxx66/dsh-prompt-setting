@@ -471,6 +471,35 @@ export function sameSections(left, right) {
 }
 
 /**
+ * The numeric `order` an appended section receives at one target index.
+ *
+ * 0.2.3 re-sorts the waterfall result by `order` (`comparePromptSections`) and
+ * persists it as a number, so an append without one is not a cosmetic gap: the
+ * section would sort unpredictably and could disappear from the projection
+ * schema on reload. The value is derived from the neighbours the caller asked to
+ * sit between — midpoint when both exist, one step outside when only one does —
+ * and falls back to the index itself for a legacy list whose entries carry no
+ * `order`. Always a finite number, never `undefined`.
+ * @param sections - the list the new entry is about to enter.
+ * @param index - the insertion index in `[0, sections.length]`.
+ * @returns a finite `order` for the new entry.
+ */
+export function appendedOrderAt(sections, index) {
+  const list = Array.isArray(sections) ? sections : [];
+  const before = index > 0 ? list[index - 1] : undefined;
+  const after = index < list.length ? list[index] : undefined;
+  const beforeOrder = Number.isFinite(before?.order) ? before.order : undefined;
+  const afterOrder = Number.isFinite(after?.order) ? after.order : undefined;
+  if (beforeOrder !== undefined && afterOrder !== undefined) {
+    if (afterOrder > beforeOrder) return (beforeOrder + afterOrder) / 2;
+    return beforeOrder + 0.5;
+  }
+  if (beforeOrder !== undefined) return beforeOrder + 0.5;
+  if (afterOrder !== undefined) return afterOrder - 0.5;
+  return index;
+}
+
+/**
  * Apply the resolved override list to a section list.
  *
  * Returns the INPUT array by identity when nothing changed, which is what lets
@@ -480,9 +509,13 @@ export function sameSections(left, right) {
  * Per-action semantics:
  * - `replace` rewrites the matching section's text in place; a name that is
  *   not registered is reported as `section-not-present` and changes nothing.
- * - `hide` removes the matching section; likewise skipped when absent.
- * - `append` inserts `{name, text}` at `order` (a target index, clamped to
- *   `[0, length]`) or at the end when `order` is absent. An `append` whose
+ * - `hide` clears the matching section's body (`text: ''`) instead of removing
+ *   it: 0.2.3 retracts committed instructions only through an empty body, and
+ *   omitting a source does not retract it. Reported as `section-not-present`
+ *   when the name is not registered.
+ * - `append` inserts `{name, text, order}` at `order` (a target index, clamped to
+ *   `[0, length]`) or at the end when `order` is absent; the new section always
+ *   gets a finite numeric `order` derived from its neighbours. An `append` whose
  *   name is already registered is reported as `name-already-present` and
  *   changes nothing, because two sections may not share a name.
  * @param sections - the pre-waterfall section list.
@@ -511,7 +544,10 @@ export function applyOverrides(sections, resolved) {
         skipped.push(skipOf(override, 'section-not-present', `no section named ${JSON.stringify(override.name)} is registered`));
         continue;
       }
-      output.splice(at, 1);
+      // 0.2.3 admission model: omitting a section does NOT retract its previously
+      // committed instructions. The only retraction the service understands is an
+      // empty body, which it turns into the source-associated retirement notice.
+      output[at] = { ...output[at], text: '' };
       applied.push(appliedOf(override));
     } else {
       if (at !== -1) {
@@ -521,7 +557,15 @@ export function applyOverrides(sections, resolved) {
       const index = override.order === undefined
         ? output.length
         : Math.max(0, Math.min(override.order, output.length));
-      output.splice(index, 0, { name: override.name, text: override.text });
+      output.splice(index, 0, {
+        name: override.name,
+        text: override.text,
+        // `AssembledSection.order` is required by 0.2.3: it is the sort key the
+        // service applies after the waterfall and the field the projection/cache
+        // schema stores as a number. Leaving it undefined would make
+        // `a.order - b.order` NaN and drop it on JSON serialization.
+        order: appendedOrderAt(output, index),
+      });
       applied.push(appliedOf(override));
     }
   }
@@ -579,42 +623,95 @@ export function probeConfig() {
 }
 
 /**
- * Decide whether the assembled scope is frozen, from the frozen probe alone.
+ * The names of the sections one assembly marks `complete`.
  *
- * THE signal is whether this plugin's own appended probe section survived the
- * waterfall:
+ * 0.2.3 exposes `complete` on every assembled section (`AssembledSection`), so
+ * the frozen verdict no longer has to be inferred from a probe's survival — the
+ * field is the direct evidence. The service refuses more than one *registered*
+ * complete section before the waterfall, but a later listener may add one, and
+ * then the result can carry several: that is a distinct error state, not a
+ * normal freeze, and it is reported as such.
+ * @param sections - one assembly's section list (post-waterfall).
+ * @returns the complete section names, in list order.
+ */
+export function completeSectionsOf(sections) {
+  return (Array.isArray(sections) ? sections : [])
+    .filter((section) => section !== null && typeof section === 'object' && section.complete === true)
+    .map((section) => section.name);
+}
+
+/**
+ * Detect the independent "more than one complete section" error state.
+ * @param sections - one assembly's section list (post-waterfall).
+ * @returns `{multiple, names}`; `multiple` is true for two or more.
+ */
+export function detectMultipleComplete(sections) {
+  const names = completeSectionsOf(sections);
+  return { multiple: names.length > 1, names };
+}
+
+/**
+ * Decide whether the assembled scope is frozen.
  *
- * - it survived ⇒ no complete section replaced the scope's `sections`, so
- *   `frozen: false`. **Other plugins adding or removing sections in their own
- *   `system-prompt/assemble` listeners is normal and is NOT a freeze** — a real
- *   machine had a plugin append a companion section, which made an earlier
- *   "the list changed size" heuristic report a freeze on every scope and marked
- *   every section non-overridable;
- * - it is gone and the result is exactly one section ⇒ the scope collapsed to
- *   its single `complete` section;
- * - it is gone and the result is anything else ⇒ our append was removed after
- *   the waterfall. Reported as frozen with that wording, and deliberately
- *   WITHOUT claiming a `complete` section caused it.
+ * THE signal is now the service's own answer: an effective `complete: true`
+ * section means the scope was collapsed onto it after the waterfall, so no
+ * plugin edit can take effect. The probe is kept as a **cross-check**, not as
+ * the verdict: this plugin's appended probe section survives exactly when no
+ * complete section is active, and the returned `probeCrossCheck` states whether
+ * the two observations agree (`survived` / `removed` / `not-probed`).
+ *
+ * Three branches:
+ * - one effective complete section ⇒ frozen on it (the pre-0.2.3 wording is kept
+ *   for the snapshot's existing reader);
+ * - two or more ⇒ the independent multiple-complete error state (`multipleComplete`);
+ * - none ⇒ the probe survives (`frozen: false`), or it was removed after the
+ *   waterfall for a reason this function does not claim to be `complete`.
  *
  * Nothing compares section counts or the whole list against the registered
  * sections except in the degenerate case where the probe name is already taken
  * and no marker is available.
  * @param probes - `{registered, probe}`: the pre-waterfall sections and the
  *   frozen probe's assembled result.
- * @returns `{frozen, frozenSection, frozenReason}`.
+ * @returns `{frozen, frozenSection, frozenReason, completeSections, multipleComplete, probeCrossCheck}`.
  */
 export function detectFrozen({ registered, probe }) {
-  const survived = (Array.isArray(probe) ? probe : []).some((section) => section?.name === PROBE_SECTION_NAME);
+  const list = Array.isArray(probe) ? probe : [];
+  const complete = completeSectionsOf(list);
+  const survived = list.some((section) => section?.name === PROBE_SECTION_NAME);
   const probeAttempt = applyOverrides(registered, probeConfig());
-  if (probeAttempt.changed) {
-    if (survived) return NO_FREEZE;
-    const collapsed = probe.length === 1;
+  const probeCrossCheck = probeAttempt.changed ? (survived ? 'survived' : 'removed') : 'not-probed';
+  if (complete.length > 1) {
     return {
       frozen: true,
-      frozenSection: collapsed ? probe[0].name : null,
+      frozenSection: null,
+      frozenReason: `multiple complete prompt sections are active: ${complete.map((name) => JSON.stringify(name)).join(', ')}`,
+      completeSections: complete,
+      multipleComplete: true,
+      probeCrossCheck,
+    };
+  }
+  if (complete.length === 1) {
+    return {
+      frozen: true,
+      frozenSection: complete[0],
+      frozenReason: `the assembly was replaced by a single complete section ${JSON.stringify(complete[0])}`,
+      completeSections: complete,
+      multipleComplete: false,
+      probeCrossCheck,
+    };
+  }
+  if (probeAttempt.changed) {
+    if (survived) return NO_FREEZE;
+    const collapsed = list.length === 1;
+    return {
+      frozen: true,
+      frozenSection: collapsed ? list[0].name : null,
       frozenReason: collapsed
-        ? `the assembly was replaced by a single complete section ${JSON.stringify(probe[0].name)}`
-        : 'this plugin\'s appended probe section was removed after the waterfall, so the assembled sections are not the ones this plugin returned',
+        ? `the assembly was replaced by a single complete section ${JSON.stringify(list[0].name)}`
+        : "this plugin's appended probe section was removed after the waterfall, so the assembled sections are not the ones this plugin returned",
+      completeSections: [],
+      multipleComplete: false,
+      probeCrossCheck,
     };
   }
   // Degenerate: a registered section already owns the probe name, so the marker
@@ -622,20 +719,23 @@ export function detectFrozen({ registered, probe }) {
   if (!sameSections(registered, probe)) {
     return {
       frozen: true,
-      frozenSection: probe.length === 1 ? probe[0].name : null,
+      frozenSection: list.length === 1 ? list[0].name : null,
       frozenReason: 'the assembled sections differ from the registered sections even with no override applied',
+      completeSections: [],
+      multipleComplete: false,
+      probeCrossCheck,
     };
   }
   return NO_FREEZE;
 }
 
 /**
- * Infer each registered section's `complete` flag from the frozen probe.
+ * Map each registered section to its `complete` flag.
  *
- * A probe-only append that survives the round trip proves no complete section
- * is active — a complete section always collapses the scope to itself. A frozen
- * scope with a named single section proves that one is complete and the rest
- * are not. Anything else stays `"unknown"` rather than guessed.
+ * The assembled result's own `complete` field is authoritative when present. A
+ * section the result dropped is `false` unless it is the frozen section named by
+ * {@link detectFrozen}; anything the result cannot prove stays `"unknown"`
+ * rather than being guessed.
  * @param registered - the registered sections (pre-waterfall).
  * @param probe - the frozen probe's assembled result.
  * @param frozen - the {@link detectFrozen} verdict.
@@ -645,13 +745,23 @@ export function detectFrozen({ registered, probe }) {
 export function completeFlags(registered, probe, frozen, frozenSection) {
   const flags = new Map();
   const list = Array.isArray(registered) ? registered : [];
-  const survived = (Array.isArray(probe) ? probe : []).some((section) => section?.name === PROBE_SECTION_NAME);
-  if (survived && !frozen) {
-    for (const section of list) flags.set(section.name, false);
-  } else if (frozen && frozenSection !== null) {
-    for (const section of list) flags.set(section.name, section.name === frozenSection);
-  } else {
-    for (const section of list) flags.set(section.name, 'unknown');
+  const byName = new Map(
+    (Array.isArray(probe) ? probe : [])
+      .filter((section) => section !== null && typeof section === 'object')
+      .map((section) => [section.name, section]),
+  );
+  for (const section of list) {
+    const hit = byName.get(section.name);
+    if (hit !== undefined && typeof hit.complete === 'boolean') {
+      flags.set(section.name, hit.complete);
+    } else if (frozen === true && frozenSection === section.name) {
+      flags.set(section.name, true);
+    } else if (hit !== undefined) {
+      flags.set(section.name, false);
+    } else {
+      // Frozen with no name to blame is the only shape that proves nothing.
+      flags.set(section.name, frozen === true && frozenSection === null ? 'unknown' : false);
+    }
   }
   return flags;
 }
@@ -742,10 +852,14 @@ export function buildEffective({ base, after, resolved, report, frozen, frozenRe
             : 'the section text differs from both the registered text and the requested text');
       }
     } else if (override.action === 'hide') {
-      // A hidden section only reaches this branch when the hide did not stick.
-      entry.applied = false;
-      entry.overridable = false;
-      entry.reason = frozen ? frozenReason : 'the section survived the hide request';
+      // 0.2.3 retracts instructions with an empty body, not with omission: a
+      // hidden section therefore stays in the list with `text: ''`, and that is
+      // what "the hide took effect" now looks like.
+      entry.applied = section.text === '';
+      if (!entry.applied) {
+        entry.overridable = false;
+        entry.reason = frozen ? frozenReason : 'the section text was not cleared by the hide request';
+      }
     } else {
       entry.applied = section.text === override.text;
       if (!entry.applied) {

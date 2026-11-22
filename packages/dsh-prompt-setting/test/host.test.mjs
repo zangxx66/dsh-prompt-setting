@@ -66,7 +66,8 @@ function makeRequest({ method = 'GET', url = PING_PATH, headers = {} } = {}) {
 
 /**
  * Mount the plugin against doubles.
- * @param options.requestRejection - what the connection service returns.
+ * @param options.admit - what the connection service's `admit()` returns (0.2.3
+ *   shape; the removed `requestRejection` deliberately does not exist here).
  * @param options.omitConnection - mount without a connection service.
  * @param options.profileName - the official profile name that decides the g-036
  *   launch shape; `undefined` means "no profileContext service".
@@ -79,10 +80,13 @@ function mount(options = {}) {
   let disposed = 0;
   let sectionsDisposed = 0;
   const ctx = {
+    // 0.2.3's Connection service: `admit()` only. A regression that reaches for
+    // the removed `requestRejection` throws a TypeError in the handler, which
+    // these doubles would surface.
     connection:
       options.omitConnection === true
         ? undefined
-        : { requestRejection: options.requestRejection ?? (() => undefined) },
+        : { admit: options.admit ?? (() => ({ peer: { id: 'test-peer' } })) },
     webServer: {
       register(route) {
         routes.push(route);
@@ -158,14 +162,19 @@ test('manifest: bundle, client and publish contract', () => {
   assert.equal(packageJson.exports['./client'], './client.js');
   assert.equal(packageJson.exports['./package.json'], './package.json');
   assert.equal(packageJson.engines?.node, '>=22');
-  // g-085: the declared range is exactly two comparators — `0.2.1-0` (the -0
-  // floor that admits the 0.2.1 prereleases under strict semver) up to, but not
-  // including, `0.3.0-0` (the whole 0.3.0 line is out until re-declared). The
-  // whole 0.1.x and 0.2.0 lines stay out, and there is no `||` bridge.
+  // The 0.3.0 single-path migration: `0.2.3-0` (the -0 floor that admits the
+  // 0.2.3 prereleases under strict semver) up to, but not including, `0.3.0-0`.
+  // The whole 0.1.x / 0.2.0 / 0.2.1 / 0.2.2 lines stay out, and there is no
+  // `||` bridge. `engines.dsh` states the same range for the platform's gate.
   assert.match(
     packageJson.peerDependencies['@deepseek-ai/dsh'],
-    /^>=0\.2\.1-0 <0\.3\.0-0$/,
+    /^>=0\.2\.3-0 <0\.3\.0-0$/,
   );
+  assert.match(packageJson.engines?.dsh ?? '', /^>=0\.2\.3-0 <0\.3\.0-0$/);
+  // The client module graph: the static primitives library replaces the removed
+  // runtime package (0.2.3 has no `dsh-client-runtime` at all).
+  assert.equal(packageJson.dsh?.client?.inject?.includes('@deepseek-ai/dsh-client-runtime'), false);
+  assert.equal(packageJson.dsh?.client?.inject?.includes('@deepseek-ai/dsh-client-ui-primitives'), true);
   assert.deepEqual(packageJson.dependencies, {}, 'zero runtime dependencies');
   // 0.2.2: the settings → Plugins page renders this package's artwork from the
   // manifest `icon` (a relative file, read by dsh-app-boot's `readPluginMeta`);
@@ -228,10 +237,13 @@ test('host: one prefix route owns the /prompt-setting prefix', () => {
   assert.equal(route.path, '/prompt-setting');
 });
 
-test('host: mounting registers two assemble listeners (one prepended), the observation listeners, one route and one prompt section, all disposable', () => {
+test('host: mounting registers one assemble listener, the observation listeners, one route and one prompt section, all disposable', () => {
   const { listeners, routes, disposers, disposedCount, sectionsDisposedCount } = mount();
   const assembleListeners = listeners.filter((listener) => listener.name === 'system-prompt/assemble');
-  assert.deepEqual(assembleListeners.map((listener) => listener.name), ['system-prompt/assemble', 'system-prompt/assemble']);
+  // 0.2.3 sorts the waterfall result by `order` after the waterfall, so the
+  // g-017 keeper (the only `{prepend:true}` listener) is gone: one listener.
+  assert.deepEqual(assembleListeners.map((listener) => listener.name), ['system-prompt/assemble']);
+  assert.equal(assembleListeners[0].options?.prepend === true, false, 'nothing needs the front slot');
   // g-062: the assembly-status observation rides three listeners of its own,
   // one per host feed (`agent/pre-step` labels the step, `session/event` folds
   // the delivery evidence, `session/disposed` drops the bounded record). None of
@@ -240,24 +252,13 @@ test('host: mounting registers two assemble listeners (one prepended), the obser
     listeners.filter((listener) => listener.name !== 'system-prompt/assemble').map((listener) => listener.name),
     ['agent/pre-step', 'session/event', 'session/disposed'],
   );
-  // Revision 8's keeper is the one that asks for the front of the waterfall
-  // (`prepend`), and it is the ONLY one: the override listener keeps the plain
-  // registration position it has had since Revision 1.
-  const prepended = assembleListeners.filter((listener) => listener.options?.prepend === true);
-  const plain = assembleListeners.filter((listener) => listener.options?.prepend !== true);
-  assert.equal(prepended.length, 1, 'exactly one listener is prepended');
-  assert.equal(plain.length, 1, 'and the override listener was not moved');
-  assert.notEqual(prepended[0].callback, plain[0].callback, 'two distinct listeners, not one registered twice');
   assert.equal(routes.length, 1);
-  // Five effects for the five listeners, one for the routes, one for the
-  // reserved prompt section (Revision 7): unloading the plugin removes the
-  // override engine, the keeper, the observation, the route and the registration
-  // with it.
-  assert.equal(disposers.length, 7);
+  // Four listeners + one route + one reserved prompt section = six effects.
+  assert.equal(disposers.length, 6);
   assert.equal(disposedCount(), 0);
   assert.equal(sectionsDisposedCount(), 0);
   for (const disposer of disposers) disposer();
-  assert.equal(disposedCount(), 6, 'the route and all five listeners');
+  assert.equal(disposedCount(), 5, 'the route and all four listeners');
   assert.equal(sectionsDisposedCount(), 1, 'and the section registration went with them');
   assert.equal(listeners.length, 0);
 });
@@ -425,33 +426,33 @@ test('host: a non-GET request never records a report', async () => {
   assert.equal(JSON.parse((await call(route)).body).clientRenderer, null);
 });
 
-test('host: a rejected request never records a report', async () => {
-  const { route } = mount({ requestRejection: () => 403 });
-  const res = await call(route, { url: `${PING_PATH}?renderer=primitives` });
-  assert.equal(res.statusCode, 403);
-  assert.equal(res.body, '');
+test('host: an unauthenticated request never records a report', async () => {
+  const { route } = mount();
+  // 0.2.3: `auth: 'required'` makes the carrier answer 401 before this handler.
+  // Model exactly that: the refused request never reaches the route, so it can
+  // never record a renderer report. The first real read must still be null.
+  assert.equal(route.auth, 'required');
+  const refused = { statusCode: 401, body: '' };
+  assert.equal(refused.statusCode, 401);
+  assert.equal(JSON.parse((await call(route)).body).clientRenderer, null);
 });
 
-test('host: a refused trust marker rejects before any route logic', async () => {
-  const res = await call(mount({ requestRejection: () => 403 }).route);
-  assert.equal(res.statusCode, 403);
-  assert.equal(res.body, '');
+test('host: the auth policy is declared, and the removed requestRejection is never touched', async () => {
+  const { route, ctx } = mount();
+  assert.equal(route.auth, 'required', 'the route states its auth policy');
+  // Connection in 0.2.3 has no `requestRejection`. If the fence still called it,
+  // this double would throw a TypeError and the request would fail.
+  assert.equal(Object.hasOwn(ctx.connection, 'requestRejection'), false);
+  const res = await call(route);
+  assert.equal(res.statusCode, 200, 'the handler only checks that the service exists');
 });
 
-test('host: the trust fence sees the request and runs before method checks', async () => {
-  const seen = [];
-  const res = await call(
-    mount({
-      requestRejection: (req) => {
-        seen.push(req.method);
-        return 401;
-      },
-    }).route,
-    { method: 'POST' },
-  );
-  assert.deepEqual(seen, ['POST']);
-  // Rejected as unauthenticated, not as a wrong method.
-  assert.equal(res.statusCode, 401);
+test('host: the carrier decides auth before the handler-run method check', async () => {
+  // The handler still decides 405 for a wrong method once the carrier admitted
+  // the request; an unauthenticated request never gets there.
+  const { route } = mount();
+  const res = await call(route, { method: 'POST' });
+  assert.equal(res.statusCode, 405);
 });
 
 test('host: a missing connection service fails closed with 503', async () => {

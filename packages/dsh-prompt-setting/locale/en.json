@@ -233,7 +233,7 @@
   "assemblyChangeNotRead": "This assembly did NOT read the changed plugin-section text.",
   "assemblyDeliveryWaiting": "No system/message event has been observed for this step yet.",
   "assemblyDeliveryDelivered": "Delivered into this request's messages ({op}).",
-  "assemblyDeliveryUnconfirmed": "No system/message event was observed for this step, so delivery into this request is unconfirmed (the projection may have deduplicated it).",
+  "assemblyDeliveryUnconfirmed": "The step’s committed text does not match this section, so delivery into this request is unconfirmed.",
   "assemblyOpAppend": "an appended system/message",
   "assemblyOpReplace": "a rewritten head system/message",
   "assemblyTextMatchedYes": "the delivered text carries the full prompt",
@@ -599,5 +599,18 @@
   "barWorkspaceLabel": "Workspace",
   "barCoverageShort": "Overrides {total} · missed {ineffective}",
   "composerBarSettingTitle": "Status bar",
-  "composerBarSettingNote": "The read-only strip above the composer. When off it is hidden and reads no assembly data at all (a local preference only — no Host config is written)."
+  "composerBarSettingNote": "The read-only strip above the composer. When off it is hidden and reads no assembly data at all (a local preference only — no Host config is written).",
+  "inspEffective": "Effective (next assembly)",
+  "inspCommitted": "Committed",
+  "inspContexts": "Runtime contexts",
+  "inspMessages": "system/message history",
+  "inspNoCommitted": "No committed system instructions yet",
+  "inspNoContexts": "No runtime contexts",
+  "inspMessageMeta": "#{seq} · turn {turn} · step {step} · {op}",
+  "inspMessageSections": "{n} sources",
+  "inspSectionRetired": "retired",
+  "inspNotice": "notice",
+  "inspNoMessages": "No system/message yet",
+  "inspOrder": "order {order}",
+  "assemblyDeliveryBasisCommitted": "The committed text already matches this section (unchanged step, nothing re-sent)"
 }

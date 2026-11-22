@@ -20,6 +20,7 @@ import {
   RESERVED_STACK_SEPARATOR,
   applyOverrides,
   buildBase,
+  appendedOrderAt,
   buildEffective,
   completeFlags,
   detectFrozen,
@@ -425,7 +426,7 @@ test('applyOverrides: replace with the registered text is a no-op, not a change'
   assert.deepEqual(result.report.applied, [{ name: 'a', action: 'replace', layer: 'user' }]);
 });
 
-test('applyOverrides: hide removes the section; append inserts at order or at the end', () => {
+test('applyOverrides: hide clears the text (0.2.3 retraction) and append inserts at order with a numeric order', () => {
   const input = sections(['a', 'A'], ['b', 'B'], ['c', 'C']);
   const resolved = mergeLayers(
     validateConfig({
@@ -439,9 +440,49 @@ test('applyOverrides: hide removes the section; append inserts at order or at th
     null,
   );
   const result = applyOverrides(input, resolved);
-  assert.deepEqual(result.sections.map((section) => section.name), ['head', 'a', 'c', 'z', 'far']);
+  // 0.2.3 omits a retired source only on registration dispose; a hide must send
+  // an empty body instead, so the section stays in the list with `text: ''`.
+  assert.deepEqual(result.sections.map((section) => section.name), ['head', 'a', 'b', 'c', 'z', 'far']);
+  assert.equal(result.sections.find((section) => section.name === 'b').text, '');
   assert.deepEqual(result.report.skipped, []);
   assert.equal(result.report.applied.length, 4);
+  // Every appended section carries a finite numeric order; JSON drops nothing.
+  for (const section of result.sections) {
+    if (section.name === 'z' || section.name === 'head' || section.name === 'far') {
+      assert.equal(typeof section.order, 'number');
+      assert.equal(Number.isFinite(section.order), true);
+    }
+  }
+  const roundTrip = JSON.parse(JSON.stringify(result.sections));
+  assert.deepEqual(roundTrip.map((section) => section.order), result.sections.map((section) => section.order));
+});
+
+test('applyOverrides: an appended order sits between its neighbours, and survives a JSON round trip', () => {
+  const input = [
+    { name: 'a', order: 10, text: 'A' },
+    { name: 'c', order: 20, text: 'C' },
+  ];
+  const resolved = mergeLayers(
+    validateConfig({ overrides: [{ name: 'b', action: 'append', text: 'B', order: 1 }] }),
+    null,
+  );
+  const result = applyOverrides(input, resolved);
+  assert.deepEqual(result.sections.map((section) => [section.name, section.order]), [
+    ['a', 10],
+    ['b', 15],
+    ['c', 20],
+  ]);
+  const revived = JSON.parse(JSON.stringify(result.sections));
+  assert.deepEqual(revived.map((section) => section.order), [10, 15, 20]);
+  assert.equal(revived.every((section) => typeof section.order === 'number'), true);
+});
+
+test('applyOverrides: appendedOrderAt is total and always numeric', () => {
+  assert.equal(appendedOrderAt([], 0), 0);
+  assert.equal(appendedOrderAt([{ name: 'a', order: 10 }], 1), 10.5);
+  assert.equal(appendedOrderAt([{ name: 'a', order: 10 }], 0), 9.5);
+  assert.equal(appendedOrderAt([{ name: 'a', order: 20 }, { name: 'b', order: 10 }], 1), 20.5);
+  assert.equal(appendedOrderAt([{ name: 'a' }], 1), 1);
 });
 
 test('applyOverrides: an absent replace/hide target and a colliding append are skipped, never invented', () => {

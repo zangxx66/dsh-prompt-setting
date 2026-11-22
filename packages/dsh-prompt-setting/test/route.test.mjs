@@ -45,7 +45,7 @@ const ASSEMBLY_STATUS_PATH = '/prompt-setting/assembly-status';
 /** g-042: the npm document, the GitHub fallback, and the registry's install spec. */
 const REGISTRY_URL = 'https://registry.npmjs.org/dsh-prompt-setting';
 const GITHUB_URL = 'https://api.github.com/repos/zangxx66/dsh-prompt-setting/releases/latest';
-const TARBALL_URL = 'https://registry.npmjs.org/dsh-prompt-setting/-/dsh-prompt-setting-0.2.8.tgz';
+const TARBALL_URL = 'https://registry.npmjs.org/dsh-prompt-setting/-/dsh-prompt-setting-0.3.1.tgz';
 
 /** Markers as documented in CONTRACT.md §14, written out independently. */
 const BUILD_BEGIN = '/* @build-fingerprint:begin */';
@@ -155,7 +155,6 @@ function makeRequest({ method = 'GET', url = PING_PATH, headers = {}, body } = {
  *   is derived for every session id the workspace rows declare.
  * @param options.omitAgents - mount in a profile with no `agents` service.
  * @param options.omitWorkspaceRegistry - mount in a profile with no workspace service.
- * @param options.requestRejection - what the connection service returns.
  * @param options.omitConnection - mount without a connection service.
  * @param options.variables - the fake assembly's resolved variables.
  * @param options.beforeDispatch - awaited before each waterfall dispatch: the
@@ -166,6 +165,8 @@ function makeRequest({ method = 'GET', url = PING_PATH, headers = {}, body } = {
  * @param options.config - the loose plugin config handed to `apply`. Only the
  *   update routes read it (`updateCheck: {fetch, registry, …}`), which is how the
  *   g-042 route cases drive the real route offline.
+ * @param options.sessions - a `sessions` service double (`get(id) → Session`).
+ *   The snapshot's `committed` view reads `surface.systemNodes` + `eventAt`.
  * @returns the captured route plus the harness handles.
  */
 function mount(options = {}) {
@@ -237,10 +238,14 @@ function mount(options = {}) {
       const assembly = {
         sections: sorted.map((section) => ({
           name: section.name,
+          // 0.2.3: `order` is required on every assembled section and is the
+          // sort key the service applies after the waterfall.
+          order: section.order,
           text: typeof section.text === 'function' ? section.text(context) : section.text,
           ...(section.interpolate === undefined ? {} : { interpolate: section.interpolate }),
+          ...(section.complete === true ? { complete: true } : {}),
         })),
-        contexts: [],
+        contexts: options.contexts ?? [],
         tools: [],
         variables: options.variables ?? {},
       };
@@ -260,15 +265,31 @@ function mount(options = {}) {
       };
       const transformed = await next();
       if (completeSection === undefined) return transformed;
-      return { ...transformed, sections: [{ name: completeSection.name, text: completeSection.text }] };
+      // 0.2.3 restores the registered complete section (order and complete flag
+      // included) and re-sorts the surviving sections by `order`.
+      return {
+        ...transformed,
+        sections: [{
+          name: completeSection.name,
+          order: completeSection.order,
+          text: completeSection.text,
+          complete: true,
+        }],
+      };
     },
   };
 
   const ctx = {
+    // The snapshot's `committed` view reads the session log through this service.
+    sessions: options.sessions,
+    // 0.2.3's Connection has `admit()`, not `requestRejection()`. The route's
+    // auth is declared on `webServer.register`; the handler only checks the
+    // service exists. Deliberately no `requestRejection` member: a regression
+    // that calls it throws, which is what the route tests would catch.
     connection:
       options.omitConnection === true
         ? undefined
-        : { requestRejection: options.requestRejection ?? (() => undefined) },
+        : { admit: options.admit ?? (() => ({ peer: { id: 'test-peer' } })) },
     webServer: {
       register(route) {
         routes.push(route);
@@ -536,10 +557,29 @@ test('host: method, path and fence failure modes are unchanged for every route',
   assert.equal(unknown.statusCode, 404);
   assert.equal(json(unknown).code, 'not-found');
 
-  const fenced = await call(mount({ requestRejection: () => 403 }).route);
-  assert.equal(fenced.statusCode, 403);
-  assert.equal(fenced.body, '');
+  // 0.2.3 moved admission to the carrier: the route declares `auth: 'required'`
+  // explicitly (the default, stated as contract) and the carrier answers 401/403
+  // before the handler. `requestRejection` is not part of the route's world any
+  // more — the mount's Connection exposes only `admit`, so a regression that
+  // calls the removed method would throw a TypeError here.
+  assert.equal(route.auth, 'required', 'the route states its auth policy, never inherits it silently');
+  assert.equal(typeof route.handler, 'function');
+  // Carrier semantics, modelled around this very registration: no authenticated
+  // peer for a route that requires one ⇒ 401; the handler is not entered.
+  const gated = (candidate, authenticated) => async (options) => {
+    if (candidate.auth === 'required' && authenticated !== true) {
+      return { statusCode: 401, headers: {}, body: 'unauthorized' };
+    }
+    return call(candidate, options);
+  };
+  const unauthenticated = await gated(route, false)({});
+  assert.equal(unauthenticated.statusCode, 401, 'an unauthenticated request is refused by the carrier');
+  assert.equal(unauthenticated.body, 'unauthorized');
+  const authenticated = await gated(route, true)({});
+  assert.equal(authenticated.statusCode, 200, 'an authenticated request reaches the handler');
 
+  // Fail closed when the service the auth depends on is absent: the carrier
+  // cannot authenticate, so the handler refuses with 503 instead of serving.
   const unfenced = await call(mount({ omitConnection: true }).route);
   assert.equal(unfenced.statusCode, 503);
   assert.equal(json(unfenced).code, 'trust-fence-unavailable');
@@ -612,8 +652,8 @@ function updateTransport(handler) {
     const body = typeof handler === 'function'
       ? handler(target)
       : {
-          'dist-tags': { latest: '0.2.8' },
-          versions: { '0.2.8': { version: '0.2.8', dist: { tarball: TARBALL_URL } } },
+          'dist-tags': { latest: '0.3.1' },
+          versions: { '0.3.1': { version: '0.3.1', dist: { tarball: TARBALL_URL } } },
         };
     return { ok: true, status: 200, json: async () => body };
   };
@@ -627,8 +667,8 @@ test('update route: the check answers from npm, and names its source', async () 
   assert.equal(res.statusCode, 200);
   const body = json(res);
   assert.equal(body.source, 'npm');
-  assert.equal(body.hasUpdate, true, 'this package is 0.2.7 and the registry says 0.2.8');
-  assert.equal(body.latest, '0.2.8');
+  assert.equal(body.hasUpdate, true, 'this package is 0.3.0 and the registry says 0.3.1');
+  assert.equal(body.latest, '0.3.1');
   assert.equal(body.tarball, TARBALL_URL);
   assert.deepEqual(transport.calls, [REGISTRY_URL], 'GitHub is not asked while npm answers');
 });
@@ -641,7 +681,7 @@ test('update route: a registry that cannot answer falls back to GitHub, still 20
     // A *failure* on the registry is what makes the fallback run; GitHub then
     // answers the release the check reports.
     if (target === REGISTRY_URL) return { ok: false, status: 503, json: async () => ({ message: 'down' }) };
-    return { ok: true, status: 200, json: async () => ({ tag_name: 'v0.2.8', html_url: null }) };
+    return { ok: true, status: 200, json: async () => ({ tag_name: 'v0.3.1', html_url: null }) };
   };
   const { route } = mount({ config: { updateCheck: { fetch: failing } } });
   const res = await call(route, { url: UPDATE_CHECK_PATH });
@@ -649,7 +689,7 @@ test('update route: a registry that cannot answer falls back to GitHub, still 20
   const body = json(res);
   assert.equal(body.source, 'github');
   assert.equal(body.hasUpdate, true);
-  assert.equal(body.latest, '0.2.8');
+  assert.equal(body.latest, '0.3.1');
   assert.equal(body.tarball, null);
   assert.deepEqual(calls, [REGISTRY_URL, GITHUB_URL], 'npm first, GitHub second');
 });
@@ -659,8 +699,8 @@ test('update route: an untrustworthy registry tarball is refused before any pack
   // `pluginManager` at all: if the route needed one it would answer
   // `installer-unavailable`, which is exactly what this asserts it does not do.
   const transport = updateTransport(() => ({
-    'dist-tags': { latest: '0.2.8' },
-    versions: { '0.2.8': { version: '0.2.8', dist: { tarball: 'https://evil.test/pkg.zip' } } },
+    'dist-tags': { latest: '0.3.1' },
+    versions: { '0.3.1': { version: '0.3.1', dist: { tarball: 'https://evil.test/pkg.zip' } } },
   }));
   const { route } = mount({ config: { updateCheck: { fetch: transport.fetch } } });
   const res = await call(route, {
@@ -677,7 +717,7 @@ test('update route: an untrustworthy registry tarball is refused before any pack
   // An npm answer's `releaseUrl` is null, so the refusal itself has to carry a
   // clickable manual route (g-042 review fix) — the release page, which is the
   // same shape and the same label a GitHub refusal has always used.
-  assert.equal(body.manual.releaseUrl, 'https://github.com/zangxx66/dsh-prompt-setting/releases/tag/0.2.8');
+  assert.equal(body.manual.releaseUrl, 'https://github.com/zangxx66/dsh-prompt-setting/releases/tag/0.3.1');
   assert.deepEqual(transport.calls, [REGISTRY_URL], 'nothing was probed and nothing was installed');
 });
 
@@ -690,10 +730,18 @@ test('snapshot: reports the base and effective sections in the real assembly ord
   assert.equal(payload.mounted, true);
   assert.equal(Number.isNaN(Date.parse(payload.generatedAt)), false);
   assert.deepEqual(Object.keys(payload).sort(), [
-    'base', 'effective', 'experiments', 'frozen', 'frozenReason', 'frozenScope', 'frozenScopeReason',
-    'frozenSection', 'generatedAt', 'layers', 'mounted', 'ok', 'rendered', 'renderedResolved',
+    'base', 'committed', 'completeSections', 'contexts', 'effective', 'experiments', 'frozen',
+    'frozenReason', 'frozenScope', 'frozenScopeReason', 'frozenSection', 'generatedAt', 'layers',
+    'mounted', 'multipleComplete', 'ok', 'probeCrossCheck', 'rendered', 'renderedResolved',
     'unresolvedLiteral', 'unresolvedThrowing', 'unresolvedVariables',
   ]);
+  // 0.2.3's second view: without a sessions service the committed fold is
+  // explicitly unavailable, never silently empty.
+  assert.equal(payload.committed.available, false);
+  assert.match(payload.committed.reason, /no session/);
+  assert.deepEqual(payload.contexts, { sections: [] });
+  assert.deepEqual(payload.completeSections, []);
+  assert.equal(payload.multipleComplete, false);
   // No ?session=: the verdict describes the unscoped assembly, and it says so.
   assert.equal(payload.frozenScope, 'global');
   assert.equal(payload.frozenScopeReason, null);
@@ -908,14 +956,14 @@ test('snapshot: replace, hide and append all show up in the effective view', asy
     ['harness:identity', 1, false, null],
     ['deployment:persona-prefix', 2, false, null],
     ['project:alpha', 3, true, 'replace'],
-    ['deployment:persona-suffix', 4, false, null],
+    // 0.2.3 retracts with an empty body, so the hidden section keeps its slot.
+    ['project:beta', 4, true, 'hide'],
+    ['deployment:persona-suffix', 5, false, null],
     // The plugin's own section is registered last and no override targets it,
     // so it sits at its real index, empty and unapplied.
-    [CUSTOM_SECTION_NAME, 5, false, null],
-    // The hidden section is still reported, with its original text and a null index.
-    ['project:beta', null, true, 'hide'],
+    [CUSTOM_SECTION_NAME, 6, false, null],
   ]);
-  assert.equal(payload.effective.sections.at(-1).text, 'BETA BODY');
+  assert.equal(payload.effective.sections.find((section) => section.name === 'project:beta').text, '');
   assert.equal(payload.rendered.includes('BETA BODY'), false);
   assert.match(payload.rendered, /^GAMMA\n\nYou are an AI agent/);
 });
@@ -1422,11 +1470,13 @@ test('assembly: a real scoped turn resolves its workspace layer from the agent s
   const { ctx } = mount({ workspaces: [workspace, other] });
 
   const scoped = await ctx.systemPrompt.assemble({ agent: { id: 's1' }, scope: { marker: 'a' } });
-  assert.deepEqual(scoped.sections.map((section) => section.name).includes('project:beta'), false);
+  // 0.2.3: a hide sends an empty body, so the section is still present but
+  // contributes nothing.
+  assert.equal(scoped.sections.find((section) => section.name === 'project:beta').text, '');
   assert.equal(scoped.sections.some((section) => section.name === 'project:alpha'), true);
 
   const second = await ctx.systemPrompt.assemble({ agent: { id: 's2' }, scope: { marker: 'b' } });
-  assert.equal(second.sections.some((section) => section.name === 'project:alpha'), false);
+  assert.equal(second.sections.find((section) => section.name === 'project:alpha').text, '');
   assert.equal(second.sections.some((section) => section.name === 'project:beta'), true);
 
   const anonymous = await ctx.systemPrompt.assemble();
@@ -1435,15 +1485,15 @@ test('assembly: a real scoped turn resolves its workspace layer from the agent s
 
 test('assembly: with no overrides configured the assembly comes back BY IDENTITY', async () => {
   const { ctx, listeners } = mount();
-  // Two assemble listeners since Revision 8, in waterfall order: the `prepend`ed
-  // keeper is outermost, the override listener keeps the registration position it
-  // had. g-062 added three listeners on **other** event names (the assembly-status
-  // observation), which are not part of this waterfall.
+  // One assemble listener: 0.2.3 sorts the waterfall result by `order` after the
+  // waterfall, so the g-017 "keep the reserved section last" keeper was removed.
+  // g-062's observers listen on **other** event names and are not part of this
+  // waterfall.
   assert.deepEqual(
     listeners
       .filter((listener) => listener.name === 'system-prompt/assemble')
       .map((listener) => [listener.name, listener.options?.prepend === true]),
-    [['system-prompt/assemble', true], ['system-prompt/assemble', false]],
+    [['system-prompt/assemble', false]],
   );
   // The innermost listener is handed the raw assembly the service built and
   // gives it straight back; the value the caller receives is therefore the very
@@ -1496,13 +1546,13 @@ test('F1: a third-party listener that appends a section is NOT read as a freeze'
   const { ctx, route, listeners } = mount();
   assert.equal(
     listeners.filter((listener) => listener.name === 'system-prompt/assemble').length,
-    2,
-    'the prepended keeper and the override listener are mounted',
+    1,
+    'the override listener is mounted (0.2.3 removed the keeper)',
   );
   // Register the third party AFTER this plugin, so it runs inside our next().
   ctx.on('system-prompt/assemble', (assembly) => ({
     ...assembly,
-    sections: [...assembly.sections, { name: 'dsh-expression:companion', text: 'COMPANION' }],
+    sections: [...assembly.sections, { name: 'dsh-expression:companion', order: 2000, text: 'COMPANION' }],
   }));
 
   const payload = json(await call(route, { url: SNAPSHOT_PATH }));
@@ -3055,7 +3105,19 @@ function systemMessageEvent({ text, turn, step, seq = 9, surfaceOp = 'append' })
     seq,
     time: 0,
     surfaceOp,
-    data: { turn, step, message: { role: 'system', content: [{ type: 'text', text }] } },
+    data: {
+      turn,
+      step,
+      message: {
+        role: 'system',
+        content: [{ type: 'text', text }],
+        // 0.2.3's delivery evidence: a per-source admission record.
+        source: {
+          kind: 'system-prompt',
+          sections: [{ name: CUSTOM_SECTION_NAME, state: 'active', order: 1000000, contentIndex: 0 }],
+        },
+      },
+    },
   };
 }
 
@@ -3072,9 +3134,10 @@ test('g-062: GET /assembly-status is a pure read — an unknown session is a fac
   // The two stated limits travel as data, so the page renders its own language.
   assert.deepEqual(payload.basis, {
     assembly: 'plugin-return',
-    delivery: 'surface-system-message',
+    delivery: 'committed-sections',
     httpObservable: false,
     outerRewritePossible: true,
+    postWaterfallResort: true,
     postWaterfallCollapse: true,
   });
   // No `session` at all is the same shape with `session: null`.
@@ -3765,3 +3828,124 @@ test('g-062 (R48):「取消应用」of the only application clears the section �
   assert.equal(notice.expected.action, 'hide');
 });
 
+
+// ---------------------------------------------------------------------------
+// 0.2.3: the snapshot's two views. `effective` is what the next assembly would
+// render; `committed` is what the session log says the model was given. They are
+// different facts and both are reported, plus the runtime `contexts` column.
+// ---------------------------------------------------------------------------
+
+/**
+ * One session double with a system surface, as the snapshot route reads it.
+ * @param events - `[{seq, event}]` pairs the surface should expose.
+ * @returns a sessions service.
+ */
+function sessionsWith(events) {
+  const bySeq = new Map(events.map((entry) => [entry.seq, entry.event]));
+  const session = {
+    id: 's1',
+    surface: { systemNodes: events.map((entry) => ({ seq: entry.seq, isEmpty: false })) },
+    eventAt: (seq) => bySeq.get(seq),
+    deriveMessages: () => [],
+  };
+  return { get: (id) => (id === 's1' ? session : undefined) };
+}
+
+/** A 0.2.3 system/message event with two attributed sources. */
+function committedEvent(seq, sections, texts) {
+  return {
+    type: 'system/message',
+    seq,
+    time: 0,
+    surfaceOp: 'append',
+    data: {
+      turn: 1,
+      step: 1,
+      message: {
+        role: 'system',
+        content: texts.map((text) => ({ type: 'text', text })),
+        source: { kind: 'system-prompt', sections },
+      },
+    },
+  };
+}
+
+test('snapshot 0.2.3: effective and committed are separate views, and contexts get their own column', async () => {
+  const sessions = sessionsWith([
+    {
+      seq: 3,
+      event: committedEvent(3, [
+        { name: 'harness:identity', state: 'active', order: -1000, contentIndex: 0 },
+        { name: CUSTOM_SECTION_NAME, state: 'active', order: 1000000, contentIndex: 1 },
+      ], ['You are an AI agent powered by DeepSeek Harness.', 'MINE']),
+    },
+  ]);
+  const { route } = mount({ agents: [{ id: 's1' }], sessions });
+  const payload = json(await call(route, { url: `${SNAPSHOT_PATH}?session=s1` }));
+  assert.equal(payload.committed.available, true);
+  assert.equal(payload.committed.reason, null);
+  assert.deepEqual(payload.committed.sections.map((section) => [section.name, section.order, section.text]), [
+    ['harness:identity', -1000, 'You are an AI agent powered by DeepSeek Harness.'],
+    [CUSTOM_SECTION_NAME, 1000000, 'MINE'],
+  ]);
+  assert.equal(payload.committed.complete, false);
+  assert.equal(payload.committed.needsRebuild, false);
+  assert.equal(payload.committed.messages.length, 1);
+  assert.equal(payload.committed.messages[0].seq, 3);
+  assert.deepEqual(payload.committed.messages[0].sections.map((section) => section.contentIndex), [0, 1]);
+  // The effective view is the probe's own assembly (the next render), not the log.
+  assert.equal(payload.effective.sections.length > 0, true);
+  assert.equal(Array.isArray(payload.contexts.sections), true);
+});
+
+test('snapshot 0.2.3: a retired source leaves the committed set and keeps its notice', async () => {
+  const sessions = sessionsWith([
+    {
+      seq: 3,
+      event: committedEvent(3, [{ name: CUSTOM_SECTION_NAME, state: 'active', order: 1000000, contentIndex: 0 }], ['MINE']),
+    },
+    {
+      seq: 4,
+      event: committedEvent(4, [
+        { name: CUSTOM_SECTION_NAME, state: 'retired', noticeIndex: [1] },
+      ], ['', 'The earlier instructions no longer apply.']),
+    },
+  ]);
+  const { route } = mount({ agents: [{ id: 's1' }], sessions });
+  const payload = json(await call(route, { url: `${SNAPSHOT_PATH}?session=s1` }));
+  assert.deepEqual(payload.committed.sections, []);
+  assert.equal(payload.committed.messages.length, 2);
+  assert.equal(payload.committed.messages[1].sections[0].state, 'retired');
+  assert.deepEqual(payload.committed.messages[1].sections[0].notices, ['The earlier instructions no longer apply.']);
+});
+
+test('snapshot 0.2.3: more than one effective complete section is an independent error state', async () => {
+  const { ctx, route } = mount({ agents: [{ id: 's1' }] });
+  ctx.on('system-prompt/assemble', (assembly, context, next) => next().then((downstream) => ({
+    ...downstream,
+    sections: [
+      ...downstream.sections,
+      { name: 'third:complete-a', order: 100, text: 'A', complete: true },
+      { name: 'third:complete-b', order: 200, text: 'B', complete: true },
+    ],
+  })));
+  const payload = json(await call(route, { url: `${SNAPSHOT_PATH}?session=s1` }));
+  assert.equal(payload.frozen, true);
+  assert.equal(payload.multipleComplete, true);
+  assert.deepEqual(payload.completeSections, ['third:complete-a', 'third:complete-b']);
+  assert.match(payload.frozenReason, /^multiple complete prompt sections are active/);
+  assert.equal(payload.frozenSection, null);
+});
+
+test('assembly-status 0.2.3: the committed fold is the authoritative session view', async () => {
+  const sessions = sessionsWith([
+    {
+      seq: 7,
+      event: committedEvent(7, [{ name: CUSTOM_SECTION_NAME, state: 'active', order: 1000000, contentIndex: 0 }], ['MINE']),
+    },
+  ]);
+  const { route } = mount({ sessions });
+  const payload = json(await call(route, { url: `${ASSEMBLY_STATUS_PATH}?session=s1` }));
+  assert.equal(payload.committed.available, true);
+  assert.equal(payload.committed.sections[0].text, 'MINE');
+});

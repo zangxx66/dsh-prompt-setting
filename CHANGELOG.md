@@ -10,6 +10,69 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [0.3.0] - 2026-11-23
+
+**破坏性版本：迁移到 DSH 0.2.3+ 的 system/message 增量准入模型与路由 auth 契约（单一路径，不支持
+0.2.1/0.2.2）。 / Breaking release: migrate to DSH 0.2.3+'s incremental system/message admission model
+and route-auth contract. Single code path; 0.2.1/0.2.2 are not supported.**
+
+（本次发布覆盖 g-100。适配的运行时是 `0.2.3-alpha.2`；peer 与 `engines.dsh` 同时收敛为
+`>=0.2.3-0 <0.3.0-0`。 / This release covers g-100. The tested runtime is `0.2.3-alpha.2`; peer and
+`engines.dsh` both narrow to `>=0.2.3-0 <0.3.0-0`.）
+
+### Breaking 破坏性变更
+
+- **路由准入**：删除 `connection.requestRejection` 调用（0.2.3 已移除该方法）；`webServer.register` 显式
+  `auth: 'required'`，未认证由载体在 handler 之前答 401/403/503；`connection` 缺失仍 fail-closed 503
+  `trust-fence-unavailable`。 / The route declares `auth: 'required'`; the removed
+  `connection.requestRejection` is never called.
+- **`hide` 语义**：由「从列表删除」改为发送 `text: ""` 撤回——0.2.3 中省略一个已准入段不会撤回旧指令，空正文
+  才会产生来源关联的撤回通知。 / `hide` now sends an empty body, the only retraction 0.2.3 understands.
+- **瀑布新增段**：一律带数值 `order`（由邻居推导），排序/投影缓存往返后仍是 number。 /
+  Appended sections always carry a numeric `order`.
+- **「我的 Prompt 排最后」**：删除 Revision 8 的 `{prepend:true}` 监听器与 `reservedSectionLast`；0.2.3 在
+  瀑布后按 `order` 重排，搬数组位置会被撤销。lastness 只由注册 `order: 1000000` 决定。 /
+  Removed the g-017 keeper; lastness is `order` alone.
+- **交付判定**：不再以「本步出现过 system/message」为准；改为折叠 `source.sections[].contentIndex` 与
+  committed 文本。未变化轮次不产生消息，状态为 `delivered` + `basis: "committed"`，不再误判
+  `unconfirmed`。 / Delivery is judged on the committed section text; an unchanged step is delivered with
+  `basis: "committed"`.
+- **complete 冻结**：改为依据 `assembly.sections[].complete` 判定（探针存活性作交叉校验）；多个 effective
+  complete 段作为独立错误态 `multipleComplete`。 / Frozen verdict uses the effective `complete` field with
+  a probe cross-check; multiple complete is its own error state.
+- **manifest**：peer/`engines.dsh` 收敛到 0.2.3+；客户端 inject 删除不存在的
+  `@deepseek-ai/dsh-client-runtime`，补静态库 `@deepseek-ai/dsh-client-ui-primitives`。 /
+  Manifest narrowed and the client inject list corrected.
+
+### Added 新增
+
+- **快照双视图与 contexts**：`GET /prompt-setting/snapshot` 新增 `committed`（从会话日志折叠的已提交
+  system 段与累计 `system/message` 清单）、`contexts`（独立的运行时 user 角色快照）、
+  `completeSections` / `multipleComplete` / `probeCrossCheck`；旧字段字节不变。 /
+  Snapshot gains `committed`, `contexts` and the complete-section evidence fields.
+- **「Prompt 注入」面板三块新视图**：已提交段（name/order/正文）、运行时 contexts、累计
+  `system/message`（seq / turn / step / surfaceOp / reset / complete / 每个来源的 contentIndex /
+  replacement / retirement 通知 / 正文）。原 effective 分段清单不变。 / The inspector adds committed,
+  contexts and cumulative system/message blocks.
+- **测试**：五类事件序列（首次/变化/不变/退役/重建）、hide、order JSON 往返、frozen(complete)、
+  多 complete、fence 拒绝路径、committed/contexts 面板与 host 快照双视图。 / Tests for the five
+  admission sequences and every changed decision.
+
+### Changed 变更
+
+- **locale 布局**：新增 13 个词条（610 键/语言），2 语言/段会超过 1200 行预算，改为 **1 语言/段**：
+  `02-locale.js` + `19`–`25-locale-*.js`，boot 顺延为 `26-boot.js`（27 段）。
+- 文档：CONTRACT 新增 Revision 58（§24）并更新 §2/§2.4/§15.10/§21/§22；README（中英）与包 README
+  更新版本/范围/迁移说明；NOTES 新增 §177 记录实测与未验证项。
+
+### 说明
+
+- 本轮**不改用户数据**：`~/.dsh/profiles/**` 与插件自身 overrides/history 文件格式不变，由负责人自行把
+  bundle 加回 profile 并重启验证。
+- `npm publish` / `git tag` / `git push` 是人工 gate，本轮未做。
+
+---
+
 ## [0.2.7] - 2026-11-13
 
 **功能版本：会话输入框底部工具条新增「提示词注入」只读面板——点开即可看到当前会话最终装配的系统提示词

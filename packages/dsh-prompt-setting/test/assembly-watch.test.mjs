@@ -22,14 +22,61 @@ import {
   textDigest,
 } from '../core/assembly-watch.js';
 
-/** One `system/message` event carrying `text`, as `Session.append` would store it. */
-function systemEvent({ text, turn = 1, step = 1, seq = 7, surfaceOp = 'append' }) {
+/**
+ * One `system/message` event carrying `text`, as 0.2.3 `Session.append` stores it.
+ *
+ * The source is a per-source admission record: `contentIndex` points at the one
+ * text block and `order` is the sort key. That is what the watch's committed
+ * fold reads; a legacy whole-prompt event (no `source.sections`) is covered by
+ * its own test below.
+ * @param options.text - the section text committed in this message.
+ * @param options.turn - turn number.
+ * @param options.step - step number.
+ * @param options.seq - event sequence number.
+ * @param options.surfaceOp - the surface operation.
+ * @param options.name - the section name (defaults to the reserved one).
+ * @param options.complete - whether the message carries a complete source.
+ * @param options.reset - whether the message resets the committed set.
+ * @param options.sections - explicit source records (overrides the default).
+ * @param options.notice - optional replacement/retirement notice block.
+ * @returns the event.
+ */
+function systemEvent({
+  text,
+  turn = 1,
+  step = 1,
+  seq = 7,
+  surfaceOp = 'append',
+  name = 'prompt-setting:custom-prompt',
+  complete = false,
+  reset = false,
+  sections,
+  notice,
+}) {
+  const content = notice === undefined
+    ? [{ type: 'text', text }]
+    : [{ type: 'text', text }, { type: 'text', text: notice }];
+  const records = sections ?? [{
+    name,
+    state: 'active',
+    order: 1000000,
+    contentIndex: 0,
+    ...(notice === undefined ? {} : { noticeIndex: [1] }),
+  }];
   return {
     type: 'system/message',
     seq,
     time: 0,
     surfaceOp,
-    data: { turn, step, message: { role: 'system', content: [{ type: 'text', text }] } },
+    data: {
+      turn,
+      step,
+      message: {
+        role: 'system',
+        content,
+        source: { kind: 'system-prompt', complete, reset, sections: records },
+      },
+    },
   };
 }
 
@@ -215,13 +262,34 @@ test('assembly-watch: a change that was not re-assembled says so, and a replace-
   const notice = watch.observeAssembly({ sessionId: 's1', configuredText: 'NEW', segmentText: 'OLD', at: 110 });
   assert.equal(notice.assembly.state, 'not-read');
   watch.observePreStep({ sessionId: 's1', turn: 1, step: 1 });
+  // A committed message that carries another source's text is not proof that
+  // THIS section reached the model; 0.2.3's verdict is the committed text.
   watch.observeSessionEvent({
     sessionId: 's1',
     event: systemEvent({ text: 'SYSTEM', turn: 1, step: 1, surfaceOp: { op: 'replace', startSeq: 0, endSeq: 0 } }),
     at: 120,
   });
-  assert.equal(watch.status('s1').notice.delivery.surfaceOp, 'replace');
+  assert.equal(watch.status('s1').notice.delivery.state, 'waiting');
+  watch.observeSessionEvent({
+    sessionId: 's1',
+    event: { type: 'step/end', seq: 9, time: 0, data: { turn: 1, step: 1 } },
+    at: 121,
+  });
+  assert.equal(watch.status('s1').notice.delivery.state, 'unconfirmed');
   assert.equal(watch.status('s1').notice.delivery.textMatched, false);
+  // A replace that DOES carry the expected text is delivered, with the op recorded.
+  const second = createAssemblyWatch({ now: () => 200 });
+  establish(second, 's2');
+  second.markPromptWrite({ session: 's2', layer: 'user', action: 'replace', text: 'NEW2', at: 200 });
+  second.observeAssembly({ sessionId: 's2', configuredText: 'NEW2', segmentText: 'NEW2', at: 210 });
+  second.observePreStep({ sessionId: 's2', turn: 1, step: 2 });
+  second.observeSessionEvent({
+    sessionId: 's2',
+    event: systemEvent({ text: 'SYSTEM NEW2', turn: 1, step: 2, surfaceOp: { op: 'replace', startSeq: 0, endSeq: 0 } }),
+    at: 220,
+  });
+  assert.equal(second.status('s2').notice.delivery.surfaceOp, 'replace');
+  assert.equal(second.status('s2').notice.delivery.textMatched, true);
 });
 
 test('assembly-watch: a cleared prompt is a change too — the empty write reports as read', () => {
@@ -859,4 +927,102 @@ test('assembly-watch: a disposed conversation leaves the feed, and the switch of
   watch.observeSessionEvent({ sessionId: 's2', event: headerEvent('initial'), at: 3 });
   assert.deepEqual(watch.pendingNotices(start).notices, []);
   assert.equal(watch.status('s2').notice, null);
+});
+
+// ---------------------------------------------------------------------------
+// 0.2.3 admission model: delivery is the committed section, not "a message
+// happened". These five sequences are the acceptance contract: first, change,
+// unchanged, retirement and rebuild.
+// ---------------------------------------------------------------------------
+
+test('assembly-watch 0.2.3: the first admission delivers from the committed section', () => {
+  const watch = createAssemblyWatch({ now: () => 0, sectionName: 'prompt-setting:custom-prompt' });
+  watch.markPromptWrite({ session: 's1', layer: 'user', action: 'replace', text: 'MINE', at: 0 });
+  watch.observeAssembly({ sessionId: 's1', configuredText: 'MINE', segmentText: 'MINE', at: 1 });
+  watch.observePreStep({ sessionId: 's1', turn: 1, step: 1 });
+  watch.observeSessionEvent({
+    sessionId: 's1',
+    event: systemEvent({ text: 'MINE', turn: 1, step: 1, seq: 4 }),
+    at: 2,
+  });
+  const notice = watch.observeSessionEvent({ sessionId: 's1', event: headerEvent('initial'), at: 3 });
+  assert.equal(notice.kind, FIRST_NOTICE);
+  assert.equal(notice.delivery.state, 'delivered');
+  assert.equal(notice.delivery.basis, 'system-message');
+  assert.equal(watch.status('s1').committed.sections.length, 1);
+  assert.equal(watch.status('s1').committed.sections[0].text, 'MINE');
+});
+
+test('assembly-watch 0.2.3: a change delivers the delta, and an unchanged round is delivered from committed, never unconfirmed', () => {
+  const watch = createAssemblyWatch({ now: () => 0, sectionName: 'prompt-setting:custom-prompt' });
+  establish(watch, 's1');
+  watch.observeSessionEvent({ sessionId: 's1', event: systemEvent({ text: 'A', turn: 1, step: 1, seq: 2 }), at: 1 });
+  watch.markPromptWrite({ session: 's1', layer: 'user', action: 'replace', text: 'NEW', at: 2 });
+  watch.observeAssembly({ sessionId: 's1', configuredText: 'NEW', segmentText: 'NEW', at: 2 });
+  watch.observePreStep({ sessionId: 's1', turn: 2, step: 1 });
+  watch.observeSessionEvent({
+    sessionId: 's1',
+    event: systemEvent({ text: 'NEW', turn: 2, step: 1, seq: 3, notice: 'replaces the earlier instructions' }),
+    at: 3,
+  });
+  assert.equal(watch.status('s1').notice.delivery.state, 'delivered');
+  assert.equal(watch.status('s1').notice.delivery.textMatched, true);
+
+  // The next step changes nothing: the Host commits NO system/message. The
+  // delivery verdict for a fresh notice must come from the committed text.
+  watch.markPromptWrite({ session: 's1', layer: 'user', action: 'replace', text: 'NEW', at: 4 });
+  watch.observeAssembly({ sessionId: 's1', configuredText: 'NEW', segmentText: 'NEW', at: 4 });
+  watch.observePreStep({ sessionId: 's1', turn: 2, step: 2 });
+  watch.observeSessionEvent({
+    sessionId: 's1',
+    event: { type: 'step/end', seq: 5, time: 0, data: { turn: 2, step: 2 } },
+    at: 5,
+  });
+  assert.equal(watch.status('s1').notice.delivery.state, 'delivered');
+  assert.equal(watch.status('s1').notice.delivery.basis, 'committed');
+});
+
+test('assembly-watch 0.2.3: a retirement empties the committed section and reports the notice text', () => {
+  const watch = createAssemblyWatch({ now: () => 0, sectionName: 'prompt-setting:custom-prompt' });
+  establish(watch, 's1');
+  watch.observeSessionEvent({
+    sessionId: 's1',
+    event: systemEvent({
+      text: '',
+      turn: 1,
+      step: 1,
+      seq: 2,
+      sections: [{ name: 'prompt-setting:custom-prompt', state: 'retired', noticeIndex: [1] }],
+      notice: 'The earlier instructions from prompt-setting:custom-prompt no longer apply.',
+    }),
+    at: 2,
+  });
+  const committed = watch.status('s1').committed;
+  assert.deepEqual(committed.sections, []);
+  // The retained messages keep the retirement notice text for the panel.
+  assert.equal(watch.status('s1').notice.delivery.state, 'waiting', 'a page read never rewrites the verdict');
+});
+
+test('assembly-watch 0.2.3: a rebuild/reset replaces the committed set, and complete is visible', () => {
+  const watch = createAssemblyWatch({ now: () => 0, sectionName: 'prompt-setting:custom-prompt' });
+  establish(watch, 's1');
+  watch.observeSessionEvent({ sessionId: 's1', event: systemEvent({ text: 'MINE', turn: 1, step: 1, seq: 2 }), at: 2 });
+  watch.observeSessionEvent({
+    sessionId: 's1',
+    event: systemEvent({
+      text: 'COMPLETE',
+      turn: 1,
+      step: 2,
+      seq: 3,
+      complete: true,
+      reset: true,
+      surfaceOp: { op: 'replace', startSeq: 2, endSeq: 2 },
+      sections: [{ name: 'harness:complete', state: 'active', order: 0, contentIndex: 0 }],
+    }),
+    at: 3,
+  });
+  const committed = watch.status('s1').committed;
+  assert.deepEqual(committed.sections.map((section) => section.name), ['harness:complete']);
+  assert.equal(committed.complete, true);
+  assert.equal(committed.needsRebuild, false);
 });

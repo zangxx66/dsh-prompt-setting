@@ -9,11 +9,14 @@ implementation detail.
 - **Encoding**: every response is JSON (`application/json; charset=utf-8`) with
   `cache-control: no-store`. The only non-JSON responses are the empty-body
   `405` and the bare status-code replies from the trust fence.
-- **Trust fence**: every request first passes
-  `ctx.connection.requestRejection(req)`. A non-`undefined` answer is written
-  verbatim as the status with an empty body and no further routing. When the
-  `connection` service is absent the route fails closed with `503`
-  `trust-fence-unavailable`.
+- **Trust fence** (0.2.3+, Revision 58): the route is registered with an
+  explicit `auth: 'required'` policy; the carrier runs `webserver/authorize`
+  (Connection answers it) and writes `401`/`403`/`503` with an empty body
+  **before** the handler. `connection.requestRejection` was removed from the
+  Host API and is not called. The handler keeps one fail-closed check: when the
+  `connection` service is absent it answers `503 trust-fence-unavailable`
+  rather than serving an unauthenticated route from a carrier that ignored its
+  own policy.
 - **Session id**: a session is identified by `Agent.id`, which the Host shares
   with the session log. It is passed as `?session=<id>`; it is never used to
   build a filesystem path directly (see §4.2). It also selects the **scope** the
@@ -690,10 +693,25 @@ is inactive and the verdict describes the global assembly.
   "frozenReason": null,
   "frozenScope": "global",
   "frozenScopeReason": null,
+  "completeSections": [],
+  "multipleComplete": false,
+  "probeCrossCheck": "survived",
   "base":      { "sections": [ { "name": "harness:identity", "index": 0, "text": "…", "complete": false } ] },
   "effective": { "sections": [ { "name": "harness:identity", "index": 0, "text": "…", "applied": false,
                                  "overridable": true, "reason": null,
                                  "overrideLayer": null, "action": null } ] },
+  "contexts": { "sections": [ { "name": "runtime:model", "order": 10, "text": "deepseek-flash", "required": false } ] },
+  "committed": {
+    "available": true,
+    "reason": null,
+    "sections": [ { "name": "harness:identity", "order": -1000, "text": "…" } ],
+    "complete": false,
+    "needsRebuild": false,
+    "messages": [ { "seq": 7, "turn": 1, "step": 1, "surfaceOp": "append", "reset": false, "complete": false,
+                    "sections": [ { "name": "harness:identity", "state": "active", "order": -1000,
+                                    "contentIndex": 0, "noticeIndex": [], "text": "…", "notices": [] } ],
+                    "text": "…" } ]
+  },
   "rendered": "…",
   "layers": {
     "user":      { "enabled": true,  "path": "/home/u/.dsh/prompt-setting/overrides.json", "reason": null },
@@ -746,6 +764,35 @@ reading them as an override or a fault:
 | `appended` | This plugin's own `append` override introduced it. | An override row (`action: "append"`). |
 | `downstream-added` | Neither of the above: it entered the result after the waterfall, contributed by another listener. | **"Added by another plugin"** — not an override, not an anomaly. It is still overridable: this plugin applies its overrides on top of the downstream result, so a `replace`/`hide` targeting it works. |
 | `unmatched-override` | An override whose target exists neither in `base` nor in the result. | An override that had nothing to act on; `reason` says so. |
+
+### 2.2a `committed` — the second view (Revision 58, DSH 0.2.3+)
+
+`effective` is what the **next** assembly would render. It is not what the
+session's log says the model was given. Since 0.2.3 a `system/message` is a
+per-source delta (`source.sections[]` with `contentIndex` / `noticeIndex`), an
+unchanged step commits **no** message at all, and a compaction rebuilds the head.
+`committed` is the fold of the session's system messages, rule for rule the same
+as the Host's `systemSections` projection:
+
+- `sections[]` — the active committed instructions (`{name, order, text}`), sorted
+  by `order`. A `retired` record removes the name; `source.reset` clears the set
+  first; a message without `source.sections` (legacy whole prompt) drops the set
+  and sets `needsRebuild: true`;
+- `complete` — the last message's `source.complete`;
+- `messages[]` — one entry per system message, newest last: `seq`, `turn`, `step`,
+  `surfaceOp` (`append` \| `replace` \| `null`), `reset`, `complete`, its
+  `sections[]` records (with `contentIndex`, `noticeIndex`, the instruction text
+  and the notice texts) and the concatenated `text`;
+- `available` / `reason` — `false` when the profile exposes no `sessions` service
+  or the session is not in the store; the view never guesses.
+
+### 2.2b `contexts` — a separate presentation part (Revision 58)
+
+0.2.3's `PromptPresentation` also carries `contexts` (durable user-role runtime
+snapshots produced by `systemPrompt.context()`). They are **not** system
+sections and are never counted as such: the snapshot reports them in their own
+`contexts.sections[]` (`{name, order, text, required}`) column, straight from the
+effective probe.
 
 ### 2.3 `rendered`, `renderedResolved`, `unresolvedVariables`, `unresolvedThrowing`, `unresolvedLiteral`
 
@@ -892,31 +939,31 @@ describes the unscoped assembly because the session's scope could not be probed
 (a complete section registered there would not be visible). The UI should treat
 that as "unknown for this session", not as "not frozen".
 
-The verdict never claims more than it observed, and it is decided by **one
-thing only — whether this plugin's own probe section survived the waterfall**:
+The verdict never claims more than it observed. Since Revision 58 (DSH 0.2.3+)
+it is decided from the service's own `complete` field, with the probe as a
+cross-check:
 
 1. The snapshot runs a **frozen probe**: an `assemble()` **under the target
    scope** with the single synthetic append `__dsh-prompt-setting-probe__`.
-   - **it survived** ⇒ `frozen: false`. Nothing replaced the scope's `sections`.
-     **Other plugins adding or removing sections in their own
-     `system-prompt/assemble` listeners is normal and is NOT a freeze** — a live
-     profile had a plugin append a companion section, and an earlier rule that
-     compared the result's length against `registered.length + 1` called that a
-     freeze on every scope, marking every section non-overridable. No section
-     count and no whole-list comparison feeds this verdict any more.
-   - **it is gone and the result is exactly one section** ⇒ `frozen: true`,
-     `frozenSection` names that section: the scope collapsed to its single
-     `complete` section.
-   - **it is gone and the result is anything else** ⇒ `frozen: true` with the
-     wording "this plugin's appended probe section was removed after the
-     waterfall". It deliberately does **not** claim a `complete` section did it.
-2. The only other input is the degenerate case where a registered section
+2. **`completeSections`** is every effective section whose `complete === true`
+   (the probe result's own field; no inference from array length):
+   - **one** ⇒ `frozen: true`, `frozenSection` names it: the scope collapsed
+     onto its single complete section, using its **original registered text**;
+   - **two or more** ⇒ the independent **multiple-complete error state**:
+     `frozen: true`, `multipleComplete: true`, `frozenSection: null`, and
+     `frozenReason` names every one. The service refuses multiple *registered*
+     complete sections before the waterfall, but a listener may add another; that
+     is an error state, not an ordinary freeze;
+   - **none** ⇒ the probe's survival is the cross-check: it survived ⇒
+     `frozen: false` (another plugin adding/removing sections is normal and is
+     **not** a freeze); it was removed ⇒ `frozen: true` with the wording "this
+     plugin's appended probe section was removed after the waterfall", and the
+     verdict does **not** claim a `complete` section did it.
+3. `probeCrossCheck` states what the probe observed (`survived` / `removed` /
+   `not-probed`) so the two signals are visibly reconciled rather than blended.
+4. The only other input is the degenerate case where a registered section
    already owns the probe name, so no marker is available; there the two
    observations are compared directly.
-
-A consequence worth stating: a section another listener *added* is not frozen
-and is still `overridable: true`, because this plugin applies its overrides on
-top of the downstream result.
 
 `frozenSection` names the single section the scope collapsed to when that is
 what happened (the complete one), otherwise `null`. `frozenReason` is always a
@@ -1676,8 +1723,8 @@ replaced is described further down, under its own heading.
   "schema": "dsh-prompt-setting/export",
   "version": 2,
   "exportedAt": "2024-01-02T10:00:00.000Z",
-  "plugin": { "name": "dsh-prompt-setting", "version": "0.2.7" },
-  "pluginVersion": "0.2.7",
+  "plugin": { "name": "dsh-prompt-setting", "version": "0.3.0" },
+  "pluginVersion": "0.3.0",
   "layers": {
     "user":      { "layer": "user", "enabled": true,
                    "reason": null,
@@ -4317,7 +4364,7 @@ writes one down either.
   lives on the **root container** instead: `data-plugin-version` is present in
   **every** render state, so a probe reads one attribute and never has to know
   which state it got;
-- **the text** is `v` + the version (`v0.2.7`), or `stPluginVersionUnknown`
+- **the text** is `v` + the version (`v0.3.0`), or `stPluginVersionUnknown`
   (「版本未知」 / `Version unknown`) when the ping carried no usable one. The
   node's `title` is `stPluginVersion` (「插件版本」 / `Plugin version`);
 - **the link:** with a `repositoryUrl` the node is an `a` element whose `href` is
@@ -4552,7 +4599,7 @@ live probe would read a normal rebuild as a defect.
 {
   "ok": true,
   "plugin": "dsh-prompt-setting",
-  "version": "0.2.7",
+  "version": "0.3.0",
   "repositoryUrl": "https://github.com/zangxx66/dsh-prompt-setting",
   "time": "2026-09-28T12:00:00.000Z",
   "clientRenderer": "fallback",
@@ -5147,97 +5194,32 @@ the real `renderPrompt` renders the section's text byte for byte and drops it wh
 empty, and disposing the mount removes the registration (all in
 `test/integration.test.mjs`). See NOTES.md §93.
 
-### 15.10 Lastness: keeping the reserved section at the end (Revision 8)
+### 15.10 Lastness: order, not an array move (Revision 8; superseded in Revision 58)
 
-`order: 1000000` sorts the registered section after every section the DSH
-repository defines (§15.1). It does **not** make the user's text the last thing the
-model reads, and the live machine proved it: `dsh-expression` registers its own
-`system-prompt/assemble` listener **before** this plugin, appends
-`dsh-expression:companion` after `next()` returns, and is therefore outer to this
-plugin — its post-`next()` step runs after ours (§6·E2). Revision 8 adds one
-listener that closes that gap at the only point where it can be closed.
+Revision 8's `{prepend:true}` keeper moved the reserved section past sections an
+**outer** listener appended after `next()` returned. **Revision 58 removes the
+keeper**, because DSH 0.2.3 sorts the waterfall result by `order`
+(`comparePromptSections`) **after** the waterfall: a listener that moves an array
+entry is undone by that sort, so the move no longer promises anything.
 
-**The listener.** Registered with `{prepend: true}`, which unshifts it in front of
-every listener registered before it, so its post-`next()` step runs after theirs
-and it sees every section they appended after `next()` returned. The claim is
-**relative to the registrations that exist at that moment**, not absolute: a
-listener registered later with `{prepend: true}` is unshifted in front of this one
-in turn (residual 2 below), and a host that drops the options object removes the
-front slot altogether. Revision 15's expansion deliberately depends on none of
-this (§16.9.4). It is a second effect on the same
-g-013 ledger as the route, the override listener and the section registration —
-unloaded, or unwound when a later step fails, with them (§15.9). Its whole body:
+What remains is the only mechanism that survives:
 
-1. `await next()` — it always delegates, so it never vetoes another listener;
-2. hand the result to the pure kernel `reservedSectionLast` and return what that
-   returns.
+- the registered section carries `order: 1000000` (§15.1), strictly above every
+  order the shipped repository defines (its table's maximum is 10200);
+- lastness is therefore **relative to registered orders**: another plugin that
+  registers a larger finite order sorts after this one. That is the documented
+  boundary of what `order` can promise, not a violated invariant;
+- the override engine never rewrites `order`; it rewrites `text` only. An
+  appended section gets a numeric `order` derived from its neighbours (§5.4), so
+  the sort and the projection schema always have a number;
+- `complete: true` scopes still replace the whole list after the waterfall and
+  discard every listener edit, the reserved section included; the snapshot
+  reports `frozen` (§2.4) and the UI must say so.
 
-**What the kernel does — four identity cases.** `reservedSectionLast` returns its
-input **by reference** when `sections` is not an array, when no entry is named
-`prompt-setting:custom-prompt`, when the reserved section **is already last**, or
-when its `text` is not a non-empty string. It is pure and total: no IO, no clock,
-no `ctx`, and no shape it can throw on. Only when the section exists, carries text
-and is not last does it return a shallow copy of the assembly with a fresh
-`sections` array holding the *same* section objects in a new order — only
-`sections` is replaced, and the section objects themselves are never copied
-(§5.3).
-
-**Why only a section with text is moved.** An empty section renders zero bytes
-(§15.2), so its position in `sections` is not observable in the prompt at all;
-moving it would buy nothing. What it would cost is real: it would give up the
-identity rule of §5.3 on every ordinary unconfigured assembly, and with it the
-zero-diff promise Revision 7 rests on. So the unconfigured install takes the
-identity path, and the whole listener is a no-op until a user writes something.
-
-**The promise, precisely.** When `prompt-setting:custom-prompt` carries non-empty
-text, the final `assembly.sections` — the value `systemPrompt.assemble()` returns —
-has that section as its **last entry**, including past sections other listeners
-append inside the waterfall. `renderPrompt` therefore ends with the user's text,
-byte for byte. The bounds of that claim:
-
-- the *registered* order (`base.sections`, the snapshot's registered view) is
-  unchanged — the section is already last there by `order`, and `base` is captured
-  before the keeper runs;
-- the section objects, their names, their text and every other assembly field are
-  untouched: this listener moves one entry of one array and nothing else;
-- the promise is about the **assembly the waterfall returns**. A `complete: true`
-  scope replaces that list afterwards (residual 1 below).
-
-**Residual boundaries (stated, not hidden).**
-
-1. **A `complete: true` scope.** The platform restores the complete section *after*
-   the waterfall and replaces the entire section list with it. The keeper's move —
-   like every other listener's edit — is discarded, and the user's text does not
-   reach the prompt. This plugin cannot outrank a complete section; the snapshot
-   reports it (`frozen: true` with `frozenReason`, the reserved override
-   `applied: false`) and the UI must say so (§15.4).
-2. **A listener prepended *after* this mount.** `prepend` puts a listener at the
-   front of the list, so a plugin that registers with `{prepend: true}` after this
-   one becomes the outermost listener instead, and its post-`next()` step runs
-   after the keeper's — any section it appends then really is last. The keeper
-   cannot defend against a listener that outranks it, and it does not try.
-3. **Sections this plugin does not own.** The keeper moves only
-   `prompt-setting:custom-prompt`. The relative order of every other section —
-   including one appended by an outer listener, and one that listener deliberately
-   placed after another — is preserved exactly: the move is a splice, not a sort.
-
-**Failure behaviour.** The kernel is pure and total, and the listener wraps it in
-the same fail-open `try` the override listener uses for `applyOverrides`: any throw
-returns the untouched downstream value instead of breaking a user's turn. There is
-no IO, no configuration read and no new service call on this path.
-
-**Not verified in this revision.** The keeper is a **Host-half** change, so a
-running `dsh web` must be restarted before the real prompt can be observed. This
-revision did **not** restart it and therefore claims nothing about the live
-process. What *is* verified, against the real `@deepseek-ai/dsh-system-prompt` and a
-real `dsh-expression`-shaped listener in a real Cordis context: the move happens
-when the section has text (final order `…, dsh-expression:companion,
-prompt-setting:custom-prompt`), does not happen when it is empty (final order `…,
-prompt-setting:custom-prompt, dsh-expression:companion`), `renderPrompt` equals the
-no-plugin prompt plus `\n\n` and the user's text, the move is discarded in a
-complete scope with the frozen verdict unchanged, a hand-edited `hide` leaves the
-keeper a pass-through, and disposing the mount removes the listener with the section
-it guards. See NOTES.md §95.
+Historically (Revision 8 through 57) the keeper and `reservedSectionLast` were
+tested for identity preservation, outer-appender behaviour and rollback. Those
+tests were removed with the listener; the tests that remain assert the order
+value and the absence of any array-position promise.
 
 
 ---
@@ -5930,7 +5912,7 @@ The body of an **npm** answer:
 {
   "ok": true,
   "enabled": true,
-  "current": "0.2.7",
+  "current": "0.3.0",
   "latest": "0.2.8",
   "latestTag": "0.2.8",
   "hasUpdate": true,
@@ -5958,7 +5940,7 @@ The body of a **GitHub** answer (the pre-Revision-27 shape, plus `source`):
 {
   "ok": true,
   "enabled": true,
-  "current": "0.2.7",
+  "current": "0.3.0",
   "latest": "0.2.8",
   "latestTag": "v0.2.8",
   "hasUpdate": true,
@@ -7772,16 +7754,18 @@ answer always carries `notifications`, and its meaning is defined in §21.6.
       "step": 1,
       "configured": true,
       "assembly": { "state": "assembled", "assembled": true, "digest": "abcd1234", "length": 4, "expectedDigest": "abcd1234" },
-      "delivery": { "state": "delivered", "at": 1700000000100, "seq": 12, "surfaceOp": "append", "textMatched": true },
+      "delivery": { "state": "delivered", "basis": "system-message", "at": 1700000000100, "seq": 12, "surfaceOp": "append", "textMatched": true },
       "assemblyBasis": "plugin-return",
       "probe": false
     },
     "notices": [],
-    "dropped": 0
+    "dropped": 0,
+    "committed": { "sections": [], "complete": false, "needsRebuild": false }
   },
+  "committed": { "available": true, "reason": null, "sections": [], "complete": false, "needsRebuild": false, "messages": [] },
   "counts": { "sessions": 1, "notices": 1, "droppedNotices": 0, "writes": 1, "rejectedProbes": 0, "noticeSeq": 2, "history": 1, "bootId": "m1-ab12cd" },
   "notifications": { "bootId": "m1-ab12cd", "cursor": 2, "stale": false, "notices": [] },
-  "basis": { "assembly": "plugin-return", "delivery": "surface-system-message", "httpObservable": false, "outerRewritePossible": true, "postWaterfallCollapse": true }
+  "basis": { "assembly": "plugin-return", "delivery": "committed-sections", "httpObservable": false, "outerRewritePossible": true, "postWaterfallResort": true, "postWaterfallCollapse": true }
 }
 ```
 
@@ -7800,10 +7784,13 @@ answer always carries `notifications`, and its meaning is defined in §21.6.
   what the save wrote, still without its text.
 - `basis` states the口径 as data so the page renders its own language:
   `assembly: "plugin-return"` (the recorded text is the section list **this
-  plugin** returned) and `delivery: "surface-system-message"` (the step
-  committed a `system/message`); `httpObservable: false`,
-  `outerRewritePossible: true` and `postWaterfallCollapse: true` are the three
-  stated limits (§21.4).
+  plugin** returned) and `delivery: "committed-sections"` (the verdict compares
+  the committed section text, not "this step had an event"); `httpObservable:
+  false`, `outerRewritePossible: true`, `postWaterfallResort: true` (the service
+  re-sorts by `order`) and `postWaterfallCollapse: true` (a complete scope
+  replaces the list) are the stated limits (§21.4). `committed` is the
+  authoritative whole-log fold for the selected session, the same shape as the
+  snapshot's; `record.committed` is the mount's own observed subset.
 
 ### 21.2 `PUT /prompt-setting/assembly-status`
 
@@ -7822,13 +7809,14 @@ the whole `preferences.json` — see §17.4 and §11.7.)*
 | Layer | Question | Observation | Values |
 | --- | --- | --- | --- |
 | assembly | Did this step's assembly read the (changed) plugin-section text? | the section list `assembleHandler` returns, read in the same listener | `first-assembly`: `assembled` \| `empty` (the section text is `''`); `prompt-change`: `read` \| `not-read` (digest equal, or the stored text is a substring of what was assembled when the ON-switch expanded variables) |
-| delivery | Did that text enter this request's messages? | `session/event`: a `system/message` on the surface with **this notice's own** `turn`/`step` | `waiting` \| `delivered` (with `surfaceOp`: `append` \| `replace`, and `textMatched` when the text is short enough to check) \| `unconfirmed` (the step ended, or a later step started, without it) |
+| delivery | Is that text in the request's committed system instructions? | the committed fold of `session/event` `system/message` records, compared with the notice's expected text/digest | `waiting` \| `delivered` (with `basis`: `system-message` when a delta arrived, `committed` when an unchanged step committed no message but the committed text already matches; `surfaceOp` and `textMatched` when observable) \| `unconfirmed` (the step ended, or a later step started, with a **mismatch**) |
 
 - **Delivery is not "the HTTP request was sent".** That is not observable from a
-  plugin, and neither the route nor the page claims it. A `system/message`
-  committed for this step is the agreed evidence, and `project()`'s "zero events
-  because the text did not change" is reported as **not delivered**, which is
-  exactly the visibility the goal asked for.
+  plugin, and neither the route nor the page claims it. Since 0.2.3 the evidence
+  is the **committed section text**: a changed section arrives as a delta, and an
+  unchanged step legitimately commits **no** event at all — that case is
+  `delivered` with `basis: "committed"`, never `unconfirmed`. Only a known
+  mismatch is `unconfirmed`.
 - **Alignment is required, never assumed.** A notice is settled only by a
   `system/message` carrying the same `turn`/`step`. A notice that has no label
   refuses to settle at all (§21.4) — reporting "delivered" off an unrelated step
@@ -8055,10 +8043,9 @@ re-report it.
 
 ## 22. The locale dictionaries (g-066, Revision 49)
 
-Every user-visible string this plugin renders — **597** keys per language since
-g-084 (Revision 57; 594 through Revision 56 (g-082), 586 through Revision 55
-(g-073), 573 through Revision 54, 567 through Revision 51, 566 through Revision 50,
-564 through Revision 49) — used to
+Every user-visible string this plugin renders — **610** keys per language in
+0.3.0 (Revision 58 added 13 inspector/committed/delivery-basis keys; 597 since
+g-084) — used to
 be hardcoded inside `client.js`: a 513-key `zh` object, a 513-key `en` object,
 and an `ERROR_TEXT` table of 51 `code → [zh, en]` rows that a loop expanded into
 `error.<code>` entries. The copy now lives in JSON files, and the inlined
@@ -8068,7 +8055,7 @@ Since **g-092** the same copy ships in the **eight interface languages the Host
 itself carries** (`@deepseek-ai/dsh-client-locale` 0.2.2: `zh`, `en`, `ja`, `es`,
 `fr`, `de`, `ru`, `pt`; the last six fall back to `en` in the Host). The six new
 dictionaries are real translations, key-for-key and line-count-for-line-count
-with `en`: only values differ, never keys, never the 597-line block shape. The
+with `en`: only values differ, never keys, never the 610-line block shape. The
 translation gate keeps `en` as the baseline: every `{placeholder}` set must match
 `en` verbatim, no non-`zh` file may carry CJK, and `ja` values must carry
 Japanese script (or be an untranslated technical skeleton).
@@ -8076,7 +8063,7 @@ Japanese script (or be an untranslated technical skeleton).
 ### 22.1 Source of truth
 
 - `locale/<language>.json` — eight files, one per Host language — are the
-  **only** human source. Each holds exactly 597 string values: the 546 main keys
+  **only** human source. Each holds exactly 610 string values: the 559 main keys
   plus 51 `error.<code>` keys. Keys are identical across all eight files, **in
   the same order** (the order is what the generated block follows, so a
   reordered file is a 546-line diff rather than a copy change).
@@ -8084,20 +8071,22 @@ Japanese script (or be an untranslated technical skeleton).
   language list**: `zh, en, ja, es, fr, de, ru, pt` (zh/en first — the Host's
   object form requires that baseline). Nothing else carries a language list.
   From it the script derives (a) the JSON files it reads, (b) the generated
-  segment groups — **two languages per segment**, because 597 keys × 2 = 599
-  block lines × 2 + 1 comment + 1 manifest line = exactly the 1200-line segment
-  budget — and (c) the boot segment's index (`19 + groups - 1`; slot 18 is the plugin's prompt-inspector slice). Adding a ninth
+  segment groups — **one language per segment** since Revision 58: 610 keys × 2
+  languages + two headers used to be 1220 lines, over the 1200-line segment
+  budget, so each dictionary now owns its slice (~612 lines) — and (c) the boot
+  segment's index (`19 + segments - 1`; slot 18 is the plugin's
+  prompt-inspector slice, so 0.3.0's boot is `26-boot.js`). Adding a ninth
   language therefore means one entry in `LOCALES` + one JSON; a test pins that
   (`--write` derives the new segment and renumbers boot).
 - Nothing else in the package is hand-edited for copy. `client.js` carries the
-  generated blocks (`const zh = {` … `const pt = {`) inside the four carrying
-  `src/` segments — `02-locale.js` (zh/en) plus `19/20/21-locale-*.js`; each
+  generated blocks (`const zh = {` … `const pt = {`) inside the eight carrying
+  `src/` segments — `02-locale.js` (zh) plus `19`–`25-locale-*.js`; each
   segment's header line states its JSON sources and that
   `locale-pack.mjs --write` is the only writer. A hand edit there is overwritten
   by the next `--write` and reported by `--check`. (Revision 57 reduced the old
   `// #region generated … // #endregion` markers to that one line; g-092 kept
   that shape and made the block layout deterministic — no blank line between
-  blocks, so 2×599 + 2 lines fit the budget exactly.)
+  blocks; since Revision 58 each segment holds one dictionary.)
 
 ### 22.2 The blocks are generated, not loaded
 
@@ -8125,7 +8114,7 @@ forms and the g-092 compatibility ladder are §22.6).
 | `scripts/locale-pack.mjs --write` | Re-renders every segment from the JSON (creates a missing language segment, renumbers boot if the group count grew). Idempotent: a second run changes nothing. |
 | `scripts/locale-pack.mjs --check` | Fails (exit 1) when a segment is not byte-for-byte what `--write` would produce, or when one language's block appears in two segments. |
 | `scripts/prepare.mjs` → `LOCALE-SYNC` | The same check on the **install/publish** path, plus a `files` allowlist test for all eight JSONs (a source that does not ship cannot be re-derived from the installed package). |
-| `test/locale.test.mjs` | Key parity across all eight files, the 546 + 51 split, no placeholder drift, byte equality with `--write`, a negative control (one drifted character is refused), non-zh copy carrying no CJK, the `ja` stage hook (placeholder == en, translation must carry Japanese script), the derived segment table (every language once, ≤2 per segment, boot index), and that adding a ninth language needs no other edit. |
+| `test/locale.test.mjs` | Key parity across all eight files, the 559 + 51 split, no placeholder drift, byte equality with `--write`, a negative control (one drifted character is refused), non-zh copy carrying no CJK, the `ja` stage hook (placeholder == en, translation must carry Japanese script), the derived segment table (every language once, one per segment, boot index), and that adding a ninth language needs no other edit. |
 | `test/client.test.mjs` | The registration shape: baseline object form first, then one single-language call per extra locale; two compatibility seats (an old Host refusing the single-language form keeps zh/en; a Host rejecting one locale id drops only that language) still apply without a white screen. |
 
 ### 22.4 Error codes
@@ -8148,7 +8137,7 @@ one allowlisted directory).
 
 ### 22.6 Registration and the compatibility ladder (g-092)
 
-`22-boot.js` registers the dictionaries inside one guarded `ctx.effect` (the
+`26-boot.js` registers the dictionaries inside one guarded `ctx.effect` (the
 guarded-locale discipline of §13 still applies to every locale call):
 
 1. **Baseline first, object form**: `ctx.locale.register(NS, { zh, en })`. That is
@@ -8164,7 +8153,7 @@ guarded-locale discipline of §13 still applies to every locale call):
 
 `LOCALE_DICTS` is emitted by `locale-pack.mjs`, never hand-written:
 `const LOCALE_DICTS = { zh, en };` ends the first segment and
-`Object.assign(LOCALE_DICTS, { … });` ends each later one. `22-boot.js` therefore
+`Object.assign(LOCALE_DICTS, { … });` ends each later one. `26-boot.js` therefore
 iterates a generated object — registration order is `LOCALES` order, and there is
 no second language list to drift.
 
@@ -8283,4 +8272,107 @@ Reverting `src/` (or the builder) restores the previous layout with no product
 behaviour change: the generator only rearranges **where** the bytes live on
 disk, never **which** bytes exist.
 
+
+
+---
+
+## 24. DSH 0.2.3+ single-path migration (Revision 58; plugin 0.3.0)
+
+Revision 58 is the contract migration that makes this plugin load and behave
+correctly on DSH **0.2.3+**. It is a breaking change for the plugin (0.2.7 →
+0.3.0): the Host removed or re-shaped four things the plugin had built on, and
+there is **one** code path now — no 0.2.1/0.2.2 compatibility branch.
+
+### 24.1 What changed in the Host
+
+1. **`system/message` is a per-source delta.** A message carries
+   `source.sections[]` records (`state: "active"` with `order` + `contentIndex`,
+   or `state: "retired"` with `noticeIndex`), not the whole prompt. An unchanged
+   step commits **no** message; a compaction/retry rebuild uses `replace` on the
+   head. The feed is cumulative: consumers fold `contentIndex` blocks and retire
+   sources by name.
+2. **The waterfall result is re-sorted by `order`** after the waterfall, and an
+   effective `complete: true` section is restored from its registered definition
+   (all listener edits discarded).
+3. **`connection.requestRejection` is gone**; admission moved to
+   `ctx.connection.admit()` and to `webServer.register({ auth })` (default
+   `required`).
+4. **`systemPrompt.context()`** joined `PromptPresentation` as a separate
+   user-role runtime snapshot (`contexts`), not a section.
+
+### 24.2 What this plugin does now (the eight changes)
+
+| # | Area | 0.2.7 behaviour | 0.3.0 behaviour |
+| --- | --- | --- | --- |
+| 1 | trust fence | called `connection.requestRejection(req)` in the handler | route declares `auth: "required"`; carrier answers 401/403/503 before the handler; no `requestRejection` call; missing `connection` still fails closed with `503 trust-fence-unavailable` |
+| 2 | route auth | implicit "public, fence inside" | explicit `auth: "required"` on the one prefix registration |
+| 3 | `hide` | removed the section from the list (`splice`) | sets `text: ""` — 0.2.3's only retraction; the service emits the source-associated retirement notice |
+| 4 | `append` | `{name, text}` with no `order` | numeric `order` derived from neighbours (`appendedOrderAt`), finite and JSON-safe |
+| 5 | lastness | `{prepend:true}` keeper moved the section to the array end | keeper and `reservedSectionLast` removed; lastness is `order` alone (`1000000`) |
+| 6 | delivery verdict | any `system/message` in the step ⇒ delivered | committed fold of `source.sections[].contentIndex`; unchanged steps are `delivered` with `basis: "committed"`, never `unconfirmed` |
+| 7 | snapshot/panel | one `effective` view | `effective` + `committed` + `contexts`; the prompt-injection panel renders the cumulative `system/message` list (seq, source, replacement/retirement notices, body, committed active set) |
+| 8 | manifest | peer `>=0.2.1-0 <0.3.0-0`, `dsh-client-runtime` in `inject` | peer and `engines.dsh` `>=0.2.3-0 <0.3.0-0`; version 0.3.0; `dsh-client-runtime` removed, `dsh-client-ui-primitives` added |
+
+### 24.3 Delivery semantics (replaces §21.3's event-count rule)
+
+A notice is **delivered** when the committed text of the reserved section —
+folded from `system/message` records exactly like the Host's `systemSections`
+projection — matches the notice's expected text (digest equality, or `includes`
+on the expanded form). Two bases are distinguished:
+
+- `basis: "system-message"` — this step committed a delta that carried/confirmed
+  the section;
+- `basis: "committed"` — the step committed **no** message because nothing
+  changed, and the committed text already equals the expectation. This is the
+  case 0.2.3 makes normal; calling it `unconfirmed` was the migration bug.
+
+`unconfirmed` now means a **known mismatch** by the time the step ends (or a
+later step starts). `textMatched` carries that verdict when the mount can see the
+committed state; `null` means "cannot know" (no `sessions` service, no observed
+message), never a guess. A mount that started mid-session cannot know pre-mount
+history; the state is reported unknown until a message is observed.
+
+### 24.4 Snapshot/panel fields (additive; old fields keep their bytes)
+
+- `completeSections: string[]`, `multipleComplete: boolean`,
+  `probeCrossCheck: "survived" | "removed" | "not-probed"` — §2.4.
+- `contexts: { sections: [{name, order, text, required}] }` — §2.2b.
+- `committed: {available, reason, sections[], complete, needsRebuild, messages[]}`
+  — §2.2a; `messages[]` is what the panel's cumulative list renders.
+- `assembly-status` adds the same `committed` fold and changes `basis.delivery`
+  to `"committed-sections"`, adds `postWaterfallResort: true` (§21.1).
+- The prompt-injection panel keeps its effective-section list byte-identically
+  and adds three read-only blocks: committed, contexts, and the cumulative
+  `system/message` list.
+
+### 24.5 Compatibility and packaging
+
+- Supported runtime: `engines.dsh` and `peerDependencies["@deepseek-ai/dsh"]`
+  are both `>=0.2.3-0 <0.3.0-0`; the platform's preflight reads `engines.dsh`
+  first, so 0.2.1/0.2.2 are refused before a line of this package is imported.
+- Plugin version: **0.3.0** (`index.js` `PLUGIN_VERSION`, `package.json`).
+- `dsh.client.inject`: `@deepseek-ai/dsh-client-ui-primitives`,
+  `@deepseek-ai/dsh-client-connection`, `@deepseek-ai/dsh-client-locale`,
+  `@deepseek-ai/dsh-client-ui-settings`.
+- Locale layout: one dictionary per generated segment (610 keys each), segments
+  `02-locale.js` + `19`–`25`; boot is `26-boot.js` (§22).
+
+### 24.6 Real-machine verification recipe
+
+```sh
+# 1. a throwaway profile — never the user's ~/.dsh
+export DSH_HOME=$(mktemp -d)
+dsh preset add --from-default-profile web --name verify   # or: dsh --from-default-profile web
+dsh --profile verify plugin add file:/abs/path/packages/dsh-prompt-setting
+dsh web --profile verify --port 3199
+# 2. judge the status codes, not the body:
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3199/prompt-setting/ping        # 401 (not 404/400)
+curl -s -o /dev/null -w '%{http_code}\n' 'http://127.0.0.1:3199/prompt-setting/snapshot'   # 401
+# 3. in that profile, plugin_manager must list dsh-prompt-setting with fiberPhase=active
+# 4. cleanup: stop the server, rm -rf "$DSH_HOME"
+```
+
+The migration deliberately does **not** edit any real profile: restoring the
+bundle row in `~/.dsh/profiles/web/package.json` is the owner's action, and the
+plugin's own docs state the copyable command instead of touching it.
 

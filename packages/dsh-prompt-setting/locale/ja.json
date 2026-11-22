@@ -233,7 +233,7 @@
   "assemblyChangeNotRead": "このアセンブリは変更後のプラグインセクションテキストを読み込んでいません。",
   "assemblyDeliveryWaiting": "このステップについて system/message イベントはまだ観測されていません。",
   "assemblyDeliveryDelivered": "このリクエストのメッセージに配信済み({op})。",
-  "assemblyDeliveryUnconfirmed": "このステップについて system/message イベントが観測されず、このリクエストへの配信は未確認です(射影が重複除去した可能性があります)。",
+  "assemblyDeliveryUnconfirmed": "このステップでコミットされたテキストがこのセクションと一致せず、今回のリクエストへの配送は未確認です。",
   "assemblyOpAppend": "追加された system/message",
   "assemblyOpReplace": "書き換えられた先頭 system/message",
   "assemblyTextMatchedYes": "配信されたテキストにプロンプト全体が含まれています",
@@ -599,5 +599,18 @@
   "barWorkspaceLabel": "ワークスペース",
   "barCoverageShort": "上書き {total} · 未反映 {ineffective}",
   "composerBarSettingTitle": "ステータスバー",
-  "composerBarSettingNote": "コンポーザー上の読み取り専用ストリップです。オフにすると非表示になり、アセンブリデータを一切読み取りません(ローカルの環境設定のみで、ホストの設定は書き込まれません)。"
+  "composerBarSettingNote": "コンポーザー上の読み取り専用ストリップです。オフにすると非表示になり、アセンブリデータを一切読み取りません(ローカルの環境設定のみで、ホストの設定は書き込まれません)。",
+  "inspEffective": "今回のアセンブリ（effective）",
+  "inspCommitted": "コミット済み（committed）",
+  "inspContexts": "ランタイムコンテキスト（contexts）",
+  "inspMessages": "system/message の累積",
+  "inspNoCommitted": "コミット済みのシステム指示はまだありません",
+  "inspNoContexts": "ランタイムコンテキストはありません",
+  "inspMessageMeta": "#{seq} · turn {turn} · step {step} · {op}",
+  "inspMessageSections": "{n} 件のソース",
+  "inspSectionRetired": "退役済み",
+  "inspNotice": "お知らせ",
+  "inspNoMessages": "system/message はまだありません",
+  "inspOrder": "order {order}",
+  "assemblyDeliveryBasisCommitted": "コミット済みのテキストがこのセクションと一致しています（変化なしのステップのため再送なし）"
 }

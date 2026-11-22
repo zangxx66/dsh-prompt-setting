@@ -66,36 +66,41 @@ const packageJson = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'u
  * g-089 再加一段：状态栏的**动态刷新**（写广播/可见性/单飞节流）住在
  * `17-composer-bar-live.js`（同样插在 boot 之前，boot 段改名为 `18-boot.js`）。
  * g-097 把提示词注入面板放在 `18-prompt-inspector.js`（locale 生成段之前，序号 18），
- * locale 生成段随之后移为 19–21，boot 段回到最后并合并为 `22-boot.js`。（第 9 语言时
+ * locale 生成段随之后移，boot 段回到最后（0.3.0 起为 `26-boot.js`）。（第 9 语言时
  * locale 段会铺到 22，boot 再顺延为 23——生成器按 LOCALES 派生，无需手工清单。）
- * g-092 加了三段：宿主的 8 种界面语言让 locale 生成段从 1 段变 4 段（每段 2 语言，
- * 恰好 1200 行），新段排在 boot 之前 —— `00–17` 段坐标一个字节没动，只有 boot
- * 段顺延为 `21-boot.js`（内容不变，537 行；0.2.2 的设置导航图标 +68 行 ⇒ 605 行）。
+ * g-092 把 locale 生成段从 1 段扩成多段；0.3.0 起每段 1 语言（原先 2 语言恰好用满
+ * 1200 行预算，新增 12 个面板键后放不下）：locale 段为 `02` + `19–25`（`28` 段，
+ * boot 顺延为 `26-boot.js`）。段名/段数/boot 序号全部由 `LOCALES` 派生，新增语言无需
+ * 手工清单。
  */
 const SEGMENTS = [
   [1, 215, '00-entry.js'],
   [216, 996, '01-shared-head.js'],
-  [997, 2196, '02-locale.js'],
-  [2197, 2798, '03-facilities.js'],
-  [2799, 3449, '04-helpers-a.js'],
-  [3450, 4061, '05-helpers-b.js'],
-  [4062, 4726, '06-tree.js'],
-  [4727, 5373, '07-stage2.js'],
-  [5374, 6115, '08-chrome-a.js'],
-  [6116, 6910, '09-chrome-b.js'],
-  [6911, 8080, '10-toaster-mine.js'],
-  [8081, 8691, '11-chunks.js'],
-  [8692, 9332, '12-update.js'],
-  [9333, 10531, '13-page-a.js'],
-  [10532, 11729, '14-page-b.js'],
-  [11730, 12619, '15-page-c.js'],
-  [12620, 13776, '16-composer-bar.js'],
-  [13777, 14884, '17-composer-bar-live.js'],
-  [14885, 15710, '18-prompt-inspector.js'],
-  [15711, 16910, '19-locale-b.js'],
-  [16911, 18110, '20-locale-c.js'],
-  [18111, 19310, '21-locale-d.js'],
-  [19311, 19994, '22-boot.js'],
+  [997, 1610, '02-locale.js'],
+  [1611, 2212, '03-facilities.js'],
+  [2213, 2863, '04-helpers-a.js'],
+  [2864, 3475, '05-helpers-b.js'],
+  [3476, 4140, '06-tree.js'],
+  [4141, 4787, '07-stage2.js'],
+  [4788, 5529, '08-chrome-a.js'],
+  [5530, 6324, '09-chrome-b.js'],
+  [6325, 7498, '10-toaster-mine.js'],
+  [7499, 8109, '11-chunks.js'],
+  [8110, 8750, '12-update.js'],
+  [8751, 9949, '13-page-a.js'],
+  [9950, 11147, '14-page-b.js'],
+  [11148, 12037, '15-page-c.js'],
+  [12038, 13194, '16-composer-bar.js'],
+  [13195, 14302, '17-composer-bar-live.js'],
+  [14303, 15350, '18-prompt-inspector.js'],
+  [15351, 15964, '19-locale-b.js'],
+  [15965, 16578, '20-locale-c.js'],
+  [16579, 17192, '21-locale-d.js'],
+  [17193, 17806, '22-locale-e.js'],
+  [17807, 18420, '23-locale-f.js'],
+  [18421, 19034, '24-locale-g.js'],
+  [19035, 19648, '25-locale-h.js'],
+  [19649, 20335, '26-boot.js'],
 ];
 
 /**
@@ -225,9 +230,9 @@ test('client source: line budget — stage 2 converges to §5.1, so no segment e
   const over = segments.filter((segment) => segment.lines > 1200).map((segment) => `${segment.name}:${segment.lines}`);
   // 阶段 1 超预算的三个（12-helpers/15-chrome/21-page）必须在这里消失。
   assert.deepEqual(over, [], `仍有超预算段：${over.join('、')}`);
-  assert.equal(segments.length, SEGMENTS.length, '段数 == §5.1 表（g-092 起 locale 生成段 1 → 4；g-097 起 inspector 段 + boot 回最后 ⇒ 23 段）');
+  assert.equal(segments.length, SEGMENTS.length, '段数 == §5.1 表（0.3.0：7 个单语言 locale 段 + 26-boot，共 27 段）');
   assert.equal(segments.reduce((sum, segment) => sum + segment.lines, 0), clientLines.length - 1, '总行数从产物派生');
-  assert.equal(Math.max(...segments.map((segment) => segment.lines)), 1200, '最大段是 locale 生成段（597 键 × 2 语言，恰好 1200）');
+  assert.equal(Math.max(...segments.map((segment) => segment.lines)) <= 1200, true, '每段 ≤1200（0.3.0 起 locale 段每段 1 语言，最大段约 1200 行）');
 });
 
 test('client source: the manifest ships src/ and wires the two build scripts', () => {
@@ -331,7 +336,7 @@ test('client source: completeness is anchored on the artifact, not on a hand-kep
       label: '多出一个陌生段',
       make: () => {
         const root = throwawayPackage();
-        writeFileSync(join(root, CLIENT_SRC_DIR, '24-extra.js'), `${SEGMENT_DECLARATION}\nconst extra = 1;\n`);
+        writeFileSync(join(root, CLIENT_SRC_DIR, '99-extra.js'), `${SEGMENT_DECLARATION}\nconst extra = 1;\n`);
         return root;
       },
     },

@@ -74,7 +74,6 @@ import {
   customSection,
   exportScope,
   legacyPlan,
-  reservedSectionLast,
 } from './core/custom.js';
 import {
   CHANGE_NOTICE,
@@ -83,6 +82,7 @@ import {
   createAssemblyWatch,
   sectionTextOf,
 } from './core/assembly-watch.js';
+import { foldSystemMessages } from './core/committed.js';
 import { EXPERIMENTS } from './core/experiments.js';
 import {
   INSTALL_REQUEST_LIMIT,
@@ -135,6 +135,7 @@ import {
   LAYERS,
   MAX_NAME_LENGTH,
   OverrideError,
+  PROBE_SECTION_NAME,
   applyOverrides,
   buildBase,
   buildEffective,
@@ -217,7 +218,7 @@ import {
 /** Package name; echoed by the probe so the browser can assert identity. */
 const PLUGIN_NAME = 'dsh-prompt-setting';
 /** Package version; `test/host.test.mjs` asserts it matches package.json. */
-const PLUGIN_VERSION = '0.2.7';
+const PLUGIN_VERSION = '0.3.0';
 /** The one prefix this plugin owns. Every route lives under it. */
 const ROUTE_PREFIX = '/prompt-setting';
 /** Stage 1A's route: a read-only liveness probe (behaviour frozen). */
@@ -446,11 +447,13 @@ const OWN_MANIFEST_URL = new URL('./package.json', import.meta.url);
  * `peerDependencies['@deepseek-ai/dsh']` in `package.json`, so the two cannot
  * drift apart silently.
  *
- * The range is two comparators, `>=0.2.1-0 <0.3.0-0` (g-085, NOTES.md §167):
- * the lower bound admits the whole `0.2.1` tuple (its prereleases and the
- * release) and every later `0.2.x` patch; the upper bound shuts out the whole
- * `0.3.0` line, prereleases included, and everything after it. The `0.1.x` and
- * `0.2.0` lines stay out on the low side, and there is no `||` bridge.
+ * The range is two comparators, `>=0.2.3-0 <0.3.0-0` (0.3.0 revision, the
+ * single-path migration): the lower bound admits the whole `0.2.3` tuple (its
+ * prereleases and the release) and every later `0.2.x` patch, because 0.3.0
+ * adapts to the system/message admission model and the `auth`/`admit` route
+ * contract that arrived with 0.2.3; the upper bound shuts out the whole `0.3.0`
+ * line, prereleases included. 0.2.1/0.2.2 are deliberately out: there is one
+ * code path and it assumes `source.sections` and a carrier-enforced route auth.
  *
  * Why an upper bound after all (g-083 had dropped it, NOTES.md §165): semver 0.x
  * says a **minor** bump may be breaking while a patch should not, and the
@@ -462,19 +465,17 @@ const OWN_MANIFEST_URL = new URL('./package.json', import.meta.url);
  * here. Re-declaring at each new minor is the honest cost of shipping a
  * "declared, tested range" instead of an open-ended guess.
  *
- * The `-0` floor is the **smallest** prerelease of the `0.2.1` tuple, and it is
+ * The `-0` floor is the **smallest** prerelease of the `0.2.3` tuple, and it is
  * load-bearing: under strict `node-semver` (npm/pnpm peer resolution, *without*
- * `includePrerelease`) a bare `>=0.2.1` would put every `0.2.1` prerelease —
- * `0.2.1-0`, `0.2.1-alpha.x`, `0.2.1-rc.N`, all of which rank below `0.2.1` —
- * out of range. The platform's boot gate judges each profile bundle against
- * this range and **skips the whole bundle** when it fails (`dsh-app-boot`:
- * `skipping profile bundle … is incompatible with dsh …`), before a single line
- * of this package is imported — so its own self-check cannot help. That is
- * exactly what happened on DSH `0.2.1-alpha.2` before NOTES.md §124. `-0` admits
- * the whole `0.2.1` training while still excluding `0.2.0` and everything below.
- * See NOTES.md §98, §124, §165 and §167.
+ * `includePrerelease`) a bare `>=0.2.3` would put every `0.2.3` prerelease —
+ * `0.2.3-alpha.2` among them — out of range. The platform's boot gate judges
+ * each profile bundle against this range and **skips the whole bundle** when it
+ * fails (`dsh-app-boot`: `skipping profile bundle … is incompatible with dsh …`),
+ * before a single line of this package is imported — so its own self-check
+ * cannot help. `-0` admits the whole `0.2.3` train while still excluding
+ * `0.2.2` and everything below.
  */
-export const DSH_PEER_RANGE_FALLBACK = '>=0.2.1-0 <0.3.0-0';
+export const DSH_PEER_RANGE_FALLBACK = '>=0.2.3-0 <0.3.0-0';
 
 /**
  * The DSH range this plugin was tested against, read from its own manifest at
@@ -689,8 +690,22 @@ function sendMethodNotAllowed(res, allow) {
 }
 
 /**
- * Answer an untrusted/unauthenticated request before any route logic runs —
- * the same fence `dsh-host-open-in-app` puts in front of its routes.
+ * The route's fail-closed guard, and the replacement for the removed
+ * `connection.requestRejection` fence.
+ *
+ * 0.2.3 moved admission to the carrier: `webServer.register({ auth })` runs
+ * `webserver/authorize` before the handler, and Connection answers it. This
+ * route therefore declares `auth: 'required'` explicitly (the carrier's default,
+ * stated so the contract is visible in the registration), and the carrier
+ * answers 401/403/503 without this handler ever running. What remains here is
+ * the one fact the handler can still check: a Host that cannot provide the
+ * connection service cannot authenticate anything, so the route fails closed
+ * rather than serving an unauthenticated request through a carrier that ignored
+ * its own policy.
+ *
+ * `requestRejection` does not exist on 0.2.3's Connection service; calling it
+ * would throw a TypeError inside the handler and degrade the response to the
+ * carrier's 400 fallback. It is not called any more.
  * @param ctx - the Host plugin context.
  * @param req - the Node request.
  * @param res - the Node response.
@@ -699,7 +714,7 @@ function sendMethodNotAllowed(res, allow) {
 function rejected(ctx, req, res) {
   const connection = Reflect.get(ctx, 'connection');
   if (connection === undefined || connection === null) {
-    // Fail closed: without the fence we cannot tell a browser request from
+    // Fail closed: without the service we cannot tell a browser request from
     // anything else, so refuse rather than serve anything unauthenticated.
     sendJson(res, 503, {
       code: 'trust-fence-unavailable',
@@ -707,11 +722,7 @@ function rejected(ctx, req, res) {
     });
     return true;
   }
-  const rejection = connection.requestRejection(req);
-  if (rejection === undefined) return false;
-  res.statusCode = rejection;
-  res.end();
-  return true;
+  return false;
 }
 
 /**
@@ -1642,6 +1653,92 @@ function mount(ctx, config, cleanups) {
   }
 
   /**
+   * The Host's `sessions` service, or null when this profile cannot read it.
+   *
+   * The committed view is a **read** of the session log; a profile that does not
+   * expose the service (a minimal host, a test double) still gets a snapshot —
+   * it just says the committed view is unavailable instead of guessing one.
+   * @returns the service, or null.
+   */
+  function sessionsService() {
+    // Two access paths on purpose. `ctx.sessions` exists only on a context that
+    // declared the service in `inject`; `ctx.get(name)` reads the registry
+    // without widening this plugin's required dependency set, which keeps a
+    // minimal host able to mount the settings page (and report the committed
+    // view as unavailable) instead of failing to load.
+    try {
+      if (typeof ctx.get === 'function') {
+        const viaRegistry = ctx.get('sessions');
+        if (viaRegistry !== undefined && viaRegistry !== null && typeof viaRegistry.get === 'function') {
+          return viaRegistry;
+        }
+      }
+    } catch {
+      // Fall through to the property lookup.
+    }
+    try {
+      const sessions = Reflect.get(ctx, 'sessions');
+      return sessions !== undefined && sessions !== null && typeof sessions.get === 'function' ? sessions : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Fold one session's committed system instructions for the snapshot's
+   * `committed` view (0.2.3 admission model).
+   *
+   * Reads the session's current system surface (`surface.systemNodes` +
+   * `eventAt(seq)`) rather than caching, so a page load after a resume sees the
+   * instructions the resumed session really carries. `deriveMessages()` would
+   * also work but returns no seq, and the panel shows one row per message.
+   * @param sessionId - the session id, or anything else.
+   * @returns `{available, reason, sections, complete, needsRebuild, messages}`.
+   */
+  function committedViewFor(sessionId) {
+    const empty = (reason) => ({
+      available: false,
+      reason,
+      sections: [],
+      complete: false,
+      needsRebuild: false,
+      messages: [],
+    });
+    if (typeof sessionId !== 'string' || sessionId.length === 0) return empty('no session is selected');
+    const sessions = sessionsService();
+    if (sessions === null) return empty('the sessions service is not available');
+    let session = null;
+    try {
+      session = sessions.get(sessionId);
+    } catch {
+      session = null;
+    }
+    if (session === null || session === undefined) return empty('the session is not in the store');
+    const entries = [];
+    let nodes = [];
+    try {
+      nodes = Array.isArray(session.surface?.systemNodes) ? session.surface.systemNodes : [];
+    } catch {
+      nodes = [];
+    }
+    for (const node of nodes) {
+      try {
+        const seq = typeof node === 'number' ? node : node?.seq;
+        const event = typeof session.eventAt === 'function' ? session.eventAt(seq) : undefined;
+        if (event !== undefined && event !== null) entries.push({ seq, event });
+      } catch {
+        // One unreadable event must not hide the rest of the committed view.
+      }
+    }
+    try {
+      const folded = foldSystemMessages(entries);
+      return { available: true, reason: null, ...folded };
+    } catch (error) {
+      return empty(`the committed view could not be folded: ${error?.message ?? String(error)}`);
+    }
+  }
+
+  /**
    * The map key an assembly is filed under. An unscoped assembly has no scope
    * key object, so it gets a sentinel that no probe can collide with (probes
    * always carry a scope: an Agent or {@link PROBE_SCOPE}).
@@ -1843,46 +1940,6 @@ function mount(ctx, config, cleanups) {
   }
 
   /**
-   * The `system-prompt/assemble` listener that keeps the reserved section last
-   * (g-017, `CONTRACT.md` §15.10).
-   *
-   * Registered with `{prepend: true}`, which places it at the **front of the
-   * waterfall among the listeners registered so far** — deliberately *not* an
-   * absolute claim: cordis implements `prepend` as `unshift`, so a listener
-   * registered **later** with `{prepend: true}` runs outside this one
-   * (Revision 15, `CONTRACT.md` §16.9.4). Measured, not assumed: the waterfall runs
-   * `outer:in → inner:in → inner:out → outer:out` (`CONTRACT.md` §6·E2), so the
-   * outermost listener's post-`next()` step runs **last** and therefore sees
-   * every section a listener registered earlier appended (or rewrote) after
-   * `next()` returned. The platform itself places listeners this way
-   * (`ctx.on(..., { prepend: true })`), and `order: 1000000` cannot outrank it:
-   * that is exactly the live-machine gap this listener closes.
-   *
-   * Revision 15 removed the interpolation verdict this listener used to take:
-   * the expansion now lives in {@link assembleHandler}, right where the
-   * overrides are applied, and assumes nothing about position — a `prepend`
-   * listener registered *after* this plugin can still rewrite the sections, and
-   * all that costs is "this turn was not expanded". One step remains here:
-   * {@link reservedSectionLast}, the g-017 move, identity-preserving.
-   *
-   * Fail-open: the transform is pure and total, and it is wrapped in the same
-   * belt-and-braces `try` `assembleHandler` uses — an exception on the assembly
-   * path would break a user's turn.
-   * @param assembly - the pre-waterfall assembly (fallback section list).
-   * @param context - the assembly context.
-   * @param next - the rest of the waterfall.
-   * @returns the downstream assembly with the reserved section last.
-   */
-  async function keepReservedLastHandler(assembly, context, next) {
-    const result = await next();
-    try {
-      return reservedSectionLast(result);
-    } catch {
-      return result;
-    }
-  }
-
-  /**
    * Run one assembly probe under the target scope with a specific config, and
    * report what was observed.
    *
@@ -1914,6 +1971,9 @@ function mount(ctx, config, cleanups) {
       registered: observed ? record.registered : [],
       downstream: observed ? (record.downstream ?? []) : [],
       after: Array.isArray(assembly?.sections) ? assembly.sections : [],
+      // 0.2.3: contexts are a separate part of the presentation — runtime user-role
+      // snapshots, never system sections. They are surfaced in their own column.
+      contexts: Array.isArray(assembly?.contexts) ? assembly.contexts : [],
       variables: assembly?.variables,
     };
   }
@@ -2191,6 +2251,17 @@ function mount(ctx, config, cleanups) {
       frozenReason: frozenInfo.frozenReason,
     });
     const rendered = renderSections(overrideProbe.after, overrideProbe.variables);
+    // 0.2.3: the second view the page needs. `effective` is what the NEXT
+    // assembly would render; `committed` is what the session's log says the
+    // model was actually given. They differ legitimately (a save not yet run,
+    // a compaction, another producer's section) and the panel shows both.
+    const committed = committedViewFor(sessionId);
+    const contexts = (Array.isArray(overrideProbe.contexts) ? overrideProbe.contexts : []).map((context, index) => ({
+      name: typeof context?.name === 'string' ? context.name : '',
+      order: Number.isFinite(context?.order) ? context.order : index,
+      text: typeof context?.text === 'string' ? context.text : '',
+      required: context?.required === true,
+    }));
 
     sendJson(res, 200, {
       ok: true,
@@ -2201,8 +2272,23 @@ function mount(ctx, config, cleanups) {
       frozenReason: frozenInfo.frozenReason,
       frozenScope: target.frozenScope,
       frozenScopeReason: target.frozenScopeReason,
+      // 0.2.3's direct evidence: the effective assembly's own `complete` fields.
+      // `multipleComplete` is an independent error state, not a normal freeze.
+      completeSections: Array.isArray(frozenInfo.completeSections) ? frozenInfo.completeSections : [],
+      multipleComplete: frozenInfo.multipleComplete === true,
+      // `detectFrozen` returns the cross-check on every frozen branch; the
+      // non-frozen object is kept byte-compatible for existing readers, so the
+      // observation is filled in here from the probe result itself.
+      probeCrossCheck: frozenInfo.probeCrossCheck
+        ?? ((Array.isArray(frozenProbe.after) ? frozenProbe.after : []).some((section) => section?.name === PROBE_SECTION_NAME)
+          ? 'survived'
+          : 'removed'),
       base: { sections: base },
       effective: { sections: effective },
+      // Runtime contexts are a separate presentation part (durable user-role
+      // snapshots), never system sections: one column of their own.
+      contexts: { sections: contexts },
+      committed,
       rendered: rendered.text,
       renderedResolved: rendered.resolved,
       unresolvedVariables: rendered.unresolved,
@@ -3311,13 +3397,22 @@ function mount(ctx, config, cleanups) {
       enabled: assemblyNoticeEnabled(),
       session: sessionId,
       record: sessionId === null ? null : assemblyWatch.status(sessionId),
+      // The authoritative committed fold for the selected session, from the same
+      // source the snapshot uses. `record.committed` is the mount's own observed
+      // subset (it may predate this mount); this one is the whole log.
+      committed: sessionId === null ? null : committedViewFor(sessionId),
       counts: assemblyWatch.stats(),
       notifications: assemblyWatch.pendingNotices(since),
       basis: {
         assembly: 'plugin-return',
-        delivery: 'surface-system-message',
+        // 0.2.3: the verdict is the committed section set, not "this step had a
+        // message" — an unchanged round commits nothing and is still delivered.
+        delivery: 'committed-sections',
         httpObservable: false,
         outerRewritePossible: true,
+        // The service re-sorts the waterfall result by `order` **after** the
+        // waterfall, so array position is not the final position.
+        postWaterfallResort: true,
         // The Host collapses the whole section list onto the effective `complete`
         // section **after** the waterfall (`SystemPrompt.assemble()`), so the
         // recorded text is what this plugin returned, not necessarily what the
@@ -4911,6 +5006,10 @@ function mount(ctx, config, cleanups) {
       disposerOf(ctx.webServer.register({
         kind: 'prefix',
         path: ROUTE_PREFIX,
+        // Explicit, not inherited: 0.2.3's default is already `required`, and
+        // stating it here is the contract this route wants — the carrier answers
+        // 401/403/503 before the handler (see {@link rejected}).
+        auth: 'required',
         handler: async (req, res) => {
           if (rejected(ctx, req, res)) return;
           const url = requestUrl(req);
@@ -5165,26 +5264,6 @@ function mount(ctx, config, cleanups) {
       }
     }),
     'prompt-setting: assembly-status session cleanup',
-  );
-
-  // Revision 8's deliverable: the listener that keeps the reserved section
-  // last. `prepend` is the whole mechanism — it places this listener at the
-  // front of the waterfall among the listeners registered so far, so its
-  // post-`next()` step is the last one among those, past any listener that
-  // registered before this plugin
-  // and appends its own section after `next()` returns (the live
-  // `dsh-expression:companion` case). It moves nothing else, applies no
-  // override and reads no config; `reservedSectionLast` is pure and returns its
-  // input by reference unless a section actually moves.
-  //
-  // No new failure mode: this is the same `ctx.on` effect as the listener above,
-  // on the same ledger, and a host that ignores the options object still
-  // registers it (it simply does not get the front slot).
-  registerEffect(
-    ctx,
-    cleanups,
-    () => ctx.on('system-prompt/assemble', keepReservedLastHandler, { prepend: true }),
-    'prompt-setting: keep the reserved section last',
   );
 
   // Revision 7's deliverable: this plugin's own prompt section.

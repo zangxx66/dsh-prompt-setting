@@ -10,8 +10,8 @@ write your own instructions into it, and roll back a bad edit — all **without 
 install**.
 
 ![license](https://img.shields.io/badge/license-MIT-blue)
-![version](https://img.shields.io/badge/version-0.2.7-blue)
-![dsh](https://img.shields.io/badge/DSH-%3E%3D0.2.1--0%20%3C0.3.0--0-blueviolet)
+![version](https://img.shields.io/badge/version-0.3.0-blue)
+![dsh](https://img.shields.io/badge/DSH-%3E%3D0.2.3--0%20%3C0.3.0--0-blueviolet)
 ![deps](https://img.shields.io/badge/dependencies-0-brightgreen)
 
 - **Zero runtime dependencies, zero build step**: one package of plain JS — nothing to fetch, nothing to compile.
@@ -112,13 +112,19 @@ can follow. **Nothing here restarts anything.**
 
 ## 3. Installation
 
-**Prerequisites**: DSH installed at `>= 0.2.1-0 < 0.3.0-0` — every `0.2.1` prerelease (`alpha`, `beta`,
-`rc.N`, and the synthetic `-0` floor), the **`0.2.1` release itself**, and **every later `0.2.x` patch**
-(`0.2.2`, `0.2.9`, …) are in range; the 0.1.x / 0.2.0 lines below `0.2.1` are out, and so is the whole
-**0.3.0 line and everything after it** — the next minor has to be re-declared (tested) before it is admitted.
+**Prerequisites**: DSH installed at `>= 0.2.3-0 < 0.3.0-0` — every `0.2.3` prerelease (including
+`0.2.3-alpha.2`, the runtime this release was built against), the `0.2.3` release, and **every later
+`0.2.x` patch** are in range. 0.2.1/0.2.2 are **out**: 0.3.0 is a single-path migration to the
+`system/message` admission model and the `auth`/`admit` route contract that arrived in 0.2.3, and there
+is no old-runtime branch. The whole **0.3.0 line and everything after it** is out until re-declared.
 Node `>= 22` is needed only to run the tests or to develop.
 
-**The registry is the primary way in** (this package is published; npm `latest` is `0.2.2` — this repository is `0.2.7`, and the two meet when it is published):
+> **Upgrading from 0.2.x?** 0.3.0 is a breaking plugin release (DSH 0.2.3+ only). If the settings page
+> disappears after a DSH upgrade, confirm the profile's `dsh.profile.bundles` still lists this plugin —
+> a bundle missing from that list is not loaded at all (the host route answers 404). The plugin's own
+> data files need no migration.
+
+**The registry is the primary way in** (this package is published; npm `latest` is `0.2.2` — this repository is `0.3.0`, and the two meet when it is published):
 
 ```sh
 dsh plugin --profile <name> add dsh-prompt-setting
@@ -242,9 +248,10 @@ and install, bilingual — is in [`packages/dsh-prompt-setting/README.md`](./pac
 
 ### "My Prompt" injects text — it is not a behaviour switch
 
-- **What it does is inject your text at the end of the system prompt**, after every built-in section
-  (measured on this machine: 100% present and 100% last across `standard` sessions since 2026-09-30
-  21:32). It is **not** a hard switch over model behaviour.
+- **What it does is inject your text into the system prompt after every shipped section** — the section
+  is registered with `order: 1000000`, above every order the DSH repository defines, and the platform
+  sorts by `order`. This is *not* an absolute "last" promise: another plugin that registers a larger
+  finite order sorts after it. It is **not** a hard switch over model behaviour either.
 - **Surface style — output language and the like — usually works.** But the effect on **reasoning /
   internal-thinking language is not reliable; the model and the platform decide**. We measured visible
   Chinese output next to fully-English reasoning in the same session. That is not the same as "the plugin
@@ -262,7 +269,7 @@ and install, bilingual — is in [`packages/dsh-prompt-setting/README.md`](./pac
 # Path 1 (hardest evidence): read this session's persisted final prompt
 ls ~/.dsh/sessions                              # find your workspace dir (escaped; non-ASCII becomes ~XXXX~)
 F=~/.dsh/sessions/<workspace-dir>/<session-id>/session.v4.jsonl.zstd   # e.g. --Users-me-Documents-proj--
-zstd -dc "$F" | jq -r 'select(.type=="system/message") | .data.message.content[0].text[-200:]'
+zstd -dc "$F" | jq -r 'select(.type=="system/message") | .data.message.content[]?.text' | tail -20
 ```
 
 - **Path 2 (GUI)**: Settings → **Prompt settings** → the "My Prompt" panel for the freeze warning, and the
@@ -351,7 +358,7 @@ README's "For maintainers" section; the detailed measurements are in
 | [`packages/dsh-prompt-setting/README.md`](./packages/dsh-prompt-setting/README.md) | users / developers | package summary and features (bilingual), install, maintainer notes, troubleshooting |
 | [`CONTRACT.md`](./packages/dsh-prompt-setting/CONTRACT.md) | developers | the frozen REST contract: every field, action enum, size limit and 4xx |
 | [`NOTES.md`](./packages/dsh-prompt-setting/NOTES.md) | developers | design trade-offs and measurements (including untested items and conclusions we had to retract) |
-| [`CHANGELOG.md`](./CHANGELOG.md) | users / developers | User-visible changes per release (bilingual; published — npm `latest` is 0.2.2, this repository is 0.2.7) |
+| [`CHANGELOG.md`](./CHANGELOG.md) | users / developers | User-visible changes per release (bilingual; published — npm `latest` is 0.2.2, this repository is 0.3.0) |
 
 ## 9. Status and roadmap
 

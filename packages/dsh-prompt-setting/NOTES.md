@@ -11400,3 +11400,80 @@ scrim 与面板都显式 `pointerEvents: 'auto'`。**不**做 DOM 增强、**不
 - npm `latest` 未复测（离线，沿用 2026-10-18 的 `0.2.2`）；
 - 徽章的 shields.io 在线渲染未目视，只核对源文本。
 - `dev` → `main` 的合并在本提交之后由 supervisor 执行，结果见仓库提交历史。
+
+## 177. g-100：DSH 0.2.3+ 单路径迁移（插件 0.3.0）（2026-11-23，基线 `5d62fbf`，隔离工作树 `g-100-att-01`）
+
+### 一、这次要解决的是「加载后真正的坏」，不是 404
+
+`~/.dsh/profiles/web/package.json` 的 `dsh.profile.bundles` 不含本插件（依赖仍是 link），所以升级到
+`0.2.3-alpha.2` 后插件**根本没被 import**：`/prompt-setting/*` 全 404、`plugin_manager` 无条目。本轮按负责人
+约束**不碰**真实 profile；恢复 bundle 行是负责人的动作。恢复加载后真正要适配的有三类：
+
+1. `system/message` 从「整段提示词」变成按来源的增量章节（`source.sections[]` + `contentIndex` /
+   `noticeIndex`）；无变化不发消息；重试/压缩只在重建时写 head；
+2. 瀑布返回结果会被服务按 `order` 重排，effective `complete` 段被还原为注册原文；数组位置与
+   「保留段排最后」承诺失效；
+3. `connection.requestRejection` 已删除（改 `connection.admit`），`webServer.register` 新增 `auth`
+   且默认 `required`；旧 fence 的调用会在 handler 内同步抛 TypeError，载体兜底 400 + warn。
+
+### 二、实测到的 0.2.3 形状（写进代码前先验证）
+
+- `SystemPrompt` 现在 `static inject = ['sessionProjections']`。**集成测试原先全部红**的第一因不是我们的
+  代码，而是测试 harness 只 `ctx.plugin(SystemPrompt)`、没提供 `sessionProjections`：服务从未激活，
+  `ctx.get('systemPrompt', false)` 是 `undefined`，27 个 integration 用例在 `service.assemble` 处就 TypeError。
+  在 harness 里 `ctx.provide('sessionProjections', stub)` 后，其余失败才暴露出真正的语义差异。这一点值得
+  记住：**「集成测试红」不等于「插件坏」**，先确认宿主服务是否满足 `static inject`。
+- `assemble(context)` 返回 `{sections, contexts, variables, tools, systemUpdates}`；`sections[]` 恒带
+  `order: number`，只有声明过 `complete` 的段才带该字段。`systemUpdates` 是函数（无 session 时返回 `[]`）。
+- 瀑布后：`presentation.sections = [...transformed.sections].sort(comparePromptSections)`；若**注册层**有
+  effective `complete`，`presentation.sections = [completeSection]`（注册原文）。多个**注册** complete 会让
+  `assemble()` 直接抛错；但 listener 可以在瀑布里再加一个 complete，于是结果可能带多个 `complete: true`
+  ——本轮把它做成独立错误态 `multipleComplete`。
+- `comparePromptSections` 用 `order` 升序、同 order 按 name 代码单元序。`order` 缺失会得到 `NaN` 比较，
+  不抛错但顺序不确定，且投影 schema 要求 number ⇒ append 必须自己造数值 order。
+
+### 三、8 处改动的落地方式与理由
+
+1. **trust fence**：`rejected()` 只保留「`connection` 服务不存在 ⇒ 503 fail-closed」；路由注册显式
+   `auth: 'required'`。载体在 handler 之前跑 `webserver/authorize`（Connection 监听并返回
+   allow/deny），所以未认证请求根本进不了 handler。**不再调用** `requestRejection`；测试用的 Connection
+   替身故意只有 `admit`，这样回归会以 TypeError 立刻暴露。
+2. **hide**：`applyOverrides` 把 `splice` 改成 `output[at] = {...section, text: ''}`。0.2.3 的 admission
+   对「已准入段被省略」不产生撤回事件；只有空正文才会生成来源关联的 retirement notice。`buildEffective`
+   的判定同步改成 `section.text === ''` 即 applied。
+3. **append order**：新增 `appendedOrderAt(sections, index)`：两侧都有 order 取中点，只有一侧就 ±0.5，
+   都没有（旧测试替身）退回 index。永远有限数值，JSON 往返仍是 number。
+4. **删除 keeper**：删 `keepReservedLastHandler`、`reservedSectionLast` 与其注册；`CUSTOM_SECTION_ORDER`
+   的文档改成「相对已注册 order 的最后」，不再承诺绝对最后。相关 integration R8 用例重写为
+   「order 大者最后；插件不搬任何数组位置」。
+5. **交付判定**：`core/assembly-watch.js` 增加 `committedEvents`（有界）并每次重折；`committedMatches`
+   把 notice 的 `expectedText`/`expectedDigest` 与**已提交文本**比较。`system/message` 到达时先折叠再判定；
+   `step/end`/下一次 `pre-step` 时若 committed 匹配 ⇒ `delivered` + `basis:'committed'`，只有已知不匹配才
+   `unconfirmed`。`textMatched` 可为 `null`（看不到 committed 状态），不猜。
+6. **快照/面板**：新增 `core/committed.js`（按 `projection.ts` 的规则折叠 sections/reset/retired/legacy），
+   snapshot 增加 `committed`、`contexts`、`completeSections`/`multipleComplete`/`probeCrossCheck`；
+   `assembly-status` 增加同样的 committed 与 basis 字段。客户端面板新增三块只读视图。
+7. **complete**：`detectFrozen` 先看 effective sections 的 `complete` 字段，探针存活性作为
+   `probeCrossCheck`；`completeFlags` 优先用该字段。
+8. **manifest**：peer 与 `engines.dsh` 均为 `>=0.2.3-0 <0.3.0-0`；版本 0.3.0；inject 删除
+   `dsh-client-runtime`（全库无此包），补 `dsh-client-ui-primitives`（客户端实际 `require` 的静态库）。
+
+### 四、locale 布局为什么从「2 语言/段」改成「1 语言/段」
+
+面板新增 13 个词条后是 610 键/语言。原先 2 语言/段 = 2×612 行 + 2 行头注 > 1200 行预算（`client-source`
+与 §5.1 都硬性 ≤1200）。`locale-pack.mjs` 的 `LOCALES_PER_SEGMENT` 本来就是参数，改成 1 后每段约 614 行，
+段名/段数/boot 序号全部由 `LOCALES` 派生：`02-locale.js` + `19`–`25-locale-*.js`，boot 由脚本自动顺延为
+`26-boot.js`（`relocateBootSegment`，无需手工改名）。`§5.1` 表、`client-source` 的 `SEGMENTS` 与
+`refactor-plan` 的行号锚点按新产物重算。
+
+### 五、验证与没验证的
+
+- `node --test test/*.test.mjs`：1123 pass / 0 fail（含新增 `test/committed.test.mjs`、watcher 五类序列、
+  hide/order/complete/multipleComplete/committed host 测试与面板测试）。
+- `node scripts/verify.mjs`：见本轮交付证据（check-refs / client-build --check / locale-pack --check /
+  prepare / check-compat / 全量测试）。
+- 真机：用 `DSH_HOME=$(mktemp -d)` + `--from-default-profile web` + `plugin add file:` + `--port 3199`
+  验证 `/prompt-setting/ping` 为 401（不是 404/400）、`plugin_manager` 条目的 `fiberPhase=active`；
+  **没有**改负责人 `~/.dsh/profiles/web`。真机结果与遗留风险见交付回报。
+- 未验证：npm 发布 / tag / push（人工 gate）；真实 `~/.dsh` profile 的 bundle 行恢复（负责人动作）；
+  真机上的「面板目视」证据若本轮环境不允许起服务，则在回报中明确标注未完成，不写成已完成。

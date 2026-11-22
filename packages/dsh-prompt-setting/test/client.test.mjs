@@ -1226,6 +1226,44 @@ function snapshotFixture(over = {}) {
         },
       ],
     },
+    // 0.2.3's second view and the cumulative admission history (g-100).
+    contexts: {
+      sections: [
+        { name: 'runtime:model', order: 10, text: 'deepseek-flash', required: false },
+      ],
+    },
+    committed: {
+      available: true,
+      reason: null,
+      sections: [
+        { name: 'harness:identity', order: -1000, text: 'identity base' },
+        { name: 'project:alpha', order: 1000, text: 'alpha overridden' },
+      ],
+      complete: false,
+      needsRebuild: false,
+      messages: [
+        {
+          seq: 7,
+          turn: 1,
+          step: 1,
+          surfaceOp: 'append',
+          reset: false,
+          complete: false,
+          sections: [
+            {
+              name: 'project:alpha',
+              state: 'active',
+              order: 1000,
+              contentIndex: 0,
+              noticeIndex: [1],
+              text: 'alpha overridden',
+              notices: ['The following replaces the earlier instructions from project:alpha.'],
+            },
+          ],
+          text: 'alpha overriddenThe following replaces the earlier instructions from project:alpha.',
+        },
+      ],
+    },
     rendered: 'identity base\n\nalpha overridden\n\nappended text\n\nadded downstream',
     renderedResolved: true,
     unresolvedVariables: [],
@@ -19448,6 +19486,94 @@ test('client: the assembly block splits the two verdicts and prints the injectio
     `${failedPage.zh.histPreviewAt}${failedPage.zh.assemblyLayerSep}${failedPage.zh.loadFailed}`,
     '读取失败 ⇒ 时间行显示加载失败，不是「（无）」',
   );
+});
+
+// #endregion
+
+// #region g-100: the inspector's committed / contexts / system-message views
+
+test('client: committed and context rows are projected without filtering (g-100)', () => {
+  const page = makePage({ primitives: 'throw', responses: defaultResponses() });
+  const inspector = page.loaded.module.__internals.promptInspector;
+  const payload = snapshotFixture();
+  const committed = inspector.committedRows(payload);
+  assert.deepEqual(committed.map((row) => [row.name, row.order, row.chars]), [
+    ['harness:identity', -1000, 'identity base'.length],
+    ['project:alpha', 1000, 'alpha overridden'.length],
+  ]);
+  const contexts = inspector.contextRows(payload);
+  assert.deepEqual(contexts.map((row) => [row.name, row.order, row.text]), [
+    ['runtime:model', 10, 'deepseek-flash'],
+  ]);
+  // Degraded shapes survive instead of throwing: missing/partial payloads are
+  // the normal first load, not an error.
+  assert.equal(inspector.committedRows({}).length, 0);
+  assert.equal(inspector.committedRows(null).length, 0);
+  assert.equal(inspector.contextRows({ contexts: null }).length, 0);
+  const partial = inspector.committedRows({ committed: { sections: [null, { name: 'x' }] } });
+  assert.deepEqual(partial.map((row) => [row.name, row.order, row.chars]), [['', null, 0], ['x', null, 0]]);
+});
+
+test('client: the cumulative system/message view keeps every source, text and notice (g-100)', () => {
+  const page = makePage({ primitives: 'throw', responses: defaultResponses() });
+  const inspector = page.loaded.module.__internals.promptInspector;
+  const rows = inspector.messageRows(snapshotFixture());
+  assert.equal(rows.length, 1);
+  assert.deepEqual(
+    [rows[0].seq, rows[0].turn, rows[0].step, rows[0].surfaceOp, rows[0].reset, rows[0].complete],
+    [7, 1, 1, 'append', false, false],
+  );
+  assert.equal(rows[0].sections.length, 1);
+  assert.deepEqual(
+    [rows[0].sections[0].name, rows[0].sections[0].state, rows[0].sections[0].contentIndex, rows[0].sections[0].chars],
+    ['project:alpha', 'active', 0, 'alpha overridden'.length],
+  );
+  assert.deepEqual(rows[0].sections[0].notices, ['The following replaces the earlier instructions from project:alpha.']);
+  // A retired source keeps its notice and has no instruction text.
+  const retired = inspector.messageRows({
+    committed: {
+      messages: [{
+        seq: 9,
+        turn: 2,
+        step: 1,
+        surfaceOp: 'replace',
+        sections: [{ name: 'project:alpha', state: 'retired', noticeIndex: [0], notices: ['No longer applies.'], text: null }],
+      }],
+    },
+  });
+  assert.equal(retired[0].sections[0].state, 'retired');
+  assert.equal(retired[0].sections[0].contentIndex, null);
+  assert.deepEqual(retired[0].sections[0].notices, ['No longer applies.']);
+  assert.equal(inspector.messageRows({}).length, 0);
+});
+
+test('client: the panel draws effective, committed, contexts and the system/message list (g-100)', async () => {
+  const page = makePage({ primitives: 'throw', responses: defaultResponses() });
+  page.loaded.module.__internals.promptInspector.open({ sessionId: 's1' });
+  const tree = await makeInspectorPanel(page).flush();
+  const panel = inspectorPanelNode(tree);
+  // The effective view is unchanged and stays the first list.
+  assert.equal(panel.props['data-inspector-total-sections'], '5');
+  assert.equal(panel.props['data-inspector-total-committed'], '2');
+  assert.equal(panel.props['data-inspector-total-contexts'], '1');
+  assert.equal(panel.props['data-inspector-total-messages'], '1');
+  const committed = collect(tree, (node) => node.props && node.props['data-inspector-block'] === 'committed')[0];
+  assert.equal(committed.props['data-committed-count'], '2');
+  const committedRows = collect(committed, (node) => node.props && node.props['data-committed-section'] !== undefined);
+  assert.deepEqual(committedRows.map((row) => row.props['data-committed-section']), ['harness:identity', 'project:alpha']);
+  assert.deepEqual(committedRows.map((row) => row.props['data-committed-order']), ['-1000', '1000']);
+  const contextRows = collect(tree, (node) => node.props && node.props['data-context-section'] !== undefined);
+  assert.deepEqual(contextRows.map((row) => row.props['data-context-section']), ['runtime:model']);
+  const messages = collect(tree, (node) => node.props && node.props['data-committed-message'] !== undefined);
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].props['data-committed-message'], '7');
+  assert.equal(messages[0].props['data-message-surface-op'], 'append');
+  assert.equal(messages[0].props['data-message-sections'], '1');
+  const source = collect(messages[0], (node) => node.props && node.props['data-message-section'] !== undefined)[0];
+  assert.equal(source.props['data-message-section'], 'project:alpha');
+  assert.equal(source.props['data-message-state'], 'active');
+  const notice = collect(messages[0], (node) => node.props && node.props['data-message-notice'] !== undefined)[0];
+  assert.match(String(notice.props.children), /The following replaces the earlier instructions/);
 });
 
 // #endregion

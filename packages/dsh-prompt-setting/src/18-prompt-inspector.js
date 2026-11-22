@@ -184,6 +184,80 @@
       return { sections: list.length, chars };
     }
 
+    /** Project one plain section list (`committed` / `contexts`) into panel rows. */
+    function promptInspectorListRows(sections, prefix) {
+      const list = Array.isArray(sections) ? sections : [];
+      return list.map((section, position) => {
+        const row = section !== null && typeof section === 'object' ? section : {};
+        const text = typeof row.text === 'string' ? row.text : '';
+        return {
+          key: `${prefix}${position}:${typeof row.name === 'string' ? row.name : ''}`,
+          name: typeof row.name === 'string' ? row.name : '',
+          order: Number.isFinite(row.order) ? row.order : null,
+          state: row.state === 'retired' ? 'retired' : 'active',
+          chars: text.length,
+          text,
+        };
+      });
+    }
+
+    /** The session's committed system sections — the second view (0.2.3). */
+    function promptInspectorCommittedRows(payload) {
+      const committed = payload !== null && typeof payload === 'object' ? payload.committed : null;
+      if (committed === null || typeof committed !== 'object') return [];
+      return promptInspectorListRows(committed.sections, 'c:');
+    }
+
+    /** Runtime contexts, a separate presentation part — never system sections. */
+    function promptInspectorContextRows(payload) {
+      const contexts = payload !== null && typeof payload === 'object' ? payload.contexts : null;
+      const sections = contexts !== null && typeof contexts === 'object' ? contexts.sections : null;
+      return promptInspectorListRows(sections, 'x:');
+    }
+
+    /**
+     * The cumulative `system/message` list: one row per committed message, with
+     * its per-source records (`contentIndex` / `noticeIndex`) and notice text.
+     */
+    function promptInspectorMessageRows(payload) {
+      const committed = payload !== null && typeof payload === 'object' ? payload.committed : null;
+      const messages =
+        committed !== null && typeof committed === 'object' && Array.isArray(committed.messages)
+          ? committed.messages
+          : [];
+      return messages.map((message, position) => {
+        const row = message !== null && typeof message === 'object' ? message : {};
+        const records = Array.isArray(row.sections) ? row.sections : [];
+        return {
+          key: `m:${position}:${Number.isFinite(row.seq) ? row.seq : ''}`,
+          seq: Number.isFinite(row.seq) ? row.seq : null,
+          turn: Number.isFinite(row.turn) ? row.turn : null,
+          step: Number.isFinite(row.step) ? row.step : null,
+          surfaceOp: typeof row.surfaceOp === 'string' ? row.surfaceOp : '',
+          reset: row.reset === true,
+          complete: row.complete === true,
+          text: typeof row.text === 'string' ? row.text : '',
+          sections: records.map((record, at) => {
+            const entry = record !== null && typeof record === 'object' ? record : {};
+            const text = typeof entry.text === 'string' ? entry.text : '';
+            const notices = Array.isArray(entry.notices)
+              ? entry.notices.filter((notice) => typeof notice === 'string')
+              : [];
+            return {
+              key: `${at}:${typeof entry.name === 'string' ? entry.name : ''}`,
+              name: typeof entry.name === 'string' ? entry.name : '',
+              state: entry.state === 'retired' ? 'retired' : 'active',
+              order: Number.isFinite(entry.order) ? entry.order : null,
+              contentIndex: Number.isInteger(entry.contentIndex) ? entry.contentIndex : null,
+              chars: text.length,
+              text,
+              notices,
+            };
+          }),
+        };
+      });
+    }
+
     /** The key node's two verdicts, or the state the panel must print instead. */
     function promptInspectorAssemblyFactOf(payload) {
       if (payload === null || typeof payload !== 'object') return { kind: 'error' };
@@ -570,6 +644,13 @@
       const phase = read.phase;
       const rows = phase === 'ready' ? promptInspectorSectionRows(read.snapshot) : [];
       const totals = promptInspectorTotals(rows);
+      // 0.2.3's other two views and the cumulative admission history. `snapshot`
+      // carries the authoritative committed fold; `assembly-status` carries the
+      // same shape for the selected session, so either answer can fill the block.
+      const committedSource = phase === 'ready' ? (read.snapshot.committed ?? read.assembly?.committed ?? null) : null;
+      const committedRows = phase === 'ready' ? promptInspectorCommittedRows({ committed: committedSource }) : [];
+      const contextRows = phase === 'ready' ? promptInspectorContextRows(read.snapshot) : [];
+      const messageRows = phase === 'ready' ? promptInspectorMessageRows({ committed: committedSource }) : [];
       const layers = phase === 'ready'
         ? {
             user: composerBarLayerFact('user', read.snapshot, read.overrides),
@@ -707,6 +788,101 @@
             : null,
         );
       };
+      const committedRow = (row) =>
+        h(
+          'li',
+          {
+            key: row.key,
+            'data-committed-section': row.name,
+            'data-committed-order': row.order === null ? '' : String(row.order),
+            'data-committed-chars': String(row.chars),
+            style: PROMPT_INSPECTOR_STYLE.row,
+          },
+          h(
+            'div',
+            { style: PROMPT_INSPECTOR_STYLE.rowTop },
+            h('span', { style: { fontWeight: 600, color: token.labelPrimary, wordBreak: 'break-word' } }, row.name),
+            h('span', { style: { flex: 'none', color: token.labelTertiary } },
+              `${row.order === null ? '' : `${t('inspOrder').replace('{order}', String(row.order))} · `}`
+                + fmt(t('colChars'), { n: String(row.chars) })),
+          ),
+          h('pre', { style: PROMPT_INSPECTOR_STYLE.pre }, row.text === '' ? t('stNone') : row.text),
+        );
+      const contextRow = (row) =>
+        h(
+          'li',
+          {
+            key: row.key,
+            'data-context-section': row.name,
+            'data-context-order': row.order === null ? '' : String(row.order),
+            'data-context-chars': String(row.chars),
+            style: PROMPT_INSPECTOR_STYLE.row,
+          },
+          h(
+            'div',
+            { style: PROMPT_INSPECTOR_STYLE.rowTop },
+            h('span', { style: { fontWeight: 600, color: token.labelPrimary, wordBreak: 'break-word' } }, row.name),
+            h('span', { style: { flex: 'none', color: token.labelTertiary } },
+              `${row.order === null ? '' : `${t('inspOrder').replace('{order}', String(row.order))} · `}`
+                + fmt(t('colChars'), { n: String(row.chars) })),
+          ),
+          h('pre', { style: PROMPT_INSPECTOR_STYLE.pre }, row.text === '' ? t('stNone') : row.text),
+        );
+      const messageSectionLine = (section) =>
+        h(
+          'div',
+          {
+            key: section.key,
+            'data-message-section': section.name,
+            'data-message-state': section.state,
+            'data-message-content-index': section.contentIndex === null ? '' : String(section.contentIndex),
+            style: { display: 'flex', flexDirection: 'column', gap: 2 },
+          },
+          h('span', { style: { fontSize: 11, color: token.labelPrimary, wordBreak: 'break-word' } },
+            `${section.name}${section.state === 'retired' ? ` · ${t('inspSectionRetired')}` : ''}`
+              + `${section.order === null ? '' : ` · ${t('inspOrder').replace('{order}', String(section.order))}`}`),
+          section.state === 'retired' || section.text === ''
+            ? null
+            : h('pre', { style: { ...PROMPT_INSPECTOR_STYLE.pre, borderTop: 'none', maxHeight: 80 } }, section.text),
+          ...section.notices.map((notice, position) =>
+            h('span', {
+              key: `notice-${position}`,
+              'data-message-notice': '',
+              style: { fontSize: 11, color: token.stateWarn, wordBreak: 'break-word' },
+            }, `${t('inspNotice')}${t('assemblyLayerSep')}${notice}`)),
+        );
+      const messageRow = (row) =>
+        h(
+          'li',
+          {
+            key: row.key,
+            'data-committed-message': row.seq === null ? '' : String(row.seq),
+            'data-message-sections': String(row.sections.length),
+            'data-message-reset': row.reset ? 'true' : 'false',
+            'data-message-complete': row.complete ? 'true' : 'false',
+            'data-message-surface-op': row.surfaceOp,
+            style: PROMPT_INSPECTOR_STYLE.row,
+          },
+          h(
+            'div',
+            { style: PROMPT_INSPECTOR_STYLE.rowTop },
+            h('span', { style: { fontWeight: 600, color: token.labelPrimary } },
+              fmt(t('inspMessageMeta'), {
+                seq: row.seq === null ? '—' : String(row.seq),
+                turn: row.turn === null ? '—' : String(row.turn),
+                step: row.step === null ? '—' : String(row.step),
+                op: row.surfaceOp === 'replace' ? t('assemblyOpReplace') : row.surfaceOp === 'append' ? t('assemblyOpAppend') : '—',
+              })),
+            h('span', { style: { flex: 'none', color: token.labelTertiary } },
+              fmt(t('inspMessageSections'), { n: String(row.sections.length) })),
+          ),
+          row.reset || row.complete
+            ? h('div', { style: PROMPT_INSPECTOR_STYLE.rowMeta },
+                row.reset ? h('span', null, 'reset') : null,
+                row.complete ? h('span', null, 'complete') : null)
+            : null,
+          h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 } }, row.sections.map(messageSectionLine)),
+        );
       return [
         h('div', { key: 'scrim', 'data-inspector-scrim': '', onClick: dismiss, style: PROMPT_INSPECTOR_STYLE.scrim }),
         h(
@@ -723,6 +899,9 @@
             'data-inspector-session': sessionId,
             'data-inspector-total-sections': phase === 'ready' ? String(totals.sections) : '',
             'data-inspector-total-chars': phase === 'ready' ? String(totals.chars) : '',
+            'data-inspector-total-committed': phase === 'ready' ? String(committedRows.length) : '',
+            'data-inspector-total-contexts': phase === 'ready' ? String(contextRows.length) : '',
+            'data-inspector-total-messages': phase === 'ready' ? String(messageRows.length) : '',
             ref: panelRef,
             onClick: (event) => {
               if (event !== null && typeof event.stopPropagation === 'function') event.stopPropagation();
@@ -773,6 +952,49 @@
                   { 'data-inspector-block': 'sections', style: PROMPT_INSPECTOR_STYLE.block },
                   h('h3', { style: PROMPT_INSPECTOR_STYLE.heading }, t('viewSections')),
                   h('ol', { style: PROMPT_INSPECTOR_STYLE.list }, rows.map(sectionRow)),
+                )
+              : null,
+            phase === 'ready'
+              ? h(
+                  'section',
+                  {
+                    'data-inspector-block': 'committed',
+                    'data-committed-available': committedSource !== null && committedSource.available === true ? 'true' : 'false',
+                    'data-committed-count': String(committedRows.length),
+                    style: PROMPT_INSPECTOR_STYLE.block,
+                  },
+                  h('h3', { style: PROMPT_INSPECTOR_STYLE.heading }, t('inspCommitted')),
+                  committedRows.length === 0
+                    ? h('p', { 'data-inspector-empty': 'committed', style: PROMPT_INSPECTOR_STYLE.line }, t('inspNoCommitted'))
+                    : h('ul', { style: PROMPT_INSPECTOR_STYLE.list }, committedRows.map(committedRow)),
+                )
+              : null,
+            phase === 'ready'
+              ? h(
+                  'section',
+                  {
+                    'data-inspector-block': 'contexts',
+                    'data-context-count': String(contextRows.length),
+                    style: PROMPT_INSPECTOR_STYLE.block,
+                  },
+                  h('h3', { style: PROMPT_INSPECTOR_STYLE.heading }, t('inspContexts')),
+                  contextRows.length === 0
+                    ? h('p', { 'data-inspector-empty': 'contexts', style: PROMPT_INSPECTOR_STYLE.line }, t('inspNoContexts'))
+                    : h('ul', { style: PROMPT_INSPECTOR_STYLE.list }, contextRows.map(contextRow)),
+                )
+              : null,
+            phase === 'ready'
+              ? h(
+                  'section',
+                  {
+                    'data-inspector-block': 'messages',
+                    'data-message-count': String(messageRows.length),
+                    style: PROMPT_INSPECTOR_STYLE.block,
+                  },
+                  h('h3', { style: PROMPT_INSPECTOR_STYLE.heading }, t('inspMessages')),
+                  messageRows.length === 0
+                    ? h('p', { 'data-inspector-empty': 'messages', style: PROMPT_INSPECTOR_STYLE.line }, t('inspNoMessages'))
+                    : h('ol', { style: PROMPT_INSPECTOR_STYLE.list }, messageRows.map(messageRow)),
                 )
               : null,
             phase === 'ready'

@@ -119,10 +119,34 @@ const suite = { skip: SKIP_REASON };
  * @param sections - optional global sections to register through an injecting plugin.
  * @returns `{ctx, service}`.
  */
+/**
+ * A minimal `sessionProjections` service.
+ *
+ * 0.2.3's SystemPrompt injects it (`static inject = ['sessionProjections']`) and
+ * registers its own admissions projection; without the service the plugin never
+ * activates and `ctx.get('systemPrompt')` is undefined. These integration tests
+ * exercise assembly/snapshot order, not the log fold, so a read-only empty state
+ * is enough — every delivered-act test lives in the route/watch suites.
+ * @returns the service double.
+ */
+function stubSessionProjections() {
+  const empty = () => ({ sections: [], complete: false, needsRebuild: false });
+  return {
+    async register() {
+      return {
+        stateOf: () => empty(),
+        readerFor: () => () => empty(),
+        async dispose() {},
+      };
+    },
+  };
+}
+
 async function boot(sections = []) {
   const { Context } = await import(CORDIS_URL);
   const { default: SystemPrompt } = await import(SYSTEM_PROMPT_URL);
   const ctx = new Context();
+  ctx.provide('sessionProjections', stubSessionProjections());
   await ctx.plugin(SystemPrompt);
   const service = ctx.get('systemPrompt', false);
   if (sections.length > 0) {
@@ -162,8 +186,11 @@ test('E1: assemble() with no argument is legal and returns the registered global
   // position IS the order — the entries carry no order field at all.
   assert.deepEqual(names(assembly), [...names(assembly)]);
   for (const section of assembly.sections) {
-    assert.deepEqual(Object.keys(section).sort(), ['name', 'text']);
-    assert.equal(Object.hasOwn(section, 'order'), false);
+    // 0.2.3: every assembled section carries its numeric `order` (the sort key
+    // the service applies after the waterfall). `complete` is only present on a
+    // section that declared it.
+    assert.deepEqual(Object.keys(section).sort(), ['name', 'order', 'text']);
+    assert.equal(typeof section.order, 'number');
     assert.equal(Object.hasOwn(section, 'complete'), false);
   }
   assert.deepEqual(assembly.contexts, []);
@@ -238,7 +265,7 @@ test('E3: a complete section replaces the WHOLE scope, reverting listener edits 
   assert.equal(preWaterfall[0].length > 1, true, 'the registered scope has several sections');
   // The listener loses for EVERY section, not just the complete one, and the
   // complete section comes back with its original registered text.
-  assert.deepEqual(result.sections, [{ name: 'test:complete', text: 'COMPLETE-ORIGINAL' }]);
+  assert.deepEqual(result.sections, [{ name: 'test:complete', order: 1000, text: 'COMPLETE-ORIGINAL', complete: true }]);
 
   // Contrast: with no complete section present, the same edit survives.
   const control = await boot([{ name: 'test:other', order: 2000, text: 'OTHER' }]);
@@ -257,6 +284,7 @@ test('E4: a scoped section shadows a global one, and a root listener DOES observ
 
   const { createScope, scopeOf } = await import(scopeUrl);
   const ctx = new Context();
+  ctx.provide('sessionProjections', stubSessionProjections());
   await ctx.plugin(SystemPrompt);
   const service = ctx.get('systemPrompt', false);
   await ctx.plugin({
@@ -297,8 +325,9 @@ test('E4: a scoped section shadows a global one, and a root listener DOES observ
   // Dispatch: an untagged (root-registered) listener sees scoped dispatches,
   // which is the fact the snapshot's `mounted` flag and handler rely on.
   const observed = [];
-  ctx.on('system-prompt/assemble', (assembly, context) => {
+  ctx.on('system-prompt/assemble', (assembly, context, next) => {
     observed.push(context?.scope === key ? 'scoped' : 'global');
+    return next();
   });
   await service.assemble({ scope: key });
   await service.assemble();
@@ -364,6 +393,7 @@ async function mountRealPlugin(sections = [], options = {}) {
 
   const routes = [];
   const ctx = new Context();
+  ctx.provide('sessionProjections', stubSessionProjections());
   await ctx.plugin(SystemPrompt);
   const agents = new Map((options.agents ?? []).map((agent) => [agent.id, agent]));
   await ctx.plugin({
@@ -375,7 +405,7 @@ async function mountRealPlugin(sections = [], options = {}) {
           return () => {};
         },
       });
-      c.provide('connection', { requestRejection: () => undefined });
+      c.provide('connection', { admit: () => ({ peer: { id: 'test-peer' } }) });
       if (options.omitAgents !== true) {
         c.provide('agents', { get: (id) => agents.get(id) });
       }
@@ -734,12 +764,13 @@ test('integration R7: the plugin registers one reserved section, and disposing t
   const plugin = await import('../index.js');
 
   const ctx = new Context();
+  ctx.provide('sessionProjections', stubSessionProjections());
   await ctx.plugin(SystemPrompt);
   await ctx.plugin({
     name: 'host-stub',
     apply(c) {
       c.provide('webServer', { register: () => () => {} });
-      c.provide('connection', { requestRejection: () => undefined });
+      c.provide('connection', { admit: () => ({ peer: { id: 'test-peer' } }) });
     },
   });
   const service = ctx.get('systemPrompt', false);
@@ -759,9 +790,9 @@ test('integration R7: the plugin registers one reserved section, and disposing t
   assert.ok(section, 'the plugin registered its section');
   assert.equal(section.text, '', 'registered empty: an unconfigured install contributes nothing');
   assert.equal(section.interpolate, false, 'and never interpolates user text');
-  // The assembly carries no `order` (the service sorts before the waterfall), so
-  // the position IS the evidence: ours must be last, past every shipped section.
-  assert.equal(Object.hasOwn(section, 'order'), false);
+  // 0.2.3 carries the numeric `order`; lastness is order's promise alone (the
+  // g-017 keeper is gone). Our 1000000 is past every shipped section.
+  assert.equal(section.order, 1000000);
   assert.equal(mounted.sections.at(-1).name, CUSTOM_SECTION_NAME);
 
   // Disposing the mount must leave no residual registration, or the next mount
@@ -819,7 +850,9 @@ test('integration R7: a reserved replace lands LAST, byte for byte, in the real 
   assert.equal(Buffer.from(last.text, 'utf8').equals(Buffer.from(text, 'utf8')), true);
 
   const prompt = renderPrompt(assembly);
-  assert.equal(prompt.endsWith(`\n\n${text}`), true, 'the user text is what the model reads last');
+  // 0.2.3 trims each rendered section before joining; the byte claim is about the
+  // text the plugin returned (asserted above), and the position is order's.
+  assert.equal(prompt.endsWith(`\n\n${text.trim()}`), true, 'the user text is what the model reads last');
   assert.equal(prompt.includes('MY OWN PROMPT'), true);
 
   // Removing it restores the unconfigured prompt exactly: the empty section
@@ -953,7 +986,7 @@ test('integration g-025: the same unresolved reference in a non-interpolated sec
 // ---------------------------------------------------------------------------
 
 /** The section the live `dsh-expression` listener appends. */
-const COMPANION_SECTION = { name: 'dsh-expression:companion', text: 'COMPANION' };
+const COMPANION_SECTION = { name: 'dsh-expression:companion', order: 2000000, text: 'COMPANION' };
 
 /**
  * Register the live machine's other plugin, faithfully: a listener that is
@@ -994,68 +1027,18 @@ function observeOutermost(ctx, seen) {
   }, { prepend: true });
 }
 
-test('integration R8: with nothing configured an outer appender still ends the prompt, and the keeper copies nothing', suite, async () => {
+test('integration R8: order alone decides lastness — an outer appender with a larger order ends the prompt, and nothing is moved', suite, async () => {
   const { renderPrompt } = await import(SYSTEM_PROMPT_URL);
   // The no-plugin baseline, with the SAME appender registered, so the byte
-  // comparison below is against a genuinely different mount and not against our
-  // own arithmetic.
+  // comparison below is against a genuinely different mount.
   const baseline = await boot(CUSTOM);
   appendCompanion(baseline.ctx);
   const baselinePrompt = renderPrompt(await baseline.service.assemble());
 
-  const sink = {};
-  const mounted = await mountRealPlugin(CUSTOM, {
-    beforePlugin: async (ctx) => appendCompanion(ctx, sink),
-  });
-  const seen = [];
-  observeOutermost(mounted.ctx, seen);
-
-  const assembly = await mounted.service.assemble();
-
-  // An empty section renders nothing, so its position is unobservable: the
-  // keeper must not have touched a single part of the assembly (§15.10). The
-  // identity claim is observed one layer out: this observer sits OUTSIDE the
-  // keeper, so the reference it holds is exactly what the keeper returned.
-  //
-  // What `assemble()` hands the caller is a different object on DSH 0.2.2 and
-  // later — the waterfall's payload is a `PromptPresentation` (sections,
-  // contexts, variables) and the Host merges its provider-owned `tools` into a
-  // fresh `{...transformed, tools}` AFTER the waterfall, so identity across
-  // `assemble()` cannot hold by construction. The exact equality below pins
-  // that `tools` is the only thing the Host adds on top.
-  assert.equal(seen[0], sink.appended, 'the keeper returned the downstream value by identity');
-  assert.deepEqual(assembly, { ...sink.appended, tools: [] }, 'and the Host adds only the provider-owned tools');
-  assert.deepEqual(names(assembly), [
-    'harness:identity',
-    'deployment:persona-prefix',
-    'test:one',
-    'test:two',
-    'deployment:persona-suffix',
-    CUSTOM_SECTION_NAME,
-    'dsh-expression:companion',
-  ]);
-  assert.equal(assembly.sections.at(-1).name, 'dsh-expression:companion', 'nothing was moved');
-  // And the bytes are the no-plugin bytes, exactly.
-  assert.equal(renderPrompt(assembly), baselinePrompt, 'zero contribution, appender or not');
-  assert.match(baselinePrompt, /COMPANION$/);
-});
-
-test('integration R8: with text configured the reserved section is moved past an outer appender, byte for byte', suite, async () => {
-  const { renderPrompt } = await import(SYSTEM_PROMPT_URL);
-  const baseline = await boot(CUSTOM);
-  appendCompanion(baseline.ctx);
-  const baselinePrompt = renderPrompt(await baseline.service.assemble());
-
-  const sink = {};
-  const mounted = await mountRealPlugin(CUSTOM, {
-    beforePlugin: async (ctx) => appendCompanion(ctx, sink),
-  });
-  const seen = [];
-  observeOutermost(mounted.ctx, seen);
-
-  // Awkward text on purpose — trailing newline, tabs, CRLF, double spaces — so
-  // "the model reads this last, byte for byte" is a real claim.
   const text = 'MY OWN PROMPT\n\tindented  line\r\n\ntrailing  \n';
+  const mounted = await mountRealPlugin(CUSTOM, {
+    beforePlugin: async (ctx) => appendCompanion(ctx, {}),
+  });
   const put = await mounted.call({
     method: 'PUT',
     url: '/prompt-setting/overrides',
@@ -1064,64 +1047,42 @@ test('integration R8: with text configured the reserved section is moved past an
   assert.equal(put.status, 200);
 
   const assembly = await mounted.service.assemble();
-
-  // The appender DID append after the override listener's result: without the
-  // keeper this would be the last entry, which is the live-machine defect.
-  assert.equal(sink.appended.sections.at(-1).name, 'dsh-expression:companion');
-  // The keeper moved it, so the value is a copy — and the observer outside the
-  // keeper saw that copy.
-  assert.notEqual(assembly, sink.appended, 'a real move returns a copy');
-  assert.notEqual(assembly.sections, sink.appended.sections, 'and a fresh sections array');
-  assert.notEqual(seen[0], sink.appended, 'the observer outside the keeper saw that copy, not the appender value');
-  assert.notEqual(seen[0].sections, sink.appended.sections, 'with a fresh sections array of its own');
-  // `assemble()` returns a new object on DSH 0.2.2+ (the Host merges
-  // provider-owned `tools` after the waterfall), so "exactly what the keeper
-  // returned" is asserted on the contents, with `tools` the only addition.
-  assert.deepEqual(assembly, { ...seen[0], tools: [] }, 'the Host adds only `tools` on top of what the keeper returned');
+  // 0.2.3 sorts the waterfall result by `order` AFTER the waterfall; the g-017
+  // keeper was removed because a move would be undone. Lastness is the order
+  // value alone: our 1000000 sorts before the companion's 2000000.
   assert.deepEqual(names(assembly), [
     'harness:identity',
     'deployment:persona-prefix',
     'test:one',
     'test:two',
     'deployment:persona-suffix',
-    'dsh-expression:companion',
     CUSTOM_SECTION_NAME,
+    'dsh-expression:companion',
   ]);
-  const last = assembly.sections.at(-1);
-  assert.equal(last.name, CUSTOM_SECTION_NAME, 'the user text is what the prompt ends with');
-  assert.equal(last.text, text, 'byte for byte, whitespace included');
-  assert.equal(last.interpolate, false, 'and the flag survived the move');
-  assert.equal(Buffer.from(last.text, 'utf8').equals(Buffer.from(text, 'utf8')), true);
-  // Nothing else was reordered or rebuilt: every entry is the very object the
-  // appender handed over, our own section included. That is the "we reorder, we
-  // do not rebuild" claim — and the copy above is a fresh ARRAY, not fresh
-  // sections.
-  for (const name of ['harness:identity', 'test:one', 'dsh-expression:companion', CUSTOM_SECTION_NAME]) {
-    assert.equal(
-      assembly.sections.find((section) => section.name === name),
-      sink.appended.sections.find((section) => section.name === name),
-      `${name} is the same section object, only reordered`,
-    );
-  }
-  // The byte-level promise: the prompt that exists without this plugin, plus the
-  // user's text at the very end.
-  const prompt = renderPrompt(assembly);
-  assert.equal(prompt, `${baselinePrompt}\n\n${text}`);
-  assert.equal(prompt.endsWith(text), true);
+  const orders = assembly.sections.map((section) => section.order);
+  assert.equal(orders.every((order) => typeof order === 'number'), true, 'every section carries a numeric order');
+  assert.deepEqual(orders, [...orders].sort((left, right) => left - right), 'the service re-sorted by order');
+  const mine = assembly.sections.find((section) => section.name === CUSTOM_SECTION_NAME);
+  assert.equal(mine.text, text, 'byte for byte, whitespace included');
+  assert.equal(mine.interpolate, false, 'and the flag survived the waterfall');
+  assert.deepEqual(Buffer.from(mine.text, 'utf8'), Buffer.from(text, 'utf8'));
 
-  // Removing the text restores the no-plugin bytes exactly, appender included:
-  // the move leaves no trace once there is nothing to move.
+  const prompt = renderPrompt(assembly);
+  assert.equal(prompt.endsWith('COMPANION'), true, 'the companion, with the larger order, is what the model reads last');
+  assert.equal(prompt.includes(text.trim()), true);
+  assert.ok(prompt.indexOf(text.trim()) < prompt.indexOf('COMPANION'));
+  assert.notEqual(prompt, baselinePrompt, 'the configured text really changed the prompt');
+
+  // Removing it restores the no-plugin bytes exactly, appender included.
   const deleted = await mounted.call({
     method: 'DELETE',
     url: `/prompt-setting/overrides?layer=user&name=${encodeURIComponent(CUSTOM_SECTION_NAME)}`,
   });
   assert.equal(deleted.status, 200);
-  const cleared = await mounted.service.assemble();
-  assert.equal(cleared.sections.at(-1).name, 'dsh-expression:companion');
-  assert.equal(renderPrompt(cleared), baselinePrompt);
+  assert.equal(renderPrompt(await mounted.service.assemble()), baselinePrompt);
 });
 
-test('integration R8: a complete scope still collapses the whole list, keeper move and appender included', suite, async () => {
+test('integration R8: a complete scope still collapses the whole list, appender and plugin section included', suite, async () => {
   const text = 'MINE';
   const mounted = await mountRealPlugin([
     ...CUSTOM,
@@ -1137,92 +1098,77 @@ test('integration R8: a complete scope still collapses the whole list, keeper mo
   assert.equal(put.status, 200);
 
   // The platform restores the complete section AFTER the waterfall, replacing the
-  // whole list — so it discards the appender's section AND the keeper's move
-  // alike. This is the residual boundary §15.10 states; what matters is that the
-  // frozen verdict is unchanged by this revision.
+  // whole list — the appender's section and the plugin's own alike.
   const assembly = await mounted.service.assemble();
-  assert.deepEqual(assembly.sections, [{ name: 'preset:locked', text: 'LOCKED' }]);
+  assert.deepEqual(assembly.sections, [{ name: 'preset:locked', order: 5000, text: 'LOCKED', complete: true }]);
 
   const snapshot = await mounted.call({ url: '/prompt-setting/snapshot' });
   assert.equal(snapshot.status, 200);
   assert.equal(snapshot.payload.frozen, true);
   assert.equal(snapshot.payload.frozenSection, 'preset:locked');
   assert.match(snapshot.payload.frozenReason, /single complete section "preset:locked"/);
+  // 0.2.3's direct evidence travels in the snapshot too.
+  assert.deepEqual(snapshot.payload.completeSections, ['preset:locked']);
+  assert.equal(snapshot.payload.multipleComplete, false);
   assert.equal(snapshot.payload.rendered, 'LOCKED');
   assert.equal(snapshot.payload.effective.sections.every((section) => section.overridable === false), true);
   const mine = snapshot.payload.effective.sections.find((section) => section.name === CUSTOM_SECTION_NAME);
   assert.deepEqual([mine.applied, mine.action, mine.overrideLayer], [false, 'replace', 'user']);
   assert.match(mine.reason, /removed from the assembled result/);
-  // The registered view is unaffected too: the keeper changed neither `base` nor
-  // the recorded downstream sections (they are captured before it runs).
   assert.equal(snapshot.payload.base.sections.at(-1).name, CUSTOM_SECTION_NAME);
 });
 
-test('integration R8: a hand-edited hide removes the section, and the keeper does nothing and does not throw', suite, async () => {
+test('integration R8: a hand-edited hide clears the text (0.2.3 retraction) and never throws', suite, async () => {
   const { renderPrompt } = await import(SYSTEM_PROMPT_URL);
-  // `hide` is the escape hatch's action: no route can write it any more, and a
-  // user who hand-edits it gets a scope with no reserved section at all.
+  // `hide` is the escape hatch's action: no route can write it any more. In
+  // 0.2.3 it clears the body instead of removing the source, because omission
+  // does not retract already-committed instructions.
   writeUserConfigFile([{ name: CUSTOM_SECTION_NAME, action: 'hide' }]);
   const baseline = await boot(CUSTOM);
-  appendCompanion(baseline.ctx);
-  const baselinePrompt = renderPrompt(await baseline.service.assemble());
+  const mounted = await mountRealPlugin(CUSTOM);
 
-  const sink = {};
-  const mounted = await mountRealPlugin(CUSTOM, {
-    beforePlugin: async (ctx) => appendCompanion(ctx, sink),
-  });
-  const seen = [];
-  observeOutermost(mounted.ctx, seen);
-
-  // `await` is the assertion that it did not throw: an exception on the assembly
-  // path would reject here.
+  // `await` is the assertion that it did not throw.
   const assembly = await mounted.service.assemble();
-  assert.equal(names(assembly).includes(CUSTOM_SECTION_NAME), false, 'the hide took effect');
-  // The observer is OUTSIDE the keeper, so it holds the reference the keeper
-  // returned: "nothing to move" means the downstream value, untouched. On DSH
-  // 0.2.2+ `assemble()` returns a new object (the Host merges provider-owned
-  // `tools` after the waterfall); the exact equality pins that as the only add.
-  assert.equal(seen[0], sink.appended, 'nothing to move: the downstream value comes back by identity');
-  assert.deepEqual(assembly, { ...sink.appended, tools: [] }, 'and the Host adds only the provider-owned tools');
-  assert.equal(assembly.sections.at(-1).name, 'dsh-expression:companion');
-  assert.equal(renderPrompt(assembly), baselinePrompt, 'and the bytes are the no-plugin bytes');
+  const hidden = assembly.sections.find((section) => section.name === CUSTOM_SECTION_NAME);
+  assert.ok(hidden, 'the source is still present');
+  assert.equal(hidden.text, '', 'with an empty body — the only retraction the service understands');
+  assert.equal(renderPrompt(assembly), renderPrompt(await baseline.service.assemble()), 'and it contributes zero bytes');
 
-  // The snapshot still reports the hide, and does not treat it as an anomaly.
   const snapshot = await mounted.call({ url: '/prompt-setting/snapshot' });
   assert.equal(snapshot.status, 200);
   assert.equal(snapshot.payload.frozen, false);
-  const hidden = snapshot.payload.effective.sections.find((section) => section.name === CUSTOM_SECTION_NAME);
-  assert.deepEqual([hidden.applied, hidden.index, hidden.origin], [true, null, 'registered']);
+  const entry = snapshot.payload.effective.sections.find((section) => section.name === CUSTOM_SECTION_NAME);
+  assert.deepEqual([entry.applied, entry.origin], [true, 'registered']);
+  assert.equal(entry.text, '');
+  assert.equal(typeof entry.index, 'number', 'the section keeps its slot; a hide is not a removal');
 });
 
-test('integration R8: disposing the mount removes the keeper with the section it guards', suite, async () => {
+test('integration R8: disposing the mount removes the section and leaves no listener behind', suite, async () => {
   const { Context } = await import(CORDIS_URL);
   const { default: SystemPrompt } = await import(SYSTEM_PROMPT_URL);
   const { customSection } = await import('../core/custom.js');
   const plugin = await import('../index.js');
 
   const ctx = new Context();
+  ctx.provide('sessionProjections', stubSessionProjections());
   await ctx.plugin(SystemPrompt);
   await ctx.plugin({
     name: 'host-stub',
     apply(c) {
       c.provide('webServer', { register: () => () => {} });
-      c.provide('connection', { requestRejection: () => undefined });
+      c.provide('connection', { admit: () => ({ peer: { id: 'test-peer' } }) });
     },
   });
-  // The other plugin, registered first: outer to the override listener, and it
-  // must end up inner to the keeper once the plugin mounts.
   appendCompanion(ctx);
   const service = ctx.get('systemPrompt', false);
-  // The user's text reaches the section through the layer file, read at mount.
   writeUserConfigFile([{ name: CUSTOM_SECTION_NAME, action: 'replace', text: 'MINE' }]);
 
   const fiber = ctx.plugin({ name: 'dsh-prompt-setting', inject: plugin.inject, apply: plugin.apply });
   await fiber;
 
   const mounted = await service.assemble();
-  assert.equal(mounted.sections.at(-1).name, CUSTOM_SECTION_NAME, 'mounted: the keeper moved it past the appender');
-  assert.equal(mounted.sections.at(-1).text, 'MINE');
+  assert.equal(mounted.sections.find((section) => section.name === CUSTOM_SECTION_NAME).text, 'MINE');
+  assert.equal(names(mounted).at(-1), 'dsh-expression:companion', 'the larger order is last, no keeper involved');
 
   await fiber.dispose();
   const after = await service.assemble();
@@ -1230,8 +1176,8 @@ test('integration R8: disposing the mount removes the keeper with the section it
   assert.equal(after.sections.at(-1).name, 'dsh-expression:companion');
 
   // The strongest half of "no residual listener": register the reserved section
-  // again BY HAND, with text. If the keeper had survived the dispose it would
-  // move it past the appender; the appender must stay last.
+  // again BY HAND, with text. Order decides (1e6 < 2e6), so the appender stays
+  // last; a survived keeper could only have moved something, which is gone.
   await ctx.plugin({
     name: 'hand-registered',
     inject: ['systemPrompt'],
@@ -1240,8 +1186,6 @@ test('integration R8: disposing the mount removes the keeper with the section it
     },
   });
   const reregistered = await service.assemble();
-  // No `CUSTOM` fixtures on this manual mount: the shipped sections, ours, and
-  // the appender's, in that order.
   assert.deepEqual(names(reregistered), [
     'harness:identity',
     'deployment:persona-prefix',
@@ -1249,8 +1193,7 @@ test('integration R8: disposing the mount removes the keeper with the section it
     CUSTOM_SECTION_NAME,
     'dsh-expression:companion',
   ]);
-  assert.equal(reregistered.sections.at(-1).name, 'dsh-expression:companion', 'nothing moved it: the keeper is gone');
-  assert.equal(reregistered.sections.at(-2).name, CUSTOM_SECTION_NAME);
+  assert.equal(reregistered.sections.at(-1).name, 'dsh-expression:companion');
 });
 
 // ---------------------------------------------------------------------------
@@ -1455,7 +1398,9 @@ test('integration g-026 rev15: the plugin expansion is byte-identical to the rea
         // The resolvable subset: the shipped renderer renders this text, and the
         // plugin's own expansion must produce its bytes exactly.
         assert.equal(
-          ours,
+          ours.trim(),
+          // 0.2.3 trims each section before rendering; the plugin's expansion is
+          // compared after the same trim so the claim stays "same bytes".
           renderPrompt({ sections: [{ name: 'control', text }], variables }),
           JSON.stringify(text),
         );

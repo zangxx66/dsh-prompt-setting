@@ -233,7 +233,7 @@
   "assemblyChangeNotRead": "本次 assembly 未读到变更后的插件段文本。",
   "assemblyDeliveryWaiting": "尚未观测到本步的 system/message 事件。",
   "assemblyDeliveryDelivered": "已进入本次请求的 messages（{op}）。",
-  "assemblyDeliveryUnconfirmed": "未观测到本步的 system/message 事件，未确认已进入本次请求（可能被去重跳过）。",
+  "assemblyDeliveryUnconfirmed": "本步已提交的文本与本段不一致，未确认已进入本次请求。",
   "assemblyOpAppend": "新增 system/message",
   "assemblyOpReplace": "改写 head system/message",
   "assemblyTextMatchedYes": "送达文本包含该 Prompt 全文",
@@ -599,5 +599,18 @@
   "barWorkspaceLabel": "工作区",
   "barCoverageShort": "覆盖 {total} · 未生效 {ineffective}",
   "composerBarSettingTitle": "状态栏",
-  "composerBarSettingNote": "显示在会话输入框上方的只读信息条。关闭后不再显示，也不会读取任何装配数据（只改本地偏好，不写宿主配置）。"
+  "composerBarSettingNote": "显示在会话输入框上方的只读信息条。关闭后不再显示，也不会读取任何装配数据（只改本地偏好，不写宿主配置）。",
+  "inspEffective": "本次装配（effective）",
+  "inspCommitted": "已提交（committed）",
+  "inspContexts": "运行时上下文（contexts）",
+  "inspMessages": "累计 system/message",
+  "inspNoCommitted": "还没有已提交的系统指令",
+  "inspNoContexts": "没有运行时上下文",
+  "inspMessageMeta": "#{seq} · turn {turn} · step {step} · {op}",
+  "inspMessageSections": "{n} 条来源",
+  "inspSectionRetired": "已退役",
+  "inspNotice": "通知",
+  "inspNoMessages": "还没有 system/message",
+  "inspOrder": "order {order}",
+  "assemblyDeliveryBasisCommitted": "已提交文本与本段一致（本步无变化，未重发）"
 }

@@ -175,7 +175,7 @@ function mountContext(options = {}) {
     };
   }
   const ctx = {
-    connection: { requestRejection: () => undefined },
+    connection: { admit: () => ({ peer: { id: 'test-peer' } }) },
     webServer,
     systemPrompt,
     get() {
@@ -322,28 +322,28 @@ test('boot: the tested range is the manifest range, and every verdict is silent 
   );
   assert.equal(packageJson.peerDependenciesMeta?.['@deepseek-ai/dsh']?.optional, true, 'the peer is optional');
 
-  // The range itself (g-085): `0.2.1-0` is the lower bound, `<0.3.0-0` is the
-  // upper bound — the whole 0.2.1 tuple and every later 0.2.x patch are in, the
-  // 0.1.x / 0.2.0 lines and the whole 0.3.0 line are out. This restores an
+  // The range itself: `0.2.3-0` is the lower bound, `<0.3.0-0` is the upper
+  // bound — the whole 0.2.3 tuple and every later 0.2.x patch are in, the
+  // 0.1.x / 0.2.0 / 0.2.1 / 0.2.2 lines and the whole 0.3.0 line are out. This restores an
   // upper bound (g-083 had dropped it): a new minor may be breaking in 0.x, so
   // the 0.3 line has to be re-declared before it is admitted.
   assert.equal(satisfiesRange('0.1.7-rc.2', RANGE), false, 'the old lower bound is out');
   assert.equal(satisfiesRange('0.1.7', RANGE), false, 'and its release with it');
   assert.equal(satisfiesRange('0.1.8', RANGE), false, 'no 0.1.x release is supported any more');
-  assert.equal(satisfiesRange('0.2.0-0', RANGE), false, 'the whole 0.2.0 line is out, floor included');
-  assert.equal(satisfiesRange('0.2.0-alpha', RANGE), false);
-  assert.equal(satisfiesRange('0.2.0-rc.2', RANGE), false);
-  assert.equal(satisfiesRange('0.2.0', RANGE), false);
-  assert.equal(satisfiesRange('0.2.1-0', RANGE), true, 'the smallest 0.2.1 prerelease is the floor');
+  assert.equal(satisfiesRange('0.2.2-0', RANGE), false, '0.2.2 is out: the 0.3.0 line starts at 0.2.3');
+  assert.equal(satisfiesRange('0.2.2-alpha', RANGE), false);
+  assert.equal(satisfiesRange('0.2.2-rc.2', RANGE), false);
+  assert.equal(satisfiesRange('0.2.2', RANGE), false);
+  assert.equal(satisfiesRange('0.2.3-0', RANGE), true, 'the smallest 0.2.3 prerelease is the floor');
   assert.equal(
-    satisfiesRange('0.2.1-alpha.2', RANGE),
+    satisfiesRange('0.2.3-alpha.2', RANGE),
     true,
-    '§124: the DSH the plugin was upgraded for is still in range',
+    'the DSH the 0.3.0 line adapts to is in range',
   );
-  assert.equal(satisfiesRange('0.2.1-1', RANGE), true, 'later 0.2.1 prereleases are in too');
-  assert.equal(satisfiesRange('0.2.1', RANGE), true, 'the 0.2.1 release is in range');
-  assert.equal(satisfiesRange('0.2.2-0', RANGE), true, 'the next 0.2.x tuple is in, floor included');
-  assert.equal(satisfiesRange('0.2.2', RANGE), true, 'a 0.2.x patch release is in range');
+  assert.equal(satisfiesRange('0.2.3-1', RANGE), true, 'later 0.2.3 prereleases are in too');
+  assert.equal(satisfiesRange('0.2.3', RANGE), true, 'the 0.2.3 release is in range');
+  assert.equal(satisfiesRange('0.2.4-0', RANGE), true, 'the next 0.2.x tuple is in, floor included');
+  assert.equal(satisfiesRange('0.2.4', RANGE), true, 'a 0.2.x patch release is in range');
   assert.equal(satisfiesRange('0.2.9', RANGE), true, 'every later 0.2.x patch is in range');
   assert.equal(satisfiesRange('0.3.0-0', RANGE), false, 'the upper bound excludes the 0.3.0 floor itself');
   assert.equal(satisfiesRange('0.3.0-alpha.1', RANGE), false, 'and every 0.3.0 prerelease');
@@ -353,13 +353,13 @@ test('boot: the tested range is the manifest range, and every verdict is silent 
 
   // Shape assertion (g-085): exactly two comparators, lower then upper, and no
   // `||` bridge. The behaviour above would also be green for a reordered or
-  // extra branch, so pin the shape: the `-0` floor admits the 0.2.1
+  // extra branch, so pin the shape: the `-0` floor admits the 0.2.3
   // prereleases, `<0.3.0-0` excludes the whole 0.3.0 line under both this
   // parser and strict `node-semver`.
   const comparators = RANGE.split('||').flatMap((alternative) => alternative.trim().split(/\s+/));
   assert.deepEqual(
     comparators,
-    ['>=0.2.1-0', '<0.3.0-0'],
+    ['>=0.2.3-0', '<0.3.0-0'],
     `"${RANGE}" must be exactly the two comparators of the declared interval`,
   );
   assert.equal(RANGE.includes('||'), false, 'no legacy branches remain');
@@ -392,7 +392,7 @@ test('boot: in range prints nothing; out of range and undetected each print exac
   const lines = [];
   const log = (message) => lines.push(String(message));
 
-  const ok = reportBootCompatibility({ detect: () => ({ version: '0.2.1-0' }), log });
+  const ok = reportBootCompatibility({ detect: () => ({ version: '0.2.3-0' }), log });
   assert.equal(ok.level, 'ok');
   assert.equal(ok.message, null);
   assert.deepEqual(lines, [], 'in range must be completely silent (no boot noise)');
@@ -400,16 +400,16 @@ test('boot: in range prints nothing; out of range and undetected each print exac
   // §124, end to end: the `0.2.1` line takes the *silent* path too — this is the
   // DSH the plugin was upgraded for. Before §124 every boot on it warned, and
   // worse, the platform gate dropped the whole bundle before this code ever ran.
-  const updated = reportBootCompatibility({ detect: () => ({ version: '0.2.1-alpha.2' }), log });
-  assert.equal(updated.level, 'ok', '0.2.1-alpha.2 is in range');
+  const updated = reportBootCompatibility({ detect: () => ({ version: '0.2.3-alpha.2' }), log });
+  assert.equal(updated.level, 'ok', '0.2.3-alpha.2 is in range');
   assert.equal(updated.message, null);
   assert.deepEqual(lines, [], 'and it is silent as well');
 
-  const out = reportBootCompatibility({ detect: () => ({ version: '0.2.0-0' }), log });
+  const out = reportBootCompatibility({ detect: () => ({ version: '0.2.2-0' }), log });
   assert.equal(out.level, 'out-of-range');
   assert.equal(lines.length, 1, 'exactly one line');
   assert.equal(lines[0].includes('\n'), false, 'and it is one line, not a report');
-  for (const expected of [PLUGIN_NAME, PLUGIN_VERSION, '0.2.0-0', RANGE, 'DSH 启动与其余功能不受影响', RESCUE_HINT]) {
+  for (const expected of [PLUGIN_NAME, PLUGIN_VERSION, '0.2.2-0', RANGE, 'DSH 启动与其余功能不受影响', RESCUE_HINT]) {
     assert.ok(lines[0].includes(expected), `the warning names ${expected}`);
   }
 
@@ -439,7 +439,7 @@ test('boot: a probe that throws, and a logger that throws, still cannot break th
 
   // A logger that throws is not a reason to take the harness down with us.
   assert.doesNotThrow(() => reportBootCompatibility({
-    detect: () => ({ version: '0.2.0-0' }),
+    detect: () => ({ version: '0.2.2-0' }),
     log: () => {
       throw new Error('logger broken');
     },
@@ -454,9 +454,9 @@ test('boot: the version probe reads a real install and says why when it cannot',
   const root = tempDir('dsh-probe-install-');
   const anchor = [anchorFor(root)];
   try {
-    const manifest = writeFakeInstall(root, JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.2.1-0' }));
+    const manifest = writeFakeInstall(root, JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.2.3-0' }));
     const inRange = detectDshVersion({ anchors: anchor });
-    assert.equal(inRange.version, '0.2.1-0');
+    assert.equal(inRange.version, '0.2.3-0');
     // `createRequire` answers with the real path (`/private/var/...` on macOS).
     assert.equal(realpathSync(inRange.source), realpathSync(manifest), 'the source names the manifest it read');
     assert.equal(inRange.reason, null);
@@ -465,11 +465,11 @@ test('boot: the version probe reads a real install and says why when it cannot',
       'ok',
     );
 
-    // A different installed version is a verdict, not an error. `0.2.0-0` is
-    // below the g-085 lower bound; `0.3.0-0` is at/above its upper bound.
-    writeFakeInstall(root, JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.2.0-0' }));
+    // A different installed version is a verdict, not an error. `0.2.2-0` is
+    // below the 0.3.0 line's lower bound; `0.3.0-0` is at/above its upper bound.
+    writeFakeInstall(root, JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.2.2-0' }));
     const outOfRange = detectDshVersion({ anchors: anchor });
-    assert.equal(outOfRange.version, '0.2.0-0');
+    assert.equal(outOfRange.version, '0.2.2-0');
     const verdict = compatibilityVerdict({
       pluginName: PLUGIN_NAME,
       pluginVersion: PLUGIN_VERSION,
@@ -477,7 +477,7 @@ test('boot: the version probe reads a real install and says why when it cannot',
       detection: outOfRange,
     });
     assert.equal(verdict.level, 'out-of-range');
-    assert.ok(verdict.message.includes('0.2.0-0'));
+    assert.ok(verdict.message.includes('0.2.2-0'));
 
     writeFakeInstall(root, JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.3.0-0' }));
     const aboveRange = compatibilityVerdict({
@@ -521,13 +521,13 @@ test('boot: the one-line texts are built from the shared contract, not copied', 
   const message = mountFailureMessage({
     pluginName: PLUGIN_NAME,
     pluginVersion: PLUGIN_VERSION,
-    dshVersion: '0.2.1-0',
+    dshVersion: '0.2.3-alpha.2',
     cause: 'ctx.webServer.register is not a function',
     disposed: 2,
     disposeFailures: 0,
   });
   assert.equal(message.includes('\n'), false);
-  for (const expected of [PLUGIN_NAME, PLUGIN_VERSION, '0.2.1-0', '挂载失败', '本插件已停用', '已撤销 2 项', RESCUE_HINT]) {
+  for (const expected of [PLUGIN_NAME, PLUGIN_VERSION, '0.2.3-alpha.2', '挂载失败', '本插件已停用', '已撤销 2 项', RESCUE_HINT]) {
     assert.ok(message.includes(expected), `the mount failure line names ${expected}`);
   }
   const partial = mountFailureMessage({
@@ -613,9 +613,9 @@ test('boot: a host with no systemPrompt.section is one readable line and nothing
   assert.equal(run.thrown, null, 'apply must never throw outward');
   assert.equal(harness.logs.length, 1, 'exactly one readable line');
   assert.equal(run.lines.length, 1, 'and exactly one on the terminal too');
-  // g-062 added three observation listeners (agent/pre-step, session/event,
-  // session/disposed), so the rollback now unwinds six effects.
-  for (const expected of [PLUGIN_NAME, '挂载失败', '本插件已停用', '已撤销 6 项已注册 effect']) {
+  // The mount registers five effects (route, four listeners) plus the section;
+  // the removed g-017 keeper is no longer one of them.
+  for (const expected of [PLUGIN_NAME, '挂载失败', '本插件已停用', '已撤销 5 项已注册 effect']) {
     assert.ok(harness.logs[0].includes(expected), `the line names ${expected}: ${harness.logs[0]}`);
   }
   assert.ok(harness.logs[0].includes('section'), 'and the first cause names the missing method');
@@ -632,7 +632,7 @@ test('boot: a section registration that throws is reported and rolls the mount b
   assert.ok(harness.logs[0].includes('already registered'), 'the host\'s own message is the first cause');
   assert.equal(harness.live.size, 0);
   assert.equal(harness.listeners.length, 0);
-  assert.equal(harness.disposedCount(), 6, 'every earlier effect was undone — the route and all five listeners');
+  assert.equal(harness.disposedCount(), 5, 'every earlier effect was undone — the route and all four listeners');
   assert.equal(harness.sectionsDisposedCount(), 0, 'and nothing of the section\'s is left to undo');
 });
 
