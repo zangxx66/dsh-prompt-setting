@@ -19066,6 +19066,40 @@ function inspectorSummary(tree) {
   return found[0];
 }
 
+/** The four tab buttons, in tablist order (g-101). */
+function inspectorTabNodes(tree) {
+  return collect(tree, (node) => node.props && node.props['data-inspector-tab'] !== undefined);
+}
+
+/** The one tabpanel the panel mounted — the inactive views are not rendered at all (g-101). */
+function inspectorTabPanelNode(tree) {
+  const found = collect(tree, (node) => node.props && node.props['data-inspector-tabpanel'] !== undefined);
+  assert.equal(found.length, 1, 'exactly one tabpanel is mounted');
+  return found[0];
+}
+
+/** Click one tab, then re-render — `draw` never re-runs the read effects (g-101). */
+function clickInspectorTab(panel, tab) {
+  const node = inspectorTabNodes(panel.draw()).find((candidate) => candidate.props['data-inspector-tab'] === tab);
+  assert.notEqual(node, undefined, `tab ${tab} exists`);
+  node.props.onClick();
+  return panel.draw();
+}
+
+/** Press one key on a tab, then re-render (g-101). */
+function pressInspectorTab(panel, tab, key) {
+  const node = inspectorTabNodes(panel.draw()).find((candidate) => candidate.props['data-inspector-tab'] === tab);
+  assert.notEqual(node, undefined, `tab ${tab} exists`);
+  let prevented = 0;
+  node.props.onKeyDown({ key, preventDefault: () => { prevented += 1; } });
+  return { tree: panel.draw(), prevented };
+}
+
+/** `fmt` 替换 `{n}` 的最小期望实现（不借用被测实现）。 */
+function fmtExpected(template, n) {
+  return String(template).replace('{n}', String(n));
+}
+
 test('client: the inspector is registered in conversation.input.left at order 10, and its panel in the overlay list (g-097)', () => {
   const page = makePage({ primitives: 'throw', responses: defaultResponses() });
   const button = makeInspectorButton(page);
@@ -19560,20 +19594,29 @@ test('client: the cumulative system/message view keeps every source, text and no
 test('client: the panel draws effective, committed, contexts and the system/message list (g-100)', async () => {
   const page = makePage({ primitives: 'throw', responses: defaultResponses() });
   page.loaded.module.__internals.promptInspector.open({ sessionId: 's1' });
-  const tree = await makeInspectorPanel(page).flush();
+  const panelEntry = makeInspectorPanel(page);
+  let tree = await panelEntry.flush();
   const panel = inspectorPanelNode(tree);
-  // The effective view is unchanged and stays the first list.
+  // The effective view is unchanged and stays the first list (the default tab).
   assert.equal(panel.props['data-inspector-total-sections'], '5');
   assert.equal(panel.props['data-inspector-total-committed'], '2');
   assert.equal(panel.props['data-inspector-total-contexts'], '1');
   assert.equal(panel.props['data-inspector-total-messages'], '1');
+  assert.notEqual(
+    collect(tree, (node) => node.props && node.props['data-inspector-block'] === 'sections')[0],
+    undefined,
+    'the default tab is still the effective view',
+  );
+  tree = clickInspectorTab(panelEntry, 'committed');
   const committed = collect(tree, (node) => node.props && node.props['data-inspector-block'] === 'committed')[0];
   assert.equal(committed.props['data-committed-count'], '2');
   const committedRows = collect(committed, (node) => node.props && node.props['data-committed-section'] !== undefined);
   assert.deepEqual(committedRows.map((row) => row.props['data-committed-section']), ['harness:identity', 'project:alpha']);
   assert.deepEqual(committedRows.map((row) => row.props['data-committed-order']), ['-1000', '1000']);
+  tree = clickInspectorTab(panelEntry, 'contexts');
   const contextRows = collect(tree, (node) => node.props && node.props['data-context-section'] !== undefined);
   assert.deepEqual(contextRows.map((row) => row.props['data-context-section']), ['runtime:model']);
+  tree = clickInspectorTab(panelEntry, 'messages');
   const messages = collect(tree, (node) => node.props && node.props['data-committed-message'] !== undefined);
   assert.equal(messages.length, 1);
   assert.equal(messages[0].props['data-committed-message'], '7');
@@ -19606,7 +19649,9 @@ test('client: an unavailable committed view prints its reason instead of an empt
   // Render through the real read path so the panel's branch is exercised.
   page.router.set(PATHS.snapshot, { payload });
   inspector.open({ sessionId: 's1' });
-  const tree = await makeInspectorPanel(page).flush();
+  const panelEntry = makeInspectorPanel(page);
+  await panelEntry.flush();
+  const tree = clickInspectorTab(panelEntry, 'committed');
   const block = collect(tree, (node) => node.props && node.props['data-inspector-block'] === 'committed')[0];
   assert.equal(block.props['data-committed-available'], 'false');
   assert.equal(block.props['data-committed-unavailable'], 'true');
@@ -19626,9 +19671,190 @@ test('client: an unavailable committed view prints its reason instead of an empt
     }),
   });
   inspector.open({ sessionId: 's1' });
-  const emptyTree = await makeInspectorPanel(page).flush();
+  // A fresh open starts on 分段 again; the committed view is one click away.
+  const emptyEntry = makeInspectorPanel(page);
+  await emptyEntry.flush();
+  const emptyTree = clickInspectorTab(emptyEntry, 'committed');
   const emptyBlock = collect(emptyTree, (node) => node.props && node.props['data-inspector-block'] === 'committed')[0];
   assert.equal(emptyBlock.props['data-committed-unavailable'], 'false');
   const empty = collect(emptyTree, (node) => node.props && node.props['data-inspector-empty'] === 'committed')[0];
   assert.notEqual(empty, undefined, 'the successful-but-empty state keeps its own empty copy');
 });
+
+// #region g-101: the inspector body is four tabs + a standing conclusion block
+
+test('client: the inspector body is four tabs, only the active one is mounted, and the default is 分段 (g-101)', async () => {
+  const page = makePage({ primitives: 'throw', responses: defaultResponses() });
+  page.loaded.module.__internals.promptInspector.open({ sessionId: 's1' });
+  const tree = await makeInspectorPanel(page).flush();
+  const panel = inspectorPanelNode(tree);
+  const tabs = inspectorTabNodes(tree);
+  assert.deepEqual(
+    tabs.map((node) => node.props['data-inspector-tab']),
+    ['sections', 'committed', 'contexts', 'messages'],
+    '四个 tab，按固定顺序',
+  );
+  // 标签复用既有 locale 键：不带计数、不新增词条。
+  assert.deepEqual(
+    tabs.map((node) => node.props.children),
+    [page.zh.viewSections, page.zh.inspCommitted, page.zh.inspContexts, page.zh.inspMessages],
+  );
+  assert.equal(collect(tree, (node) => node.props && node.props['data-inspector-tablist'] !== undefined).length, 1);
+  const tablist = collect(tree, (node) => node.props && node.props['data-inspector-tablist'] !== undefined)[0];
+  assert.equal(tablist.props.role, 'tablist');
+  for (const [position, tab] of tabs.entries()) {
+    const name = tab.props['data-inspector-tab'];
+    assert.equal(tab.props.role, 'tab', `${name} 是 tab`);
+    assert.equal(tab.props.id, `prompt-setting-prompt-inspector-tab-${name}`);
+    assert.equal(tab.props['aria-controls'], `prompt-setting-prompt-inspector-tabpanel-${name}`);
+    assert.equal(tab.props['aria-selected'], position === 0 ? 'true' : 'false', `${name} 的 aria-selected`);
+    assert.equal(tab.props['data-inspector-tab-active'], position === 0 ? 'true' : 'false', `${name} 的激活标记`);
+    assert.equal(tab.props.tabIndex, position === 0 ? 0 : -1, 'roving tabindex');
+  }
+  const tabPanel = inspectorTabPanelNode(tree);
+  assert.equal(tabPanel.props.role, 'tabpanel');
+  assert.equal(tabPanel.props.id, 'prompt-setting-prompt-inspector-tabpanel-sections');
+  assert.equal(tabPanel.props['aria-labelledby'], 'prompt-setting-prompt-inspector-tab-sections');
+  assert.equal(tabPanel.props['data-inspector-tabpanel'], 'sections');
+  // 同一时间只挂载一个 panel：其余三块不在树里。
+  assert.equal(collect(tree, (node) => node.props && node.props['data-inspector-block'] === 'sections').length, 1);
+  for (const block of ['committed', 'contexts', 'messages']) {
+    assert.equal(
+      collect(tree, (node) => node.props && node.props['data-inspector-block'] === block).length,
+      0,
+      `非激活 tab 的 ${block} 块不渲染`,
+    );
+  }
+  // 结论块常驻、位于 tabpanel 之外，layers/assembly 两个既有 block 值都在。
+  const conclusion = collect(tree, (node) => node.props && node.props['data-inspector-conclusion'] !== undefined)[0];
+  assert.notEqual(conclusion, undefined, '结论块常驻');
+  assert.equal(collect(tabPanel, (node) => node.props && node.props['data-inspector-block'] === 'layers').length, 0);
+  assert.equal(collect(conclusion, (node) => node.props && node.props['data-inspector-block'] === 'layers').length, 1);
+  assert.equal(collect(conclusion, (node) => node.props && node.props['data-inspector-block'] === 'assembly').length, 1);
+  assert.equal(collect(conclusion, (node) => node.props && node.props['data-inspector-time'] !== undefined).length, 1);
+  // 面板根的总数仍反映全部数据；顶部 summary 保持原样（计数只在顶部与 data-*）。
+  assert.equal(panel.props['data-inspector-total-sections'], '5');
+  assert.equal(panel.props['data-inspector-total-chars'], '58');
+  assert.equal(panel.props['data-inspector-total-committed'], '2');
+  assert.equal(panel.props['data-inspector-total-contexts'], '1');
+  assert.equal(panel.props['data-inspector-total-messages'], '1');
+  assert.equal(
+    inspectorSummary(tree).props.children,
+    `${page.zh.viewSections}${page.zh.assemblyLayerSep}5 · ${fmtExpected(page.zh.colChars, '58')}`,
+  );
+  // 标签文本里不得出现计数（「5」「2」等）。
+  for (const tab of tabs) assert.doesNotMatch(String(tab.props.children), /\b\d+\b/);
+});
+
+test('client: clicking a tab switches the view without a new read, and the conclusion stays (g-101)', async () => {
+  const page = makePage({ primitives: 'throw', responses: defaultResponses() });
+  const inspector = page.loaded.module.__internals.promptInspector;
+  inspector.open({ sessionId: 's1' });
+  const entry = makeInspectorPanel(page);
+  const tree = await entry.flush();
+  const readsAfterOpen = page.router.calls.length;
+  assert.equal(readsAfterOpen, 3, '打开时三个 GET');
+  assert.equal(inspectorTabPanelNode(tree).props['data-inspector-tabpanel'], 'sections');
+  let next = clickInspectorTab(entry, 'committed');
+  assert.deepEqual(
+    collect(next, (node) => node.props && node.props['data-inspector-tab-active'] === 'true')
+      .map((node) => node.props['data-inspector-tab']),
+    ['committed'],
+    '唯一激活项',
+  );
+  assert.equal(inspectorTabPanelNode(next).props['data-inspector-tabpanel'], 'committed');
+  assert.equal(collect(next, (node) => node.props && node.props['data-inspector-block'] === 'committed').length, 1);
+  assert.equal(collect(next, (node) => node.props && node.props['data-inspector-block'] === 'sections').length, 0, '内容隔离');
+  const conclusion = collect(next, (node) => node.props && node.props['data-inspector-conclusion'] !== undefined)[0];
+  assert.notEqual(conclusion, undefined, '切换后结论块仍在');
+  assert.equal(collect(conclusion, (node) => node.props && node.props['data-inspector-block'] === 'layers').length, 1);
+  assert.equal(collect(conclusion, (node) => node.props && node.props['data-inspector-block'] === 'assembly').length, 1);
+  // 依次切过其余三个 tab，再回到分段：每次只有一个 panel。
+  for (const tab of ['contexts', 'messages', 'sections']) {
+    next = clickInspectorTab(entry, tab);
+    assert.equal(inspectorTabPanelNode(next).props['data-inspector-tabpanel'], tab);
+    assert.equal(
+      collect(next, (node) => node.props && node.props['data-inspector-tab-active'] === 'true').length,
+      1,
+    );
+    assert.equal(
+      collect(next, (node) => node.props && node.props['data-inspector-block'] === tab).length,
+      1,
+      `${tab} 的既有 block 值保留`,
+    );
+  }
+  assert.equal(page.router.calls.length, readsAfterOpen, '切换 tab 不新增请求');
+  // 选中不持久化：重新打开回到分段。
+  inspector.close();
+  inspector.open({ sessionId: 's1' });
+  const reopened = makeInspectorPanel(page);
+  const reopenedTree = await reopened.flush();
+  assert.deepEqual(
+    collect(reopenedTree, (node) => node.props && node.props['data-inspector-tab-active'] === 'true')
+      .map((node) => node.props['data-inspector-tab']),
+    ['sections'],
+    '每次打开默认「分段」',
+  );
+});
+
+test('client: ArrowLeft/ArrowRight/Home/End move between tabs (with wrap) and swallow the key (g-101)', async () => {
+  const page = makePage({ primitives: 'throw', responses: defaultResponses() });
+  page.loaded.module.__internals.promptInspector.open({ sessionId: 's1' });
+  const entry = makeInspectorPanel(page);
+  await entry.flush();
+  const readsAfterOpen = page.router.calls.length;
+  const activeOf = (tree) =>
+    collect(tree, (node) => node.props && node.props['data-inspector-tab-active'] === 'true')
+      .map((node) => node.props['data-inspector-tab']);
+  let result = pressInspectorTab(entry, 'sections', 'ArrowRight');
+  assert.equal(result.prevented, 1, '方向键被接管');
+  assert.deepEqual(activeOf(result.tree), ['committed']);
+  assert.equal(inspectorTabPanelNode(result.tree).props['data-inspector-tabpanel'], 'committed');
+  result = pressInspectorTab(entry, 'committed', 'End');
+  assert.deepEqual(activeOf(result.tree), ['messages']);
+  result = pressInspectorTab(entry, 'messages', 'ArrowRight');
+  assert.deepEqual(activeOf(result.tree), ['sections'], '→ 从末项回到首项');
+  result = pressInspectorTab(entry, 'sections', 'ArrowLeft');
+  assert.deepEqual(activeOf(result.tree), ['messages'], '← 从首项回到末项');
+  result = pressInspectorTab(entry, 'messages', 'Home');
+  assert.deepEqual(activeOf(result.tree), ['sections']);
+  result = pressInspectorTab(entry, 'sections', 'End');
+  assert.deepEqual(activeOf(result.tree), ['messages']);
+  // 不认识的键不切换、也不 preventDefault。
+  result = pressInspectorTab(entry, 'messages', 'a');
+  assert.deepEqual(activeOf(result.tree), ['messages']);
+  assert.equal(result.prevented, 0);
+  assert.equal(page.router.calls.length, readsAfterOpen, '键盘切换不新增请求');
+});
+
+test('client: each tab keeps its own empty state, and the totals never reset (g-101)', async () => {
+  const page = makePage({ primitives: 'throw', responses: defaultResponses() });
+  const payload = snapshotFixture({
+    contexts: { sections: [] },
+    committed: { available: true, reason: null, sections: [], complete: false, needsRebuild: false, messages: [] },
+  });
+  page.router.set(PATHS.snapshot, { payload });
+  page.loaded.module.__internals.promptInspector.open({ sessionId: 's1' });
+  const entry = makeInspectorPanel(page);
+  let tree = await entry.flush();
+  // 分段视图不受其它视图为空的影响。
+  assert.equal(inspectorPanelNode(tree).props['data-inspector-total-sections'], '5');
+  tree = clickInspectorTab(entry, 'contexts');
+  const contextsEmpty = collect(tree, (node) => node.props && node.props['data-inspector-empty'] === 'contexts')[0];
+  assert.notEqual(contextsEmpty, undefined, '上下文 tab 的空态');
+  assert.equal(contextsEmpty.props.children, page.zh.inspNoContexts);
+  tree = clickInspectorTab(entry, 'messages');
+  const messagesEmpty = collect(tree, (node) => node.props && node.props['data-inspector-empty'] === 'messages')[0];
+  assert.notEqual(messagesEmpty, undefined, '消息 tab 的空态');
+  assert.equal(messagesEmpty.props.children, page.zh.inspNoMessages);
+  tree = clickInspectorTab(entry, 'committed');
+  const committedEmpty = collect(tree, (node) => node.props && node.props['data-inspector-empty'] === 'committed')[0];
+  assert.notEqual(committedEmpty, undefined, '已提交 tab 的成功空态');
+  const panel = inspectorPanelNode(tree);
+  assert.equal(panel.props['data-inspector-total-contexts'], '0');
+  assert.equal(panel.props['data-inspector-total-messages'], '0');
+  assert.equal(panel.props['data-inspector-total-committed'], '0');
+  assert.equal(panel.props['data-inspector-total-sections'], '5', '总数不因 tab 隐藏而清零');
+});
+
+// #endregion

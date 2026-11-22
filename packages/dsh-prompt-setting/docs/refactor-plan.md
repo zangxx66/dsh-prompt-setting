@@ -78,19 +78,19 @@
 | 11148–12037 | 890 | `PromptSettingSection`：actions / model / root 树 | 不可拆（页面 root） |
 | 12038–13194 | 1157 | `conversation.input.dock` 装配状态栏（g-086） | 可拆（独立段） |
 | 13195–14302 | 1108 | 状态栏动态刷新（g-089）：写广播 / 可见性 / 单飞与节流 | 可拆（独立段） |
-| 14303–15369 | 1067 | 提示词注入面板（g-097；0.3.0 增加 committed / contexts / system-message 视图） | 可拆（独立段） |
-| 15370–15983 | 614 | locale 生成段（`en`） | 生成物，见 §4.2 |
-| 15984–16597 | 614 | locale 生成段（`ja`） | 生成物，见 §4.2 |
-| 16598–17211 | 614 | locale 生成段（`es`） | 生成物，见 §4.2 |
-| 17212–17825 | 614 | locale 生成段（`fr`） | 生成物，见 §4.2 |
-| 17826–18439 | 614 | locale 生成段（`de`） | 生成物，见 §4.2 |
-| 18440–19053 | 614 | locale 生成段（`ru`） | 生成物，见 §4.2 |
-| 19054–19667 | 614 | locale 生成段（`pt`） | 生成物，见 §4.2 |
-| 19668–20354 | 687 | `renderFailureCard` / 原语错误边界 / `__internals` / `apply` / `degradedPlugin` / boot 返回 | 协议 |
+| 14303–15500 | 1198 | 提示词注入面板（g-097；0.3.0 增加 committed / contexts / system-message 视图；g-101 改为四 tab + 常驻结论块） | 可拆（独立段） |
+| 15501–16114 | 614 | locale 生成段（`en`） | 生成物，见 §4.2 |
+| 16115–16728 | 614 | locale 生成段（`ja`） | 生成物，见 §4.2 |
+| 16729–17342 | 614 | locale 生成段（`es`） | 生成物，见 §4.2 |
+| 17343–17956 | 614 | locale 生成段（`fr`） | 生成物，见 §4.2 |
+| 17957–18570 | 614 | locale 生成段（`de`） | 生成物，见 §4.2 |
+| 18571–19184 | 614 | locale 生成段（`ru`） | 生成物，见 §4.2 |
+| 19185–19798 | 614 | locale 生成段（`pt`） | 生成物，见 §4.2 |
+| 19799–20485 | 687 | `renderFailureCard` / 原语错误边界 / `__internals` / `apply` / `degradedPlugin` / boot 返回 | 协议 |
 
-**上表互不重叠、首尾连续，行数合计 = 20354**（0.3.0：locale 改为每段 1 语言、新增 3 个生成段并把 boot 顺延为 `26-boot.js`；面板增加 committed/contexts/system-message 三块后 `18` 段由 826 行增至 1067 行）。**每个区间都是一个连续的代码切片**——这正是 §5.1 段划分的依据（只重切、不移动）。
+**上表互不重叠、首尾连续，行数合计 = 20485**（0.3.0：locale 改为每段 1 语言、新增 3 个生成段并把 boot 顺延为 `26-boot.js`；面板增加 committed/contexts/system-message 三块后 `18` 段由 826 行增至 1067 行，g-101 的 tab 改造把它推到 1198 行、其后各段整体下移 131 行）。**每个区间都是一个连续的代码切片**——这正是 §5.1 段划分的依据（只重切、不移动）。
 
-**坐标口径**：本表使用**段真源坐标**（`client.js` 去掉 9 行生成头注；生成物行号 = 本表 + 9，文件实际 20363 行）。§5.1 段表、`docs/architecture-map.md` 与 `test/client-source.test.mjs` 的 `SEGMENTS` 同此口径。
+**坐标口径**：本表使用**段真源坐标**（`client.js` 去掉 9 行生成头注；生成物行号 = 本表 + 9，文件实际 20494 行）。§5.1 段表、`docs/architecture-map.md` 与 `test/client-source.test.mjs` 的 `SEGMENTS` 同此口径。
 
 ---
 
@@ -129,7 +129,7 @@
 
 - 主 factory 把跨 chunk 设施收在一个冻结面上：`const CHUNK_FACILITIES = Object.freeze({...})`（`client.js:7635`，区间 `8097–8186` = **90 行**），含 `h`/`token`/`UI`/`fmt`/`tabs`/`cardStyle`/`errorBanner`/`stampOf`/`layerLabel`/`diff*`/`scrimStyle` 等。
 - chunk 侧取用方式：`const shared = require('dsh-prompt-setting').__internals.shared;`（`client.history.js:36`，同一段解构 20+ 个设施名）。
-- 导出面：`client.js:19840–19843`（`__internals: { historyPanelHeight, workspaceRows, shared: CHUNK_FACILITIES, assemblyNotice: {...} }`）。
+- 导出面：`client.js:19971–19974`（`__internals: { historyPanelHeight, workspaceRows, shared: CHUNK_FACILITIES, assemblyNotice: {...} }`）。
 - 设计原则（代码注释明写）：**一份实例，不复制**——"a copy would be a second value that can drift away from the page it renders in"（`client.js:7627–7641`、`client.js:3492–3500`）。测试把这条原则固化成源码断言：chunk 里不得出现 `shared.` 之外的重复定义（`test/client.test.mjs:2479–2501`）。
 
 > 这条原则是**为什么共享设施不能复制到 chunk**，也是 g-061「收敛复用」那批改动净增 601 行的原因之一：收敛的每一步都要先在主入口造门面 + JSDoc。
@@ -375,17 +375,17 @@ packages/dsh-prompt-setting/
 | `15-page-c.js` | 11148–12037 | 890 | `PromptSettingSection`：actions / model / root 树 |
 | `16-composer-bar.js` | 12038–13194 | 1157 | g-086 装配状态栏（`conversation.input.dock`） |
 | `17-composer-bar-live.js` | 13195–14302 | 1108 | g-089 状态栏动态刷新 |
-| `18-prompt-inspector.js` | 14303–15369 | 1067 | g-097 提示词注入面板（0.3.0：+ committed / contexts / system-message） |
-| `19-locale-b.js` | 15370–15983 | 614 | g-092 locale 生成段（`en`） |
-| `20-locale-c.js` | 15984–16597 | 614 | g-092 locale 生成段（`ja`） |
-| `21-locale-d.js` | 16598–17211 | 614 | g-092 locale 生成段（`es`） |
-| `22-locale-e.js` | 17212–17825 | 614 | g-092 locale 生成段（`fr`） |
-| `23-locale-f.js` | 17826–18439 | 614 | g-092 locale 生成段（`de`） |
-| `24-locale-g.js` | 18440–19053 | 614 | g-092 locale 生成段（`ru`） |
-| `25-locale-h.js` | 19054–19667 | 614 | g-092 locale 生成段（`pt`），末行把本段语言并进 `LOCALE_DICTS` |
-| `26-boot.js` | 19668–20354 | 687 | `renderFailureCard` / 原语错误边界 / `__internals` / `apply` / `degradedPlugin` / 闭合 |
+| `18-prompt-inspector.js` | 14303–15500 | 1198 | g-097 提示词注入面板（0.3.0：+ committed / contexts / system-message；g-101：四 tab + 常驻结论块） |
+| `19-locale-b.js` | 15501–16114 | 614 | g-092 locale 生成段（`en`） |
+| `20-locale-c.js` | 16115–16728 | 614 | g-092 locale 生成段（`ja`） |
+| `21-locale-d.js` | 16729–17342 | 614 | g-092 locale 生成段（`es`） |
+| `22-locale-e.js` | 17343–17956 | 614 | g-092 locale 生成段（`fr`） |
+| `23-locale-f.js` | 17957–18570 | 614 | g-092 locale 生成段（`de`） |
+| `24-locale-g.js` | 18571–19184 | 614 | g-092 locale 生成段（`ru`） |
+| `25-locale-h.js` | 19185–19798 | 614 | g-092 locale 生成段（`pt`），末行把本段语言并进 `LOCALE_DICTS` |
+| `26-boot.js` | 19799–20485 | 687 | `renderFailureCard` / 原语错误边界 / `__internals` / `apply` / `degradedPlugin` / 闭合 |
 
-合计 20354 行，每段 ≤ 1200 行（0.3.0 起 locale 每段 1 语言 ≈614 行；最大段是 `13-page-a.js` 1199 行）。**注意 `13/14/15` 三段切的是同一个函数的函数体内部**——它们拼接后仍是同一个 `PromptSettingSection`，这是"只重切、不移动"能做到的最大粒度。
+合计 20485 行，每段 ≤ 1200 行（0.3.0 起 locale 每段 1 语言 ≈614 行；最大段是 `13-page-a.js` 1199 行）。**注意 `13/14/15` 三段切的是同一个函数的函数体内部**——它们拼接后仍是同一个 `PromptSettingSection`，这是"只重切、不移动"能做到的最大粒度。
 
 
 ### 5.2 分阶段落地
@@ -537,7 +537,7 @@ fingerprintOf(加 1 行头注后的同一文件)      = 4d998612 / 567230   # �
    | 新增/修改的东西 | 归属（段名见 §5.1 目标段表） |
    |---|---|
    | **指纹标记的书写位置**：`begin`（`client.js:115`） | `00-entry.js`（1–215） |
-   | **指纹标记的书写位置**：`end`（`client.js:20352`） | `26-boot.js`（19668–20354） |
+   | **指纹标记的书写位置**：`end`（`client.js:20483`） | `26-boot.js`（19799–20485） |
    | **被两端标记覆盖的区间**（`115–20333`） | **横跨全部 27 段**——它跟随内容走，**不受段划分影响**，不得为它单独建段 |
    | 注册形态（`client.js:107`）/ factory guard（185–198）/ `buildPlugin` 头（212） | `00-entry.js`（**协议，改动等于改契约**） |
    | 某个 tab 的渲染逻辑 | 对应 tab chunk（`client.*.js`） |

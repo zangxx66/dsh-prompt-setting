@@ -15,6 +15,20 @@
     const PROMPT_INSPECTOR_PANEL_ID = 'prompt-setting-prompt-inspector-panel';
     const PROMPT_INSPECTOR_REGION = 'composer-prompt-inspector';
     const PROMPT_INSPECTOR_LAYERS = Object.freeze(['user', 'workspace']);
+    /**
+     * g-101: the body's four mutually exclusive tabs, in order. The first one is
+     * the default every time the panel opens (the choice is not persisted).
+     */
+    const PROMPT_INSPECTOR_TABS = Object.freeze(['sections', 'committed', 'contexts', 'messages']);
+    /** Each tab label reuses an existing locale key — a tab must add no untranslated entry. */
+    const PROMPT_INSPECTOR_TAB_LABEL_KEYS = Object.freeze({
+      sections: 'viewSections',
+      committed: 'inspCommitted',
+      contexts: 'inspContexts',
+      messages: 'inspMessages',
+    });
+    const PROMPT_INSPECTOR_TAB_ID_PREFIX = 'prompt-setting-prompt-inspector-tab-';
+    const PROMPT_INSPECTOR_TABPANEL_ID_PREFIX = 'prompt-setting-prompt-inspector-tabpanel-';
     /** Drag gate: a pointer move shorter than this is a click, not a drag. */
     const PROMPT_INSPECTOR_DRAG_THRESHOLD = 3;
     /** The minimum margin a dragged panel keeps from every viewport edge. */
@@ -33,9 +47,43 @@
       header: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8, padding: '10px 12px', borderBottom: `1px solid ${token.borderL2}`, cursor: 'move', touchAction: 'none' },
       close: { flex: 'none', width: 24, height: 24, padding: 0, border: 'none', borderRadius: 6, background: 'transparent', color: token.labelSecondary, cursor: 'pointer', font: 'inherit', fontSize: 16, lineHeight: '24px' },
       body: { display: 'flex', flexDirection: 'column', gap: 10, padding: '10px 12px 12px', overflowY: 'auto', minHeight: 0 },
+      tabs: { display: 'flex', flexWrap: 'wrap', gap: 2, margin: 0, padding: 0, listStyle: 'none', borderBottom: `1px solid ${token.borderL2}` },
+      tab: { flex: 'none', padding: '4px 10px', margin: 0, border: 'none', borderBottom: '2px solid transparent', borderRadius: '6px 6px 0 0', background: 'transparent', color: token.labelSecondary, cursor: 'pointer', font: 'inherit', fontSize: 12, lineHeight: '18px' },
+      tabActive: { color: token.labelPrimary, fontWeight: 600, borderBottomColor: token.stateBusiness },
+      tabPanel: { display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0, outline: 'none' },
+      conclusion: { display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0, paddingTop: 10, borderTop: `1px solid ${token.borderL2}` },
       button: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 28, height: 28, flex: 'none', padding: 0, border: 'none', borderRadius: 8, background: 'transparent', cursor: 'pointer', font: 'inherit' },
       pre: { margin: 0, padding: '6px 8px', fontSize: 11, lineHeight: '16px', whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: 160, overflowY: 'auto', color: token.labelSecondary, borderTop: `1px solid ${token.borderL2}`, cursor: 'text', userSelect: 'text' },
     });
+
+    /** The stable DOM id a tab's button carries. */
+    function promptInspectorTabId(tab) {
+      return `${PROMPT_INSPECTOR_TAB_ID_PREFIX}${tab}`;
+    }
+
+    /** The stable DOM id the matching tabpanel carries (only the active one is rendered). */
+    function promptInspectorTabPanelId(tab) {
+      return `${PROMPT_INSPECTOR_TABPANEL_ID_PREFIX}${tab}`;
+    }
+
+    /**
+     * The roving-tabindex keyboard model: ←/→ wrap around, Home/End jump to the
+     * ends, anything else is not ours (so the browser keeps its own behaviour).
+     * Pure, so the wrap/clamp arithmetic is asserted without a DOM.
+     */
+    function promptInspectorNextTab(current, key) {
+      const index = PROMPT_INSPECTOR_TABS.indexOf(current);
+      if (index === -1) return null;
+      if (key === 'ArrowLeft' || key === 'Left') {
+        return PROMPT_INSPECTOR_TABS[(index + PROMPT_INSPECTOR_TABS.length - 1) % PROMPT_INSPECTOR_TABS.length];
+      }
+      if (key === 'ArrowRight' || key === 'Right') {
+        return PROMPT_INSPECTOR_TABS[(index + 1) % PROMPT_INSPECTOR_TABS.length];
+      }
+      if (key === 'Home') return PROMPT_INSPECTOR_TABS[0];
+      if (key === 'End') return PROMPT_INSPECTOR_TABS[PROMPT_INSPECTOR_TABS.length - 1];
+      return null;
+    }
 
     /** The one seat the two entries share. `revision` is the store snapshot. */
     const promptInspectorSeat = { open: false, sessionId: '', returnFocus: null, dragCenter: null, dragState: null, revision: 0, listeners: new Set() };
@@ -502,9 +550,17 @@
       // Per-row expansion, independent per row; a fresh Set per toggle so the
       // snapshot identity changes (React's state contract).
       const [expanded, setExpanded] = React.useState(() => new Set());
+      // g-101: which tab is showing. Never persisted and never part of the read
+      // path: switching is a pure render change (no new request, no re-read).
+      const [activeTab, setActiveTab] = React.useState(PROMPT_INSPECTOR_TABS[0]);
+      const tabNodeRefs = React.useRef({});
       const panelRef = React.useRef(null);
       const live = usePromptInspectorRead({ open, sessionId });
       const read = live.read;
+      // Every open starts on the default tab — the choice is not remembered.
+      React.useEffect(() => {
+        if (open === true) setActiveTab(PROMPT_INSPECTOR_TABS[0]);
+      }, [open]);
       React.useEffect(() => {
         if (!open) return undefined;
         const doc = composerBarDocumentOf(props);
@@ -567,6 +623,28 @@
           else next.add(key);
           return next;
         });
+      };
+      // g-101: a tab switch is local state only. Focus follows the selection
+      // (roving tabindex) when the target button is reachable; a DOM double
+      // without a real node simply skips that step.
+      const activateTab = (next) => {
+        if (next === null || next === undefined || !PROMPT_INSPECTOR_TABS.includes(next)) return;
+        setActiveTab(next);
+        const node = tabNodeRefs.current[next];
+        if (node !== null && node !== undefined && typeof node.focus === 'function') {
+          try {
+            node.focus();
+          } catch {
+            // The click/keypress already switched the tab; focus is a nicety.
+          }
+        }
+      };
+      const onTabKeyDown = (event, current) => {
+        if (event === null || event === undefined) return;
+        const next = promptInspectorNextTab(current, event.key);
+        if (next === null) return;
+        if (typeof event.preventDefault === 'function') event.preventDefault();
+        activateTab(next);
       };
       const isExpanded = (key) => expanded !== null && typeof expanded.has === 'function' && expanded.has(key);
       const viewportOf = () => {
@@ -888,6 +966,118 @@
             : null,
           h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 } }, row.sections.map(messageSectionLine)),
         );
+      // g-101: the four views are built here and exactly one is mounted — the
+      // tabs are a pure render split of the same data, never a second read.
+      const tabPanelContent = phase === 'ready'
+        ? {
+            sections: h(
+              'section',
+              { 'data-inspector-block': 'sections', style: PROMPT_INSPECTOR_STYLE.block },
+              h('h3', { style: PROMPT_INSPECTOR_STYLE.heading }, t('viewSections')),
+              h('ol', { style: PROMPT_INSPECTOR_STYLE.list }, rows.map(sectionRow)),
+            ),
+            committed: h(
+              'section',
+              {
+                'data-inspector-block': 'committed',
+                'data-committed-available': committedSource !== null && committedSource.available === true ? 'true' : 'false',
+                'data-committed-unavailable': committedUnavailable ? 'true' : 'false',
+                'data-committed-count': String(committedRows.length),
+                style: PROMPT_INSPECTOR_STYLE.block,
+              },
+              h('h3', { style: PROMPT_INSPECTOR_STYLE.heading }, t('inspCommitted')),
+              committedUnavailable
+                ? h(
+                    'p',
+                    {
+                      'data-inspector-committed-unavailable': 'true',
+                      'data-inspector-committed-reason': typeof committedSource.reason === 'string' ? committedSource.reason : '',
+                      style: { ...PROMPT_INSPECTOR_STYLE.line, color: token.stateWarn },
+                    },
+                    `${t('inspCommitted')}${t('assemblyLayerSep')}${t('stDisabled')}`
+                      + `${committedSource.reason === undefined || committedSource.reason === null || committedSource.reason === ''
+                        ? ''
+                        : ` · ${fmt(t('mineLayerDisabledReason'), { reason: String(committedSource.reason) })}`}`,
+                  )
+                : committedRows.length === 0
+                  ? h('p', { 'data-inspector-empty': 'committed', style: PROMPT_INSPECTOR_STYLE.line }, t('inspNoCommitted'))
+                  : h('ul', { style: PROMPT_INSPECTOR_STYLE.list }, committedRows.map(committedRow)),
+            ),
+            contexts: h(
+              'section',
+              {
+                'data-inspector-block': 'contexts',
+                'data-context-count': String(contextRows.length),
+                style: PROMPT_INSPECTOR_STYLE.block,
+              },
+              h('h3', { style: PROMPT_INSPECTOR_STYLE.heading }, t('inspContexts')),
+              contextRows.length === 0
+                ? h('p', { 'data-inspector-empty': 'contexts', style: PROMPT_INSPECTOR_STYLE.line }, t('inspNoContexts'))
+                : h('ul', { style: PROMPT_INSPECTOR_STYLE.list }, contextRows.map(contextRow)),
+            ),
+            messages: h(
+              'section',
+              {
+                'data-inspector-block': 'messages',
+                'data-message-count': String(messageRows.length),
+                style: PROMPT_INSPECTOR_STYLE.block,
+              },
+              h('h3', { style: PROMPT_INSPECTOR_STYLE.heading }, t('inspMessages')),
+              messageRows.length === 0
+                ? h('p', { 'data-inspector-empty': 'messages', style: PROMPT_INSPECTOR_STYLE.line }, t('inspNoMessages'))
+                : h('ol', { style: PROMPT_INSPECTOR_STYLE.list }, messageRows.map(messageRow)),
+            ),
+          }
+        : null;
+      const tabList = phase === 'ready'
+        ? h(
+            'div',
+            {
+              role: 'tablist',
+              'data-inspector-tablist': '',
+              'aria-label': t('barAssemblyLabel'),
+              style: PROMPT_INSPECTOR_STYLE.tabs,
+            },
+            PROMPT_INSPECTOR_TABS.map((tab) =>
+              h(
+                'button',
+                {
+                  key: tab,
+                  type: 'button',
+                  role: 'tab',
+                  id: promptInspectorTabId(tab),
+                  'aria-selected': activeTab === tab ? 'true' : 'false',
+                  'aria-controls': promptInspectorTabPanelId(tab),
+                  tabIndex: activeTab === tab ? 0 : -1,
+                  'data-inspector-tab': tab,
+                  'data-inspector-tab-active': activeTab === tab ? 'true' : 'false',
+                  ref: (node) => { tabNodeRefs.current[tab] = node; },
+                  onClick: () => activateTab(tab),
+                  onKeyDown: (event) => onTabKeyDown(event, tab),
+                  style: activeTab === tab
+                    ? { ...PROMPT_INSPECTOR_STYLE.tab, ...PROMPT_INSPECTOR_STYLE.tabActive }
+                    : PROMPT_INSPECTOR_STYLE.tab,
+                },
+                // No counts here on purpose: the top summary and the panel-level
+                // `data-inspector-total-*` stay the one place the numbers live.
+                t(PROMPT_INSPECTOR_TAB_LABEL_KEYS[tab]),
+              ),
+            ),
+          )
+        : null;
+      const tabPanel = tabPanelContent === null
+        ? null
+        : h(
+            'div',
+            {
+              role: 'tabpanel',
+              id: promptInspectorTabPanelId(activeTab),
+              'aria-labelledby': promptInspectorTabId(activeTab),
+              'data-inspector-tabpanel': activeTab,
+              style: PROMPT_INSPECTOR_STYLE.tabPanel,
+            },
+            tabPanelContent[activeTab],
+          );
       return [
         h('div', { key: 'scrim', 'data-inspector-scrim': '', onClick: dismiss, style: PROMPT_INSPECTOR_STYLE.scrim }),
         h(
@@ -951,115 +1141,56 @@
               },
               summaryText,
             ),
+            tabList,
+            tabPanel,
+            // g-101: the conclusion block (layers + assembly + frozen + time)
+            // lives below the tab content and never switches with the tab.
             phase === 'ready'
               ? h(
-                  'section',
-                  { 'data-inspector-block': 'sections', style: PROMPT_INSPECTOR_STYLE.block },
-                  h('h3', { style: PROMPT_INSPECTOR_STYLE.heading }, t('viewSections')),
-                  h('ol', { style: PROMPT_INSPECTOR_STYLE.list }, rows.map(sectionRow)),
-                )
-              : null,
-            phase === 'ready'
-              ? h(
-                  'section',
-                  {
-                    'data-inspector-block': 'committed',
-                    'data-committed-available': committedSource !== null && committedSource.available === true ? 'true' : 'false',
-                    'data-committed-unavailable': committedUnavailable ? 'true' : 'false',
-                    'data-committed-count': String(committedRows.length),
-                    style: PROMPT_INSPECTOR_STYLE.block,
-                  },
-                  h('h3', { style: PROMPT_INSPECTOR_STYLE.heading }, t('inspCommitted')),
-                  committedUnavailable
-                    ? h(
-                        'p',
-                        {
-                          'data-inspector-committed-unavailable': 'true',
-                          'data-inspector-committed-reason': typeof committedSource.reason === 'string' ? committedSource.reason : '',
-                          style: { ...PROMPT_INSPECTOR_STYLE.line, color: token.stateWarn },
-                        },
-                        `${t('inspCommitted')}${t('assemblyLayerSep')}${t('stDisabled')}`
-                          + `${committedSource.reason === undefined || committedSource.reason === null || committedSource.reason === ''
-                            ? ''
-                            : ` · ${fmt(t('mineLayerDisabledReason'), { reason: String(committedSource.reason) })}`}`,
-                      )
-                    : committedRows.length === 0
-                      ? h('p', { 'data-inspector-empty': 'committed', style: PROMPT_INSPECTOR_STYLE.line }, t('inspNoCommitted'))
-                      : h('ul', { style: PROMPT_INSPECTOR_STYLE.list }, committedRows.map(committedRow)),
-                )
-              : null,
-            phase === 'ready'
-              ? h(
-                  'section',
-                  {
-                    'data-inspector-block': 'contexts',
-                    'data-context-count': String(contextRows.length),
-                    style: PROMPT_INSPECTOR_STYLE.block,
-                  },
-                  h('h3', { style: PROMPT_INSPECTOR_STYLE.heading }, t('inspContexts')),
-                  contextRows.length === 0
-                    ? h('p', { 'data-inspector-empty': 'contexts', style: PROMPT_INSPECTOR_STYLE.line }, t('inspNoContexts'))
-                    : h('ul', { style: PROMPT_INSPECTOR_STYLE.list }, contextRows.map(contextRow)),
-                )
-              : null,
-            phase === 'ready'
-              ? h(
-                  'section',
-                  {
-                    'data-inspector-block': 'messages',
-                    'data-message-count': String(messageRows.length),
-                    style: PROMPT_INSPECTOR_STYLE.block,
-                  },
-                  h('h3', { style: PROMPT_INSPECTOR_STYLE.heading }, t('inspMessages')),
-                  messageRows.length === 0
-                    ? h('p', { 'data-inspector-empty': 'messages', style: PROMPT_INSPECTOR_STYLE.line }, t('inspNoMessages'))
-                    : h('ol', { style: PROMPT_INSPECTOR_STYLE.list }, messageRows.map(messageRow)),
-                )
-              : null,
-            phase === 'ready'
-              ? h(
-                  'section',
-                  { 'data-inspector-block': 'layers', style: PROMPT_INSPECTOR_STYLE.block },
-                  h('h3', { style: PROMPT_INSPECTOR_STYLE.heading }, t('stateHeading')),
-                  h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 } }, PROMPT_INSPECTOR_LAYERS.map(layerRow)),
-                )
-              : null,
-            phase === 'ready'
-              ? h(
-                  'section',
-                  { 'data-inspector-block': 'assembly', 'data-inspector-assembly': assembly.kind, style: PROMPT_INSPECTOR_STYLE.block },
-                  h('h3', { style: PROMPT_INSPECTOR_STYLE.heading }, t('barAssemblyLabel')),
-                  assembly.kind === 'notice'
-                    ? [
-                        h(
-                          'p',
-                          { key: 'assembly-verdict', 'data-inspector-verdict': 'assembly', style: PROMPT_INSPECTOR_STYLE.line },
-                          `${t('assemblyLayerAssembly')}${t('assemblyLayerSep')}${assemblyVerdictOf(t, assembly.notice)}`,
-                        ),
-                        h(
-                          'p',
-                          { key: 'delivery-verdict', 'data-inspector-verdict': 'delivery', style: PROMPT_INSPECTOR_STYLE.line },
-                          `${t('assemblyLayerDelivery')}${t('assemblyLayerSep')}${deliveryVerdictOf(t, assembly.notice)}`,
-                        ),
-                      ]
-                    : h('p', { 'data-inspector-verdict': 'summary', style: PROMPT_INSPECTOR_STYLE.line }, assemblyText),
+                  'div',
+                  { 'data-inspector-conclusion': '', style: PROMPT_INSPECTOR_STYLE.conclusion },
                   h(
-                    'p',
-                    {
-                      'data-inspector-time': '',
-                      'data-inspector-time-source': stampFact.source,
-                      style: PROMPT_INSPECTOR_STYLE.line,
-                    },
-                    `${t('histPreviewAt')}${t('assemblyLayerSep')}${stampText}`,
+                    'section',
+                    { 'data-inspector-block': 'layers', style: PROMPT_INSPECTOR_STYLE.block },
+                    h('h3', { style: PROMPT_INSPECTOR_STYLE.heading }, t('stateHeading')),
+                    h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 } }, PROMPT_INSPECTOR_LAYERS.map(layerRow)),
                   ),
-                  frozen === null
-                    ? null
-                    : h(
-                        'p',
-                        { 'data-inspector-frozen': 'true', style: { ...PROMPT_INSPECTOR_STYLE.line, color: token.stateWarn } },
-                        `${t('stFrozenSession')}${frozen.section === '' ? '' : ` · ${frozen.section}`}`
-                          + `${frozen.reason === '' ? '' : ` · ${fmt(t('mineLayerDisabledReason'), { reason: frozen.reason })}`}`,
-                      ),
+                  h(
+                    'section',
+                    { 'data-inspector-block': 'assembly', 'data-inspector-assembly': assembly.kind, style: PROMPT_INSPECTOR_STYLE.block },
+                    h('h3', { style: PROMPT_INSPECTOR_STYLE.heading }, t('barAssemblyLabel')),
+                    assembly.kind === 'notice'
+                      ? [
+                          h(
+                            'p',
+                            { key: 'assembly-verdict', 'data-inspector-verdict': 'assembly', style: PROMPT_INSPECTOR_STYLE.line },
+                            `${t('assemblyLayerAssembly')}${t('assemblyLayerSep')}${assemblyVerdictOf(t, assembly.notice)}`,
+                          ),
+                          h(
+                            'p',
+                            { key: 'delivery-verdict', 'data-inspector-verdict': 'delivery', style: PROMPT_INSPECTOR_STYLE.line },
+                            `${t('assemblyLayerDelivery')}${t('assemblyLayerSep')}${deliveryVerdictOf(t, assembly.notice)}`,
+                          ),
+                        ]
+                      : h('p', { 'data-inspector-verdict': 'summary', style: PROMPT_INSPECTOR_STYLE.line }, assemblyText),
+                    h(
+                      'p',
+                      {
+                        'data-inspector-time': '',
+                        'data-inspector-time-source': stampFact.source,
+                        style: PROMPT_INSPECTOR_STYLE.line,
+                      },
+                      `${t('histPreviewAt')}${t('assemblyLayerSep')}${stampText}`,
+                    ),
+                    frozen === null
+                      ? null
+                      : h(
+                          'p',
+                          { 'data-inspector-frozen': 'true', style: { ...PROMPT_INSPECTOR_STYLE.line, color: token.stateWarn } },
+                          `${t('stFrozenSession')}${frozen.section === '' ? '' : ` · ${frozen.section}`}`
+                            + `${frozen.reason === '' ? '' : ` · ${fmt(t('mineLayerDisabledReason'), { reason: frozen.reason })}`}`,
+                        ),
+                  ),
                 )
               : null,
           ),
