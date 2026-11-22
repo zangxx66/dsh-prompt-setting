@@ -61,6 +61,11 @@ and route-auth contract. Single code path; 0.2.1/0.2.2 are not supported.**
   不再只显示「暂无」；观察仍只存内存、不写盘，重启后的「历史已提交 N 段（来自会话日志）；本轮送达未
   观察」明确标注来源。toast / notice 语义不变。 / Latest-round visibility for historical and restarted
   conversations; no observation is persisted.
+- **最近一轮状态机与有界 follow-up（g-100 返工 B1/B2）**：空插件段在轮次边界收敛为
+  `not-applicable`，committed 不可读收敛为 `unknown`（不再无限 `waiting`），每次装配重置 `waiting`
+  但边界必定结束它；客户端只对「仍可能获得证据」的轮次做 follow-up，所有原因共享 8 次 × 2.5 s 窗口，
+  空段/不可读不轮询。新增 `assemblyDeliveryNotApplicable` / `assemblyDeliveryUnknown` /
+  `barSummaryUnknown` 三键（8 语言）。 / Terminal delivery states and a bounded follow-up window.
 - **测试**：五类事件序列（首次/变化/不变/退役/重建）、hide、order JSON 往返、frozen(complete)、
   多 complete、fence 拒绝路径、committed/contexts 面板与 host 快照双视图。 / Tests for the five
   admission sequences and every changed decision.

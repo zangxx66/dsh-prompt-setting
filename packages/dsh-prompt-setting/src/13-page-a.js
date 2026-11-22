@@ -811,28 +811,28 @@
         if (tab !== 'advanced') return undefined;
         const scopeKey = advancedScopeArg === null ? '' : advancedScopeArg;
         const read = assemblyReadRef.current;
-        if (read !== null && read.scope === scopeKey && read.reload === reload) return undefined;
+        // g-100: reuse the cached answer unless it still wanted evidence — a
+        // waiting notice/round then starts a fresh bounded window on re-entry;
+        // a terminal answer keeps the g-073 R3 reuse.
+        if (read !== null && read.scope === scopeKey && read.reload === reload && read.follow !== true) {
+          return undefined;
+        }
         let cancelled = false;
         let timer = null;
-        // g-100: bounded follow-ups for the historical/restarted shape (no
-        // record, but committed sections in the session log).
+        // g-100: one bounded window per tab entry for every follow-up reason;
+        // this effect re-creates the counter, so a switch/reload resets it.
         let historyPolls = 0;
         const query = scopeKey === '' ? '' : `?session=${encodeURIComponent(scopeKey)}`;
-        // One read per mount/tab/scope change, plus follow-ups in three cases:
-        //   - a notice whose delivery layer is still `waiting` (settled by a
-        //     session event that arrives after the assembly);
-        //   - the latest round still `waiting` (g-100: no key node, same reason);
-        //   - a historical/restarted conversation: nothing in memory yet, but the
-        //     session log has committed sections — read a bounded number of times
-        //     so the first message sent here becomes visible, then stop.
+        // One read per tab/scope change, plus follow-ups for the three reasons
+        // `assemblyFollowUpPlanOf` decides (notice waiting; assembled round
+        // waiting with a readable committed view; historical/restarted shape) —
+        // all inside one 8-read window. An empty/unreadable round never follows.
         // Nothing here writes to a session and nothing reaches the model.
         const run = async () => {
           const result = await requestJson(`${ASSEMBLY_STATUS_PATH}${query}`);
           if (cancelled) return;
-          // Recorded only once an answer really arrived: a read cancelled by a tab
-          // switch is retried, never remembered as done.
-          assemblyReadRef.current = { scope: scopeKey, reload };
           if (!result.ok) {
+            // A failed read is not remembered: the next tab entry retries.
             setAssembly((current) => ({ ...current, phase: 'error', error: result.error }));
             return;
           }
@@ -844,10 +844,11 @@
             error: null,
             enabled: payload !== null && typeof payload === 'object' && payload.enabled === true,
           }));
-          // g-100: the decision is a pure function (`04-helpers-a.js`), so the
-          // three follow-up reasons stay one code path the unit cases drive.
+          // g-100: one pure decision (`04-helpers-a.js`) drives the bounded
+          // window; `follow` is cached so a re-entry knows whether to read again.
           const plan = assemblyFollowUpPlanOf(payload, historyPolls, ASSEMBLY_HISTORY_POLL_LIMIT);
           if (plan.countHistory) historyPolls += 1;
+          assemblyReadRef.current = { scope: scopeKey, reload, follow: plan.follow };
           if (plan.follow) timer = setTimeout(run, ASSEMBLY_POLL_MS);
         };
         void run();

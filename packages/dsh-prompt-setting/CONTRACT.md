@@ -7838,13 +7838,11 @@ answer always carries `notifications`, and its meaning is defined in §21.6.
 - **`lastAssembly` is the latest round, not the latest key node (g-100).**
   `record.lastAssembly` keeps `{at, digest, length, configured}` and adds
   `assemblyState` (`assembled` | `empty`), `deliveryState` (`waiting` |
-  `delivered` | `unconfirmed`), `deliveryBasis` (`system-message` | `committed` |
-  `null`), `textMatched` (`true` | `false` | `null`), `name` (the reserved
-  section) and the round's `turn` / `step` / `surfaceOp`. It is written on
-  **every** assembly and settled by that step's own `system/message` or
-  `step/end` point — never by a page read. An unchanged step commits no message
-  and is `delivered` with `basis: "committed"`; a round whose committed text is
-  unobservable stays `waiting`, because the watch does not invent a verdict.
+  `delivered` | `unconfirmed` | `not-applicable` | `unknown`), `deliveryBasis`
+  (`system-message` | `committed` | `null`), `textMatched` (`true` | `false` |
+  `null`), `name` (the reserved section) and the round's `turn` / `step` /
+  `surfaceOp`. It is written on **every** assembly and settled at that round's
+  boundary — never by a page read. §21.8 states the full state machine.
 - **A historical or restarted conversation still has state (g-100).** A
   conversation created before this plugin was mounted — or one reopened after a
   Host restart — answers `record: null` (the watch lives in memory) while the
@@ -7852,11 +7850,11 @@ answer always carries `notifications`, and its meaning is defined in §21.6.
   priority chain: `notice` → `record.lastAssembly` → `committed.sections.length
   > 0` (「历史已提交 N 段（来自会话日志）；本轮送达未观察」) → the old empty state.
   `assembly-status` hands the folded section text to `status()` **only to settle
-  the returned copy**; the record keeps `waiting`, so a later event still owns
-  the real verdict. **No observation is ever persisted**: no state file exists
-  and a read writes nothing — a restart loses the live observation by design,
-  and the page says which fact came from the session log instead of passing it
-  off as live.
+  the returned copy**; the record keeps its own verdict (a boundary-converged
+  `unknown` included), so a later event still owns the real verdict. **No
+  observation is ever persisted**: no state file exists and a read writes
+  nothing — a restart loses the live observation by design, and the page says
+  which fact came from the session log instead of passing it off as live.
 - **Nothing of the user's prompt text travels.** Only lengths and FNV-1a 32
   digests (`assembly.digest`, `assembly.expectedDigest`).
 - `expected` is present on a `prompt-change` notice: `{length, layer, action}` —
@@ -7888,7 +7886,7 @@ the whole `preferences.json` — see §17.4 and §11.7.)*
 | Layer | Question | Observation | Values |
 | --- | --- | --- | --- |
 | assembly | Did this step's assembly read the (changed) plugin-section text? | the section list `assembleHandler` returns, read in the same listener | `first-assembly`: `assembled` \| `empty` (the section text is `''`); `prompt-change`: `read` \| `not-read` (digest equal, or the stored text is a substring of what was assembled when the ON-switch expanded variables) |
-| delivery | Is that text in the request's committed system instructions? | the committed fold of `session/event` `system/message` records, compared with the notice's expected text/digest | `waiting` \| `delivered` (with `basis`: `system-message` when a delta arrived, `committed` when an unchanged step committed no message but the committed text already matches; `surfaceOp` and `textMatched` when observable) \| `unconfirmed` (the step ended, or a later step started, with a **mismatch**) |
+| delivery | Is that text in the request's committed system instructions? | the committed fold of `session/event` `system/message` records, compared with the notice's expected text/digest | `waiting` \| `delivered` (with `basis`: `system-message` when a delta arrived, `committed` when an unchanged step committed no message but the committed text already matches; `surfaceOp` and `textMatched` when observable) \| `unconfirmed` (the step ended, or a later step started, with a **mismatch**) \| `not-applicable` (the round's plugin section was empty — nothing could be delivered) \| `unknown` (the round ended and this mount could not read the committed section at all; the route may re-open this read-only from the session log, §21.8) |
 
 - **Delivery is not "the HTTP request was sent".** That is not observable from a
   plugin, and neither the route nor the page claims it. Since 0.2.3 the evidence
@@ -8011,15 +8009,23 @@ not this block's scope or cache. The block carries
 stated limits are `data-region="assembly-limitation"`. `data-action="assembly-toggle"`
 is the switch. Reads happen only while that tab is open.
 
-**Follow-up reads (g-100).** A read is followed by one more (2.5 s) in exactly
-three cases: a notice whose delivery is still `waiting`, a latest round whose
-delivery is still `waiting`, and a **historical/restarted** conversation —
-`record: null` while the session log already exposes committed sections. The
-third case is bounded (`ASSEMBLY_HISTORY_POLL_LIMIT` = 8 reads ≈ 20 s): it exists
-so the first message sent from that conversation becomes visible without a tab
-switch, and it stops rather than polling a quiet conversation forever. The block
-carries `data-assembly-round` (`notice` | `last` | `history` | `none`);
-`data-region="assembly-last-round"` is the latest-round block and
+**Follow-up reads (g-100, bounded in the B1 rework).** A read is followed by one
+more (2.5 s) for exactly three reasons, and **all three share one bounded window**
+(`ASSEMBLY_HISTORY_POLL_LIMIT` = 8 reads ≈ 20 s):
+  - a notice whose delivery is still `waiting`;
+  - a latest round that is `assembled` and still `waiting` **while a committed
+    view is readable** — an empty section (`not-applicable`) and an unreadable
+    committed fold (`unknown`) can never resolve, so they earn no read;
+  - a **historical/restarted** conversation — `record: null` while the session
+    log already exposes committed sections.
+
+The first two exist because a verdict is settled by an event after the assembly;
+the third lets the first message sent from that conversation become visible
+without a tab switch. When the window is exhausted the chain stops. A tab switch
+or reload starts a fresh window **only while the cached answer still wanted
+evidence** (`follow: true`); a terminal answer keeps the g-073 R3 reuse and costs
+no request. The block carries `data-assembly-round` (`notice` | `last` | `history`
+| `none`); `data-region="assembly-last-round"` is the latest-round block and
 `data-assembly-note="history-committed"` is the session-log sentence, rendered
 when the watch has no record at all.
 
@@ -8145,6 +8151,38 @@ exists, always wins over the latest round — a user who saves a prompt sees the
 change notice, never a generic round summary. Conversely, a latest round is never
 toasted: it exists because the user is looking at the page, not because a key
 node happened.
+
+### 21.8 The latest round's state machine (g-100 B1)
+
+`record.lastAssembly.deliveryState` has five values, and `waiting` is the only
+transient one:
+
+| State | When | Terminal |
+| --- | --- | --- |
+| `waiting` | The round was assembled and its boundary — its own `step/end`, or the next `agent/pre-step` when that end was missed — has not been observed yet. A read never settles it: inventing a verdict from an older committed text is the mistake §21.3 forbids. | no |
+| `delivered` | At the boundary (or from a same-step `system/message`): the committed reserved text matches the round's digest. `basis: "committed"` when the step legitimately committed no message; `basis: "system-message"` only when that very event carried this section. | yes |
+| `unconfirmed` | The boundary saw a committed text that **differs** from this round's. | yes |
+| `not-applicable` | The round's plugin section was empty (`assemblyState: "empty"`): there was nothing to deliver. Settled at the boundary; a read also collapses a still-waiting empty round. | yes |
+| `unknown` | The boundary arrived while this mount could not read the committed section at all. No later event can fill the gap, so `waiting` would hang forever. | yes |
+
+Rules that follow from the table:
+
+- **Every assembly re-opens `waiting`.** A new round has no evidence yet; the
+  previous round's verdict is never reused.
+- **A boundary always ends the wait.** Both boundary events call the same settle
+  function, so a Host that loses `step/end` is still covered by the next
+  `pre-step`.
+- **A read never writes a verdict.** `status()` re-opens `unknown` **in the
+  returned copy only** when the route passes the session log's fold; the record
+  keeps `unknown`. A non-empty `waiting` round is left alone — it is genuinely in
+  flight.
+- **The follow-up window still matters** (§21.5): an empty or unreadable round
+  never triggers another request, and every follow-up reason shares the 8-read
+  cap, so no surface can poll a quiet conversation forever.
+
+The page renders the two new terminal states with their own sentences
+(`assemblyDeliveryNotApplicable` / `assemblyDeliveryUnknown`; the bar's short
+form is `barSummaryUnknown`).「等待」is used only for `waiting`.
 
 ## 22. The locale dictionaries (g-066, Revision 49)
 

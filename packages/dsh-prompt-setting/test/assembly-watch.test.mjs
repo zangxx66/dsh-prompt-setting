@@ -1077,16 +1077,20 @@ test('assembly-watch g-100: a historical conversation reports its latest round, 
   assert.equal(view.lastAssembly.name, 'prompt-setting:custom-prompt');
   assert.equal(view.lastAssembly.turn, 1);
   assert.equal(view.lastAssembly.step, 1);
-  assert.equal(view.lastAssembly.deliveryState, 'waiting', 'the mount observed no projection at all');
+  assert.equal(
+    view.lastAssembly.deliveryState,
+    'unknown',
+    'the boundary converged: this mount has no committed text and never will (B1)',
+  );
 
   // The route folds the session log and hands the one section in; the returned
-  // copy carries the verdict.
+  // copy carries the verdict, and the record itself stays `unknown`.
   const settled = watch.status('s1', { committedText: 'MINE' });
   assert.equal(settled.lastAssembly.deliveryState, 'delivered');
   assert.equal(settled.lastAssembly.deliveryBasis, 'committed');
   assert.equal(settled.lastAssembly.textMatched, true);
   // ...and the record itself is untouched: a later event still owns the verdict.
-  assert.equal(watch.status('s1').lastAssembly.deliveryState, 'waiting', 'a read never rewrites the record');
+  assert.equal(watch.status('s1').lastAssembly.deliveryState, 'unknown', 'a read never rewrites the record');
 });
 
 test('assembly-watch g-100: an unchanged round is delivered from committed, and the notice count does not move', () => {
@@ -1126,14 +1130,19 @@ test('assembly-watch g-100: a changed round is delivered by its own system/messa
   assert.equal(last.textMatched, true);
 });
 
-test('assembly-watch g-100: an empty section reports "empty" and never fakes a delivery', () => {
+test('assembly-watch g-100: an empty section ends at "not-applicable", never at a fake delivery or a hanging wait', () => {
   const watch = createAssemblyWatch({ now: () => 0, sectionName: 'prompt-setting:custom-prompt' });
   watch.observeAssembly({ sessionId: 's1', configuredText: null, segmentText: '', at: 1 });
   watch.observePreStep({ sessionId: 's1', turn: 1, step: 1 });
   watch.observeSessionEvent({ sessionId: 's1', event: { type: 'step/end', seq: 2, time: 0, data: { turn: 1, step: 1 } }, at: 2 });
   const last = watch.status('s1').lastAssembly;
   assert.equal(last.assemblyState, 'empty');
-  assert.equal(last.deliveryState, 'waiting', 'there is no committed text to compare, so no verdict is invented');
+  assert.equal(last.deliveryState, 'not-applicable', 'nothing could be delivered, so there is nothing to wait for (B1)');
+  assert.equal(last.deliveryBasis, null);
+  assert.equal(last.textMatched, null, 'no fake delivered and no invented match');
+  // A read agrees, and the session-log fold cannot change that either: an empty
+  // round has no text of its own to compare.
+  assert.equal(watch.status('s1', { committedText: 'OLD' }).lastAssembly.deliveryState, 'not-applicable');
   assert.equal(watch.status('s1').notice, null);
 });
 
@@ -1144,4 +1153,77 @@ test('assembly-watch g-100: the three page states, and a read that never changes
   const before = JSON.stringify(watch.stats());
   assert.equal(watch.status('nobody'), null);
   assert.equal(JSON.stringify(watch.stats()), before, 'reads are pure');
+});
+
+test('assembly-watch g-100 B1: every assembly re-opens "waiting", and each round closes at its boundary', () => {
+  const watch = createAssemblyWatch({ now: () => 0, sectionName: 'prompt-setting:custom-prompt' });
+  establish(watch, 's1', 'A');
+  watch.observeSessionEvent({ sessionId: 's1', event: systemEvent({ text: 'A', turn: 1, step: 1, seq: 2 }), at: 1 });
+
+  // Round 2: a fresh assembly resets the verdict to waiting (that is the point:
+  // a new round has no evidence yet, and the previous round's verdict is not
+  // reused).
+  watch.observeAssembly({ sessionId: 's1', configuredText: 'A', segmentText: 'A', at: 2 });
+  assert.equal(watch.status('s1').lastAssembly.deliveryState, 'waiting');
+  watch.observePreStep({ sessionId: 's1', turn: 2, step: 1 });
+  watch.observeSessionEvent({ sessionId: 's1', event: { type: 'step/end', seq: 5, time: 0, data: { turn: 2, step: 1 } }, at: 3 });
+  assert.equal(watch.status('s1').lastAssembly.deliveryState, 'delivered');
+  assert.equal(watch.status('s1').lastAssembly.deliveryBasis, 'committed');
+
+  // Round 3 resets it again — no verdict survives into a new round.
+  watch.observeAssembly({ sessionId: 's1', configuredText: 'A', segmentText: 'A', at: 4 });
+  assert.equal(watch.status('s1').lastAssembly.deliveryState, 'waiting');
+});
+
+test('assembly-watch g-100 B1: an unreadable committed section converges to "unknown" at the boundary', () => {
+  const watch = createAssemblyWatch({ now: () => 0, sectionName: 'prompt-setting:custom-prompt' });
+  watch.observeAssembly({ sessionId: 's1', configuredText: 'MINE', segmentText: 'MINE', at: 1 });
+  watch.observePreStep({ sessionId: 's1', turn: 1, step: 1 });
+  // Before the boundary the mount may still learn something: it stays waiting.
+  assert.equal(watch.status('s1').lastAssembly.deliveryState, 'waiting');
+  watch.observeSessionEvent({ sessionId: 's1', event: { type: 'step/end', seq: 2, time: 0, data: { turn: 1, step: 1 } }, at: 2 });
+  // At the boundary no later event can arrive, so `waiting` must not hang.
+  const last = watch.status('s1').lastAssembly;
+  assert.equal(last.deliveryState, 'unknown');
+  assert.equal(last.deliveryBasis, null);
+  assert.equal(last.textMatched, null);
+});
+
+test('assembly-watch g-100 B1: the next pre-step closes a round whose own step/end was never seen', () => {
+  const watch = createAssemblyWatch({ now: () => 0, sectionName: 'prompt-setting:custom-prompt' });
+  watch.observeAssembly({ sessionId: 's1', configuredText: null, segmentText: '', at: 1 });
+  watch.observePreStep({ sessionId: 's1', turn: 1, step: 1 });
+  // No step/end for round 1 at all — round 2 starting is the boundary.
+  watch.observePreStep({ sessionId: 's1', turn: 2, step: 1 });
+  assert.equal(watch.status('s1').lastAssembly.assemblyState, 'empty');
+  assert.equal(watch.status('s1').lastAssembly.deliveryState, 'not-applicable');
+});
+
+test('assembly-watch g-100: a delta from another source proves "committed", not "system-message"', () => {
+  const watch = createAssemblyWatch({ now: () => 0, sectionName: 'prompt-setting:custom-prompt' });
+  establish(watch, 's1', 'A');
+  watch.observeSessionEvent({ sessionId: 's1', event: systemEvent({ text: 'A', turn: 1, step: 1, seq: 2 }), at: 1 });
+
+  // Round 2, unchanged. The Host commits a message for **another** source; our
+  // section is untouched, so the committed text still matches.
+  watch.observeAssembly({ sessionId: 's1', configuredText: 'A', segmentText: 'A', at: 2 });
+  watch.observePreStep({ sessionId: 's1', turn: 2, step: 1 });
+  watch.observeSessionEvent({
+    sessionId: 's1',
+    event: systemEvent({
+      text: 'OTHER-DELTA',
+      turn: 2,
+      step: 1,
+      seq: 3,
+      sections: [{ name: 'harness:identity', state: 'active', order: 0, contentIndex: 0 }],
+    }),
+    at: 3,
+  });
+  const last = watch.status('s1').lastAssembly;
+  assert.equal(last.deliveryState, 'delivered');
+  assert.equal(
+    last.deliveryBasis,
+    'committed',
+    'this message did not carry our section, so the proof is the committed text',
+  );
 });

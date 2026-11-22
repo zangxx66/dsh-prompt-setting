@@ -719,7 +719,13 @@
             })
           : t('assemblyDeliveryBasisCommitted');
       }
-      return last.deliveryState === 'waiting' ? t('assemblyDeliveryWaiting') : t('assemblyDeliveryUnconfirmed');
+      if (last.deliveryState === 'waiting') return t('assemblyDeliveryWaiting');
+      if (last.deliveryState === 'unconfirmed') return t('assemblyDeliveryUnconfirmed');
+      // g-100 B1: the two terminal states a round can reach without a delivery
+      // verdict. Saying `waiting` here would be the stuck UI the review found.
+      return t(
+        last.deliveryState === 'not-applicable' ? 'assemblyDeliveryNotApplicable' : 'assemblyDeliveryUnknown',
+      );
     }
 
     /**
@@ -745,10 +751,14 @@
       if (last !== null) {
         const assembled = last.assemblyState === 'assembled';
         const delivered = last.deliveryState === 'delivered';
+        // g-100 B1: `unknown` (the round ended without readable committed text)
+        // must not read as「未确认」or「等待」— it is its own terminal answer.
         const summary = assembled
           ? delivered
             ? t('barSummaryDelivered')
-            : t('barSummaryUnconfirmed')
+            : last.deliveryState === 'unknown'
+              ? t('barSummaryUnknown')
+              : t('barSummaryUnconfirmed')
           : t('barSummaryNotAssembled');
         const basis = typeof last.deliveryBasis === 'string' ? fmt(t('assemblyLastBasis'), { basis: last.deliveryBasis }) : '';
         return {
@@ -774,25 +784,29 @@
 
     /**
      * g-100: whether the「高级」block should read `/assembly-status` once more,
-     * and whether that read advances the bounded historical window.
+     * and whether that read advances the bounded follow-up window.
      *
      * Three reasons, and only three (the page must not poll a quiet
      * conversation forever):
      *   - a key-node notice whose delivery is still `waiting` (settled by a
      *     session event that arrives after the assembly);
-     *   - the latest round still `waiting` (g-100: no key node, same reason);
+     *   - the latest round `assembled` and still `waiting` **while some committed
+     *     view is readable** — an empty section or an unreadable committed fold
+     *     can never resolve, so it earns no read (review g-100 B2);
      *   - a historical/restarted conversation — `record === null` while the
-     *     **session log** already folds to committed sections. A fixed number of
-     *     follow-ups (2.5 s each) is what lets the first message sent from that
-     *     conversation become visible without a tab switch; after the cap the
-     *     window closes and the next tab switch/reload opens a fresh one.
+     *     **session log** already folds to committed sections.
+     * All three share **one** budget (`historyLimit`): the first message sent
+     * from a historical conversation becomes visible without a tab switch, and
+     * after the cap the window closes. A tab switch/reload starts a fresh window
+     * because the effect re-creates its counter; nothing here reads forever.
      * @param payload - a `GET /prompt-setting/assembly-status` payload, or null.
-     * @param historyPolls - follow-up reads already made for the historical shape.
-     * @param historyLimit - the cap of that window.
+     * @param historyPolls - follow-up reads already made in this window.
+     * @param historyLimit - the cap of the shared window (`ASSEMBLY_HISTORY_POLL_LIMIT`).
      * @returns `{follow, countHistory}` — `follow` schedules one more read,
-     *   `countHistory` says this one belongs to the historical window.
+     *   `countHistory` says this one belongs to the bounded window.
      */
     function assemblyFollowUpPlanOf(payload, historyPolls, historyLimit) {
+      const limit = Number.isSafeInteger(historyLimit) && historyLimit >= 0 ? historyLimit : 8;
       const record =
         payload !== null && typeof payload === 'object' && payload.record !== null && typeof payload.record === 'object'
           ? payload.record
@@ -804,15 +818,32 @@
         record.notice.delivery !== null &&
         typeof record.notice.delivery === 'object' &&
         record.notice.delivery.state === 'waiting';
-      const lastWaiting =
+      const last = lastRoundOf(payload);
+      const committedFold = payload !== null && typeof payload === 'object' ? payload.committed : null;
+      const committedReadable =
+        committedFold !== null && typeof committedFold === 'object' && committedFold.available === true;
+      const ownCommitted =
         record !== null &&
-        record.lastAssembly !== null &&
-        typeof record.lastAssembly === 'object' &&
-        record.lastAssembly.deliveryState === 'waiting';
-      const count = committedSectionCountOf(payload);
-      const historyOnly = record === null && count !== null && count > 0;
-      const countHistory = historyOnly && historyPolls < historyLimit;
-      return { follow: noticeWaiting || lastWaiting || countHistory, countHistory };
+        record.committed !== null &&
+        typeof record.committed === 'object' &&
+        Array.isArray(record.committed.sections) &&
+        record.committed.sections.length > 0;
+      // A latest round earns a follow-up only while it can still change: the
+      // section was really assembled and **some** committed view is readable.
+      // An empty section (the host reports `not-applicable`) and an unreadable
+      // committed fold (the host reports `unknown`) can never resolve, so
+      // polling them would be the infinite read the review found. Every reason
+      // shares one bounded window, and a tab switch/reload starts a fresh one.
+      const lastWaiting =
+        last !== null &&
+        last.assemblyState === 'assembled' &&
+        last.deliveryState === 'waiting' &&
+        (committedReadable || ownCommitted);
+      const committedCount = committedSectionCountOf(payload);
+      const historyOnly = record === null && committedCount !== null && committedCount > 0;
+      const wantsMore = noticeWaiting || lastWaiting || historyOnly;
+      const countHistory = wantsMore && historyPolls < limit;
+      return { follow: countHistory, countHistory };
     }
 
     /**

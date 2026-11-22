@@ -20114,3 +20114,186 @@ test('client g-100: the bar states the latest round or the committed set instead
   tree = await bar.flush();
   assert.equal(barValueOf(tree, 'bar-assembly'), page.zh.barSummaryNone);
 });
+
+// ---------------------------------------------------------------------------
+// g-100 B1/B2: the terminal delivery states and the bounded follow-up window.
+//
+// The review found two ways the page could look stuck forever: a round whose
+// delivery can never be proven, and a follow-up read that never stops. Both are
+// pure policy, so they are asserted directly through `__internals`.
+// ---------------------------------------------------------------------------
+
+test('client g-100 B1: "not-applicable" and "unknown" are their own sentences, never「等待」or「未确认」', async () => {
+  const notApplicable = lastRoundFixture({
+    lastAssembly: {
+      ...lastRoundFixture().lastAssembly,
+      assemblyState: 'empty',
+      deliveryState: 'not-applicable',
+      deliveryBasis: null,
+      textMatched: null,
+    },
+  });
+  const unknown = lastRoundFixture({
+    lastAssembly: {
+      ...lastRoundFixture().lastAssembly,
+      deliveryState: 'unknown',
+      deliveryBasis: null,
+      textMatched: null,
+    },
+  });
+
+  const emptyPage = makeOpenPage({
+    useSessions: sessionsHook(SESSIONS_STATE),
+    responses: defaultResponses({
+      [PATHS.assemblyStatus]: {
+        payload: assemblyFixture({ session: 's2', record: notApplicable, committed: committedFoldFixture(null) }),
+      },
+    }),
+  });
+  const emptyTree = await openTab(emptyPage, 'advanced');
+  const emptyBlock = oneBy(emptyTree, 'data-region', 'assembly-status');
+  assert.equal(emptyBlock.props['data-delivery-state'], 'not-applicable');
+  assert.ok(hasText(oneBy(emptyTree, 'data-region', 'assembly-last-round'), emptyPage.zh.assemblyDeliveryNotApplicable));
+
+  const unknownPage = makeOpenPage({
+    useSessions: sessionsHook(SESSIONS_STATE),
+    responses: defaultResponses({
+      [PATHS.assemblyStatus]: {
+        payload: assemblyFixture({ session: 's2', record: unknown, committed: committedFoldFixture(null) }),
+      },
+    }),
+  });
+  const unknownTree = await openTab(unknownPage, 'advanced');
+  const unknownBlock = oneBy(unknownTree, 'data-region', 'assembly-status');
+  assert.equal(unknownBlock.props['data-delivery-state'], 'unknown');
+  assert.ok(hasText(oneBy(unknownTree, 'data-region', 'assembly-last-round'), unknownPage.zh.assemblyDeliveryUnknown));
+
+  // The bar says the same thing in its short form.
+  const barPage = makePage({
+    primitives: 'throw',
+    responses: defaultResponses({
+      [PATHS.assemblyStatus]: {
+        payload: assemblyFixture({ session: 's2', record: unknown, committed: committedFoldFixture('MINE') }),
+      },
+    }),
+  });
+  const bar = makeAssemblyBar(barPage, { session: { sessionId: 's2' } });
+  const barTree = await bar.flush();
+  assert.equal(
+    barValueOf(barTree, 'bar-assembly'),
+    barPage.zh.barLastSummary.replace('{summary}', barPage.zh.barSummaryUnknown),
+  );
+  assert.equal(barRegionOf(barTree, 'bar-assembly').props['data-tone'], 'warn');
+});
+
+test('client g-100 B2: the follow-up window is shared, bounded, and never polls an unprovable round', () => {
+  const policy = loadClient('throw').module.__internals.assemblyAside;
+  const limit = policy.HISTORY_POLL_LIMIT;
+  assert.equal(limit, 8);
+  const fold = (sections) => ({
+    available: true,
+    reason: null,
+    sections,
+    complete: false,
+    needsRebuild: false,
+    messages: [],
+  });
+  const recordOf = (lastAssembly, notice = null) => ({
+    notice,
+    lastAssembly,
+    committed: { sections: [] },
+  });
+  const emptyLast = {
+    assemblyState: 'empty',
+    deliveryState: 'waiting',
+    deliveryBasis: null,
+    textMatched: null,
+  };
+  const waitingLast = {
+    assemblyState: 'assembled',
+    deliveryState: 'waiting',
+    deliveryBasis: null,
+    textMatched: null,
+  };
+
+  // 1) An empty round can never resolve — no follow-up, whatever the budget.
+  assert.equal(
+    policy.followUpPlan({ record: recordOf(emptyLast), committed: fold([{ name: 'x', text: 'a' }]) }, 0, limit).follow,
+    false,
+  );
+  // 2) An assembled, waiting round with a readable committed view follows…
+  const waitingPayload = { record: recordOf(waitingLast), committed: fold([{ name: 'x', text: 'a' }]) };
+  assert.equal(policy.followUpPlan(waitingPayload, 0, limit).follow, true);
+  assert.equal(policy.followUpPlan(waitingPayload, limit - 1, limit).follow, true);
+  // …but stops at the cap (8 reads → stop).
+  assert.equal(policy.followUpPlan(waitingPayload, limit, limit).follow, false, '满 8 次后停止');
+  // 3) An unreadable committed fold is terminal too: no follow-up.
+  assert.equal(
+    policy.followUpPlan(
+      { record: recordOf(waitingLast), committed: { available: false, reason: 'x', sections: [] } },
+      0,
+      limit,
+    ).follow,
+    false,
+  );
+  // 4) A historical conversation (no record, committed sections) follows, and
+  //    shares the same budget; without committed sections it does not.
+  assert.equal(
+    policy.followUpPlan({ record: null, committed: fold([{ name: 'x', text: 'a' }]) }, 0, limit).follow,
+    true,
+  );
+  assert.equal(policy.followUpPlan({ record: null, committed: fold([]) }, 0, limit).follow, false);
+  // 5) A waiting notice shares the same window, so it cannot poll forever either.
+  const noticeRecord = recordOf(null, { delivery: { state: 'waiting' } });
+  assert.equal(
+    policy.followUpPlan({ record: noticeRecord, committed: fold([]) }, limit, limit).follow,
+    false,
+    'notice waiting 也受同一窗口约束',
+  );
+});
+
+test('client g-100 B2: re-entering「高级」restarts a bounded window only while the answer still wants evidence', async () => {
+  const waitingRecord = lastRoundFixture({
+    lastAssembly: {
+      ...lastRoundFixture().lastAssembly,
+      deliveryState: 'waiting',
+      deliveryBasis: null,
+      textMatched: null,
+    },
+  });
+  const page = makeOpenPage({
+    useSessions: sessionsHook(SESSIONS_STATE),
+    responses: defaultResponses({
+      [PATHS.assemblyStatus]: {
+        payload: assemblyFixture({ session: 's2', record: waitingRecord, committed: committedFoldFixture('MINE') }),
+      },
+    }),
+  });
+  let tree = await openTab(page, 'advanced');
+  const afterFirst = urlsFor(page, PATHS.assemblyStatus).length;
+  assert.ok(afterFirst >= 1, 'the tab entry reads at least once');
+  // Leave and come back: the cached answer still wants evidence, so the window
+  // restarts (one read) instead of freezing a「waiting」forever.
+  await openTab(page, 'mine');
+  tree = await openTab(page, 'advanced');
+  assert.ok(
+    urlsFor(page, PATHS.assemblyStatus).length > afterFirst,
+    'a waiting answer is re-read on re-entry; only a terminal answer reuses the cache',
+  );
+  assert.equal(oneBy(tree, 'data-region', 'assembly-status').props['data-delivery-state'], 'waiting');
+
+  // A terminal answer (delivered) keeps the g-073 R3 reuse: re-entry costs nothing.
+  const settledPage = makeOpenPage({
+    useSessions: sessionsHook(SESSIONS_STATE),
+    responses: defaultResponses({
+      [PATHS.assemblyStatus]: {
+        payload: assemblyFixture({ session: 's2', record: lastRoundFixture(), committed: committedFoldFixture(null) }),
+      },
+    }),
+  });
+  await openTab(settledPage, 'advanced');
+  const settledReads = urlsFor(settledPage, PATHS.assemblyStatus).length;
+  await openTab(settledPage, 'mine');
+  await openTab(settledPage, 'advanced');
+  assert.equal(urlsFor(settledPage, PATHS.assemblyStatus).length, settledReads, '终态复用缓存（g-073 R3 不变）');
+});

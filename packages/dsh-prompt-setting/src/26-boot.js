@@ -284,6 +284,23 @@
           sessionTick: composerBarSessionTick,
           liveIoOf: composerBarLiveIoOf,
         },
+        /**
+         * g-100: the latest-round / historical-session policy, asserted directly.
+         *
+         * A rendered tree cannot express "should this read happen again?" — the
+         * bounded follow-up window (`historyPolls` vs `HISTORY_POLL_LIMIT`) is a
+         * decision with no DOM, and the review requires it to be pinned without a
+         * real timer. The same entry exposes the shape readers the two surfaces
+         * share (`lastRoundOf` / `committedSectionCountOf`) and the limit itself,
+         * so a case can assert "8 reads then stop" instead of re-typing 8.
+         */
+        assemblyAside: {
+          lastRoundOf,
+          committedSectionCountOf,
+          followUpPlan: assemblyFollowUpPlanOf,
+          HISTORY_POLL_LIMIT: ASSEMBLY_HISTORY_POLL_LIMIT,
+          render: renderAssemblyAside,
+        },
         /** g-097: the inspector's IO-free half (rows / totals / seat / focus), asserted directly. */
         promptInspector: {
           REGION: PROMPT_INSPECTOR_REGION,

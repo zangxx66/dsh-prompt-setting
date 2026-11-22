@@ -11540,3 +11540,58 @@ scrim 与面板都显式 `pointerEvents: 'auto'`。**不**做 DOM 增强、**不
   这是设计选择，不是缺陷。
 - 交付层仍不声称 HTTP 请求真的发出（与 §21 既有口径一致）。
 - 空插件段（未配置 Prompt）的轮次保持 `waiting`，界面显示未装配，不伪造 delivered。
+
+## 179. g-100 att-002 返工：最近一轮的终态与有界 follow-up（2026-11-23，基线 `ab3c2f8`，隔离工作树 `g-100-att-02`）
+
+独立评审对 `ab3c2f8` 判 BLOCK，两项阻断都在「状态机缺终态」与「客户端轮询无上限」上。本轮保持其余设计，
+只修这两处并补测。
+
+### 一、BLOCK 1：waiting 会无限悬挂
+
+- **现象**：空插件段（未配置 Prompt）或 committed 不可见时，`lastAssemblyMatches` 恒为 `null`，
+  `deliveryState` 永远停在 `waiting`；而每次装配又把它重置为 `waiting`，页面因此永远显示「等待」。
+- **原理**：`waiting` 的语义是「本轮尚无证据、边界未到」，不是「永远不会有证据」。后两种情形在
+  **轮次边界**（该轮 `step/end`，或下一次 `agent/pre-step`）之后已经不可能再获得证据，必须收敛为终态；
+  否则状态机里就有一个没有出边的节点。
+- **修法**：新增 `settleLastAtBoundary(last, matched)`，在边界处统一结算：
+  - `assemblyState === 'empty'` → **`not-applicable`**（没有可送达内容）；
+  - `matched === null`（本 mount 看不到 committed 段）→ **`unknown`**；
+  - `true` / `false` → `delivered` / `unconfirmed`（不变）。
+  每次装配仍重置 `waiting`（新轮次无证据），但边界一定会结束它。`status()` 读**不改 record**：
+  非空 `waiting` 原样返回（真正在飞行中）；`not-applicable`/`delivered`/`unconfirmed` 为终态；
+  只有 `unknown` 会在**返回的副本**上被会话日志的 fold 重新打开（历史会话的路由兜底）。
+- **不改读语义的理由**：若读时用旧 committed 结算 `waiting`，就会把「本轮尚未结束」伪造成
+  `delivered`——这正是 §21.3 禁止的「读不产生结论」。所以读只收敛永远无法证明的形状（空段读时也转
+  `not-applicable`），等待中的轮次交给边界事件。
+- **断言**：空段在 step/end 与 pre-step 两种边界都收敛 `not-applicable`；committed 不可见收敛
+  `unknown`；每次装配重置 `waiting` 且每个边界结束后不再悬挂；`unknown` 可被路由 fold 重开为
+  `delivered`；「另一来源的 system/message」使 committed 匹配时 `basis` 为 `committed` 而非
+  `system-message`（`eventCarriesSection` 分支）。
+
+### 二、BLOCK 2：客户端 follow-up 无上限
+
+- **现象**：`assemblyFollowUpPlanOf` 的 `lastWaiting` 只要 `deliveryState === 'waiting'` 就 `follow`，
+  不区分空段，也不计入窗口；高级 tab 打开且空段时每 2.5 s 无限重读。
+- **原理**：follow-up 的价值是「再读一次可能拿到新证据」。空段与不可读 committed 永远不会有新证据；
+  其余等待情形也应有上限，否则安静会话会被一直轮询。
+- **修法**：`followUpPlan` 只对「`assemblyState === 'assembled'` 且 `waiting` 且存在可读 committed
+  视图」的最近一轮 follow；历史态（`record === null` + 会话日志有段）与 notice waiting 也全部并入
+  **同一个** `ASSEMBLY_HISTORY_POLL_LIMIT`（8 次 × 2.5 s）窗口，满 8 次即停。缓存的答案记
+  `follow`：切 tab/reload 时只有「仍想获得证据」的答案会重新开窗，终态答案沿用 g-073 R3 的复用。
+  纯函数通过 `__internals.assemblyAside.followUpPlan` 暴露。
+- **断言**：空段 waiting 不 follow；assembled+waiting（committed 可读）在窗口内 follow、满 8 次停；
+  committed 不可读不 follow；历史态 follow 且共享窗口；notice waiting 也受同一上限；组件级：waiting
+  答案切走再切回会重新读取，终态答案复用缓存（请求数不变）。
+
+### 三、文案与文档
+
+- 新增 3 个 locale 键（8 语言，620 键/语言）：`assemblyDeliveryNotApplicable`、
+  `assemblyDeliveryUnknown`、`barSummaryUnknown`；「等待」只用于 `waiting`。
+- CONTRACT §21.1/§21.3/§21.5 更新，新增 §21.8「最近一轮状态机」；README 中英补充终态与有界窗口；
+  `test/locale.test.mjs` 基准数与段坐标随产物重算。
+
+### 四、验证
+
+- `test/assembly-watch.test.mjs` 57 pass（新增/改写 6 条）；`test/client.test.mjs` 401 pass（新增 3 条，
+  含 follow-up 纯函数与切 tab 重置）；`test/route.test.mjs` 116 pass。
+- 全量 **1149 pass / 0 fail**；`node scripts/verify.mjs` 6 步 0 失败。

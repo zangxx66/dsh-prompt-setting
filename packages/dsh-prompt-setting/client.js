@@ -1253,6 +1253,8 @@ window.__ModuleLoader__.load({
       assemblyDeliveryWaiting: '尚未观测到本步的 system/message 事件。',
       assemblyDeliveryDelivered: '已进入本次请求的 messages（{op}）。',
       assemblyDeliveryUnconfirmed: '本步已提交的文本与本段不一致，未确认已进入本次请求。',
+      assemblyDeliveryNotApplicable: '本轮插件段为空，没有可送达的内容。',
+      assemblyDeliveryUnknown: '轮次已结束，但无法读取已提交文本，无法判定。',
       assemblyOpAppend: '新增 system/message',
       assemblyOpReplace: '改写 head system/message',
       assemblyTextMatchedYes: '送达文本包含该 Prompt 全文',
@@ -1614,6 +1616,7 @@ window.__ModuleLoader__.load({
       barSummaryUnconfirmed: '已装配 · 未确认',
       barSummaryNotAssembled: '未装配',
       barSummaryNone: '暂无',
+      barSummaryUnknown: '已装配 · 无法判定',
       barLastSummary: '最近一轮 · {summary}',
       barHistoryCommitted: '历史已提交 {sections} 段',
       barUserLabel: '用户',
@@ -2958,7 +2961,13 @@ window.__ModuleLoader__.load({
             })
           : t('assemblyDeliveryBasisCommitted');
       }
-      return last.deliveryState === 'waiting' ? t('assemblyDeliveryWaiting') : t('assemblyDeliveryUnconfirmed');
+      if (last.deliveryState === 'waiting') return t('assemblyDeliveryWaiting');
+      if (last.deliveryState === 'unconfirmed') return t('assemblyDeliveryUnconfirmed');
+      // g-100 B1: the two terminal states a round can reach without a delivery
+      // verdict. Saying `waiting` here would be the stuck UI the review found.
+      return t(
+        last.deliveryState === 'not-applicable' ? 'assemblyDeliveryNotApplicable' : 'assemblyDeliveryUnknown',
+      );
     }
 
     /**
@@ -2984,10 +2993,14 @@ window.__ModuleLoader__.load({
       if (last !== null) {
         const assembled = last.assemblyState === 'assembled';
         const delivered = last.deliveryState === 'delivered';
+        // g-100 B1: `unknown` (the round ended without readable committed text)
+        // must not read as「未确认」or「等待」— it is its own terminal answer.
         const summary = assembled
           ? delivered
             ? t('barSummaryDelivered')
-            : t('barSummaryUnconfirmed')
+            : last.deliveryState === 'unknown'
+              ? t('barSummaryUnknown')
+              : t('barSummaryUnconfirmed')
           : t('barSummaryNotAssembled');
         const basis = typeof last.deliveryBasis === 'string' ? fmt(t('assemblyLastBasis'), { basis: last.deliveryBasis }) : '';
         return {
@@ -3013,25 +3026,29 @@ window.__ModuleLoader__.load({
 
     /**
      * g-100: whether the「高级」block should read `/assembly-status` once more,
-     * and whether that read advances the bounded historical window.
+     * and whether that read advances the bounded follow-up window.
      *
      * Three reasons, and only three (the page must not poll a quiet
      * conversation forever):
      *   - a key-node notice whose delivery is still `waiting` (settled by a
      *     session event that arrives after the assembly);
-     *   - the latest round still `waiting` (g-100: no key node, same reason);
+     *   - the latest round `assembled` and still `waiting` **while some committed
+     *     view is readable** — an empty section or an unreadable committed fold
+     *     can never resolve, so it earns no read (review g-100 B2);
      *   - a historical/restarted conversation — `record === null` while the
-     *     **session log** already folds to committed sections. A fixed number of
-     *     follow-ups (2.5 s each) is what lets the first message sent from that
-     *     conversation become visible without a tab switch; after the cap the
-     *     window closes and the next tab switch/reload opens a fresh one.
+     *     **session log** already folds to committed sections.
+     * All three share **one** budget (`historyLimit`): the first message sent
+     * from a historical conversation becomes visible without a tab switch, and
+     * after the cap the window closes. A tab switch/reload starts a fresh window
+     * because the effect re-creates its counter; nothing here reads forever.
      * @param payload - a `GET /prompt-setting/assembly-status` payload, or null.
-     * @param historyPolls - follow-up reads already made for the historical shape.
-     * @param historyLimit - the cap of that window.
+     * @param historyPolls - follow-up reads already made in this window.
+     * @param historyLimit - the cap of the shared window (`ASSEMBLY_HISTORY_POLL_LIMIT`).
      * @returns `{follow, countHistory}` — `follow` schedules one more read,
-     *   `countHistory` says this one belongs to the historical window.
+     *   `countHistory` says this one belongs to the bounded window.
      */
     function assemblyFollowUpPlanOf(payload, historyPolls, historyLimit) {
+      const limit = Number.isSafeInteger(historyLimit) && historyLimit >= 0 ? historyLimit : 8;
       const record =
         payload !== null && typeof payload === 'object' && payload.record !== null && typeof payload.record === 'object'
           ? payload.record
@@ -3043,15 +3060,32 @@ window.__ModuleLoader__.load({
         record.notice.delivery !== null &&
         typeof record.notice.delivery === 'object' &&
         record.notice.delivery.state === 'waiting';
-      const lastWaiting =
+      const last = lastRoundOf(payload);
+      const committedFold = payload !== null && typeof payload === 'object' ? payload.committed : null;
+      const committedReadable =
+        committedFold !== null && typeof committedFold === 'object' && committedFold.available === true;
+      const ownCommitted =
         record !== null &&
-        record.lastAssembly !== null &&
-        typeof record.lastAssembly === 'object' &&
-        record.lastAssembly.deliveryState === 'waiting';
-      const count = committedSectionCountOf(payload);
-      const historyOnly = record === null && count !== null && count > 0;
-      const countHistory = historyOnly && historyPolls < historyLimit;
-      return { follow: noticeWaiting || lastWaiting || countHistory, countHistory };
+        record.committed !== null &&
+        typeof record.committed === 'object' &&
+        Array.isArray(record.committed.sections) &&
+        record.committed.sections.length > 0;
+      // A latest round earns a follow-up only while it can still change: the
+      // section was really assembled and **some** committed view is readable.
+      // An empty section (the host reports `not-applicable`) and an unreadable
+      // committed fold (the host reports `unknown`) can never resolve, so
+      // polling them would be the infinite read the review found. Every reason
+      // shares one bounded window, and a tab switch/reload starts a fresh one.
+      const lastWaiting =
+        last !== null &&
+        last.assemblyState === 'assembled' &&
+        last.deliveryState === 'waiting' &&
+        (committedReadable || ownCommitted);
+      const committedCount = committedSectionCountOf(payload);
+      const historyOnly = record === null && committedCount !== null && committedCount > 0;
+      const wantsMore = noticeWaiting || lastWaiting || historyOnly;
+      const countHistory = wantsMore && historyPolls < limit;
+      return { follow: countHistory, countHistory };
     }
 
     /**
@@ -9845,28 +9879,28 @@ window.__ModuleLoader__.load({
         if (tab !== 'advanced') return undefined;
         const scopeKey = advancedScopeArg === null ? '' : advancedScopeArg;
         const read = assemblyReadRef.current;
-        if (read !== null && read.scope === scopeKey && read.reload === reload) return undefined;
+        // g-100: reuse the cached answer unless it still wanted evidence — a
+        // waiting notice/round then starts a fresh bounded window on re-entry;
+        // a terminal answer keeps the g-073 R3 reuse.
+        if (read !== null && read.scope === scopeKey && read.reload === reload && read.follow !== true) {
+          return undefined;
+        }
         let cancelled = false;
         let timer = null;
-        // g-100: bounded follow-ups for the historical/restarted shape (no
-        // record, but committed sections in the session log).
+        // g-100: one bounded window per tab entry for every follow-up reason;
+        // this effect re-creates the counter, so a switch/reload resets it.
         let historyPolls = 0;
         const query = scopeKey === '' ? '' : `?session=${encodeURIComponent(scopeKey)}`;
-        // One read per mount/tab/scope change, plus follow-ups in three cases:
-        //   - a notice whose delivery layer is still `waiting` (settled by a
-        //     session event that arrives after the assembly);
-        //   - the latest round still `waiting` (g-100: no key node, same reason);
-        //   - a historical/restarted conversation: nothing in memory yet, but the
-        //     session log has committed sections — read a bounded number of times
-        //     so the first message sent here becomes visible, then stop.
+        // One read per tab/scope change, plus follow-ups for the three reasons
+        // `assemblyFollowUpPlanOf` decides (notice waiting; assembled round
+        // waiting with a readable committed view; historical/restarted shape) —
+        // all inside one 8-read window. An empty/unreadable round never follows.
         // Nothing here writes to a session and nothing reaches the model.
         const run = async () => {
           const result = await requestJson(`${ASSEMBLY_STATUS_PATH}${query}`);
           if (cancelled) return;
-          // Recorded only once an answer really arrived: a read cancelled by a tab
-          // switch is retried, never remembered as done.
-          assemblyReadRef.current = { scope: scopeKey, reload };
           if (!result.ok) {
+            // A failed read is not remembered: the next tab entry retries.
             setAssembly((current) => ({ ...current, phase: 'error', error: result.error }));
             return;
           }
@@ -9878,10 +9912,11 @@ window.__ModuleLoader__.load({
             error: null,
             enabled: payload !== null && typeof payload === 'object' && payload.enabled === true,
           }));
-          // g-100: the decision is a pure function (`04-helpers-a.js`), so the
-          // three follow-up reasons stay one code path the unit cases drive.
+          // g-100: one pure decision (`04-helpers-a.js`) drives the bounded
+          // window; `follow` is cached so a re-entry knows whether to read again.
           const plan = assemblyFollowUpPlanOf(payload, historyPolls, ASSEMBLY_HISTORY_POLL_LIMIT);
           if (plan.countHistory) historyPolls += 1;
+          assemblyReadRef.current = { scope: scopeKey, reload, follow: plan.follow };
           if (plan.follow) timer = setTimeout(run, ASSEMBLY_POLL_MS);
         };
         void run();
@@ -16046,6 +16081,8 @@ window.__ModuleLoader__.load({
       assemblyDeliveryWaiting: 'No system/message event has been observed for this step yet.',
       assemblyDeliveryDelivered: 'Delivered into this request\'s messages ({op}).',
       assemblyDeliveryUnconfirmed: 'The step’s committed text does not match this section, so delivery into this request is unconfirmed.',
+      assemblyDeliveryNotApplicable: 'This round\'s plugin section is empty, so there was nothing to deliver.',
+      assemblyDeliveryUnknown: 'The round ended, but the committed text could not be read, so delivery is unknown.',
       assemblyOpAppend: 'an appended system/message',
       assemblyOpReplace: 'a rewritten head system/message',
       assemblyTextMatchedYes: 'the delivered text carries the full prompt',
@@ -16407,6 +16444,7 @@ window.__ModuleLoader__.load({
       barSummaryUnconfirmed: 'Assembled · unconfirmed',
       barSummaryNotAssembled: 'Not assembled',
       barSummaryNone: 'None yet',
+      barSummaryUnknown: 'Assembled · unknown',
       barLastSummary: 'Latest round · {summary}',
       barHistoryCommitted: 'History committed: {sections}',
       barUserLabel: 'User',
@@ -16667,6 +16705,8 @@ window.__ModuleLoader__.load({
       assemblyDeliveryWaiting: 'このステップについて system/message イベントはまだ観測されていません。',
       assemblyDeliveryDelivered: 'このリクエストのメッセージに配信済み({op})。',
       assemblyDeliveryUnconfirmed: 'このステップでコミットされたテキストがこのセクションと一致せず、今回のリクエストへの配送は未確認です。',
+      assemblyDeliveryNotApplicable: '今回のプラグインセクションは空のため、配送する内容がありません。',
+      assemblyDeliveryUnknown: 'ラウンドは終了しましたが、コミット済みテキストを読めないため判定できません。',
       assemblyOpAppend: '追加された system/message',
       assemblyOpReplace: '書き換えられた先頭 system/message',
       assemblyTextMatchedYes: '配信されたテキストにプロンプト全体が含まれています',
@@ -17028,6 +17068,7 @@ window.__ModuleLoader__.load({
       barSummaryUnconfirmed: '組み立て済み · 未確認',
       barSummaryNotAssembled: '未組み立て',
       barSummaryNone: 'まだなし',
+      barSummaryUnknown: 'アセンブル済み · 判定不能',
       barLastSummary: '最近のラウンド · {summary}',
       barHistoryCommitted: '履歴コミット {sections}',
       barUserLabel: 'ユーザー',
@@ -17288,6 +17329,8 @@ window.__ModuleLoader__.load({
       assemblyDeliveryWaiting: 'Aún no se ha observado ningún evento de sistema o mensaje para este paso.',
       assemblyDeliveryDelivered: 'Entregado en los mensajes de esta solicitud ({op}).',
       assemblyDeliveryUnconfirmed: 'El texto confirmado del paso no coincide con esta sección, así que no se confirma su entrega en esta solicitud.',
+      assemblyDeliveryNotApplicable: 'La sección de este plugin está vacía en esta ronda, así que no había nada que entregar.',
+      assemblyDeliveryUnknown: 'La ronda terminó, pero no se pudo leer el texto confirmado, así que la entrega es desconocida.',
       assemblyOpAppend: 'un sistema o mensaje añadido',
       assemblyOpReplace: 'un sistema o mensaje inicial reescrito',
       assemblyTextMatchedYes: 'el texto entregado lleva el prompt completo',
@@ -17649,6 +17692,7 @@ window.__ModuleLoader__.load({
       barSummaryUnconfirmed: 'Ensamblado · sin confirmar',
       barSummaryNotAssembled: 'No ensamblado',
       barSummaryNone: 'Ninguno todavía',
+      barSummaryUnknown: 'Ensamblado · desconocido',
       barLastSummary: 'Última ronda · {summary}',
       barHistoryCommitted: 'Historial confirmado: {sections}',
       barUserLabel: 'Usuario',
@@ -17909,6 +17953,8 @@ window.__ModuleLoader__.load({
       assemblyDeliveryWaiting: 'Aucun événement système/message n\'a encore été observé pour cette étape.',
       assemblyDeliveryDelivered: 'Livré dans les messages de cette requête ({op}).',
       assemblyDeliveryUnconfirmed: 'Le texte validé de l’étape ne correspond pas à cette section ; la livraison dans cette requête n’est pas confirmée.',
+      assemblyDeliveryNotApplicable: 'La section de ce plugin est vide pour cette exécution : il n\'y avait rien à livrer.',
+      assemblyDeliveryUnknown: 'L\'exécution est terminée, mais le texte validé est illisible ; la livraison est donc inconnue.',
       assemblyOpAppend: 'un système/message ajouté',
       assemblyOpReplace: 'un système/message de tête réécrit',
       assemblyTextMatchedYes: 'le texte livré contient le prompt complet',
@@ -18270,6 +18316,7 @@ window.__ModuleLoader__.load({
       barSummaryUnconfirmed: 'Assemblé · non confirmé',
       barSummaryNotAssembled: 'Non assemblé',
       barSummaryNone: 'Aucun pour l\'instant',
+      barSummaryUnknown: 'Assemblé · inconnu',
       barLastSummary: 'Dernière exécution · {summary}',
       barHistoryCommitted: 'Historique validé : {sections}',
       barUserLabel: 'Utilisateur',
@@ -18530,6 +18577,8 @@ window.__ModuleLoader__.load({
       assemblyDeliveryWaiting: 'Für diesen Schritt wurde noch kein system/message-Ereignis beobachtet.',
       assemblyDeliveryDelivered: 'In die Nachrichten dieser Anfrage zugestellt ({op}).',
       assemblyDeliveryUnconfirmed: 'Der bestätigte Text des Schritts entspricht nicht diesem Abschnitt; die Zustellung in diese Anfrage ist unbestätigt.',
+      assemblyDeliveryNotApplicable: 'Der Plugin-Abschnitt dieser Runde ist leer, es gab also nichts zuzustellen.',
+      assemblyDeliveryUnknown: 'Die Runde ist beendet, aber der übernommene Text war nicht lesbar; die Zustellung ist unbekannt.',
       assemblyOpAppend: 'eine angehängte system/message',
       assemblyOpReplace: 'eine umgeschriebene system/message am Kopf',
       assemblyTextMatchedYes: 'der zugestellte Text enthält den vollständigen Prompt',
@@ -18891,6 +18940,7 @@ window.__ModuleLoader__.load({
       barSummaryUnconfirmed: 'Zusammengestellt · unbestätigt',
       barSummaryNotAssembled: 'Nicht zusammengestellt',
       barSummaryNone: 'Noch keine',
+      barSummaryUnknown: 'Zusammengestellt · unbekannt',
       barLastSummary: 'Letzte Runde · {summary}',
       barHistoryCommitted: 'Verlauf übernommen: {sections}',
       barUserLabel: 'Benutzer',
@@ -19151,6 +19201,8 @@ window.__ModuleLoader__.load({
       assemblyDeliveryWaiting: 'Для этого шага пока не наблюдалось событие system/message.',
       assemblyDeliveryDelivered: 'Доставлено в сообщения этого запроса ({op}).',
       assemblyDeliveryUnconfirmed: 'Зафиксированный текст шага не совпадает с этим разделом, поэтому доставка в этот запрос не подтверждена.',
+      assemblyDeliveryNotApplicable: 'Раздел плагина в этом раунде пуст, доставлять было нечего.',
+      assemblyDeliveryUnknown: 'Раунд завершён, но зафиксированный текст прочитать не удалось; доставка неизвестна.',
       assemblyOpAppend: 'добавленное system/message',
       assemblyOpReplace: 'переписанное головное system/message',
       assemblyTextMatchedYes: 'доставленный текст несёт полный промпт',
@@ -19512,6 +19564,7 @@ window.__ModuleLoader__.load({
       barSummaryUnconfirmed: 'Собрано · не подтверждено',
       barSummaryNotAssembled: 'Не собрано',
       barSummaryNone: 'Пока нет',
+      barSummaryUnknown: 'Собрано · неизвестно',
       barLastSummary: 'Последний раунд · {summary}',
       barHistoryCommitted: 'В истории: {sections}',
       barUserLabel: 'Пользователь',
@@ -19772,6 +19825,8 @@ window.__ModuleLoader__.load({
       assemblyDeliveryWaiting: 'Nenhum evento de sistema/mensagem foi observado para esta etapa ainda.',
       assemblyDeliveryDelivered: 'Entregue nas mensagens desta solicitação ({op}).',
       assemblyDeliveryUnconfirmed: 'O texto confirmado do passo não corresponde a esta seção, então a entrega nesta solicitação não é confirmada.',
+      assemblyDeliveryNotApplicable: 'A seção deste plugin está vazia nesta rodada, então não havia nada a entregar.',
+      assemblyDeliveryUnknown: 'A rodada terminou, mas o texto confirmado não pôde ser lido; a entrega é desconhecida.',
       assemblyOpAppend: 'um sistema/mensagem anexado',
       assemblyOpReplace: 'um sistema/mensagem de cabeçalho reescrito',
       assemblyTextMatchedYes: 'o texto entregue carrega o prompt completo',
@@ -20133,6 +20188,7 @@ window.__ModuleLoader__.load({
       barSummaryUnconfirmed: 'Montado · não confirmado',
       barSummaryNotAssembled: 'Não montado',
       barSummaryNone: 'Nada ainda',
+      barSummaryUnknown: 'Montado · desconhecido',
       barLastSummary: 'Última rodada · {summary}',
       barHistoryCommitted: 'Histórico confirmado: {sections}',
       barUserLabel: 'Usuário',
@@ -20439,6 +20495,23 @@ window.__ModuleLoader__.load({
           sessionStatusEntryOf: composerBarSessionStatusEntryOf,
           sessionTick: composerBarSessionTick,
           liveIoOf: composerBarLiveIoOf,
+        },
+        /**
+         * g-100: the latest-round / historical-session policy, asserted directly.
+         *
+         * A rendered tree cannot express "should this read happen again?" — the
+         * bounded follow-up window (`historyPolls` vs `HISTORY_POLL_LIMIT`) is a
+         * decision with no DOM, and the review requires it to be pinned without a
+         * real timer. The same entry exposes the shape readers the two surfaces
+         * share (`lastRoundOf` / `committedSectionCountOf`) and the limit itself,
+         * so a case can assert "8 reads then stop" instead of re-typing 8.
+         */
+        assemblyAside: {
+          lastRoundOf,
+          committedSectionCountOf,
+          followUpPlan: assemblyFollowUpPlanOf,
+          HISTORY_POLL_LIMIT: ASSEMBLY_HISTORY_POLL_LIMIT,
+          render: renderAssemblyAside,
         },
         /** g-097: the inspector's IO-free half (rows / totals / seat / focus), asserted directly. */
         promptInspector: {

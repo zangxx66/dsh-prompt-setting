@@ -742,7 +742,9 @@ export function createAssemblyWatch(options = {}) {
           if (turn !== null) last.turn = turn;
           if (step !== null) last.step = step;
         } else if (last.turn !== turn || last.step !== step) {
-          settleLastAssembly(last, lastAssemblyMatches(record, last), 'committed');
+          // The previous round is over. This boundary is what stops a
+          // never-observable round from waiting forever (g-100 B1).
+          settleLastAtBoundary(last, lastAssemblyMatches(record, last));
         }
       }
       const target =
@@ -795,6 +797,39 @@ export function createAssemblyWatch(options = {}) {
       last.textMatched = false;
     }
     return last;
+  }
+
+  /**
+   * Settle the latest round **at a round boundary** (its own `step/end`, or the
+   * next `agent/pre-step` when that end was never observed).
+   *
+   * A boundary is the last moment a round can still gain evidence, so this is
+   * where `waiting` must end — every time, for every round. Two cases would
+   * otherwise hang forever (review g-100 B1):
+   *   - **an empty section** (`assemblyState: 'empty'`): nothing could have been
+   *     delivered, so the honest state is `not-applicable`, not "still waiting";
+   *   - **an unreadable committed section** (`matched === null`): no later event
+   *     can fill the gap, so the state converges to `unknown` instead of waiting
+   *     on evidence that will never arrive.
+   * @param last - `record.lastAssembly`.
+   * @param matched - `lastAssemblyMatches`'s answer (`true` / `false` / `null`).
+   * @returns the same object, for chaining.
+   */
+  function settleLastAtBoundary(last, matched) {
+    if (last === null || last === undefined) return last;
+    if (last.assemblyState === 'empty') {
+      last.deliveryState = 'not-applicable';
+      last.deliveryBasis = null;
+      last.textMatched = null;
+      return last;
+    }
+    if (matched === null) {
+      last.deliveryState = 'unknown';
+      last.deliveryBasis = null;
+      last.textMatched = null;
+      return last;
+    }
+    return settleLastAssembly(last, matched, 'committed');
   }
 
   /**
@@ -1091,13 +1126,15 @@ export function createAssemblyWatch(options = {}) {
         const step = event?.data?.step;
         // g-100: the latest round is settled by the same deadline. An unchanged
         // prompt commits nothing at all, so the committed text — not the absence
-        // of an event — is the verdict.
+        // of an event — is the verdict. `settleLastAtBoundary` also ends the two
+        // rounds that can never be proven (empty section, unreadable committed
+        // text), which is what keeps `waiting` from hanging (review B1).
         const lastRound = record.lastAssembly;
         if (lastRound !== null && lastRound.deliveryState === 'waiting') {
           if (!Number.isFinite(lastRound.turn) && Number.isFinite(turn)) lastRound.turn = turn;
           if (!Number.isFinite(lastRound.step) && Number.isFinite(step)) lastRound.step = step;
           if (lastRound.turn === turn && lastRound.step === step) {
-            settleLastAssembly(lastRound, lastAssemblyMatches(record, lastRound), 'committed');
+            settleLastAtBoundary(lastRound, lastAssemblyMatches(record, lastRound));
           }
         }
         const active = record.active;
@@ -1211,19 +1248,37 @@ export function createAssemblyWatch(options = {}) {
     const last = record === null || record === undefined ? null : record.lastAssembly;
     if (last === null) return null;
     const view = { ...last };
-    if (view.deliveryState !== 'waiting') return view;
+    // Final states are final: only `not-applicable` / `delivered` /
+    // `unconfirmed` are returned as they are.
+    if (
+      view.deliveryState === 'not-applicable' ||
+      view.deliveryState === 'delivered' ||
+      view.deliveryState === 'unconfirmed'
+    ) {
+      return view;
+    }
+    // g-100 B1: an empty round has nothing that could be delivered, so a read
+    // collapses it instead of showing a wait nothing can end.
+    if (view.assemblyState === 'empty') {
+      view.deliveryState = 'not-applicable';
+      view.deliveryBasis = null;
+      view.textMatched = null;
+      return view;
+    }
+    // A non-empty `waiting` round is **in flight**: its boundary has not been
+    // observed yet, and settling it from an older committed text would be the
+    // read inventing a verdict (review W4 / B1). It stays waiting.
+    if (view.deliveryState !== 'unknown') return view;
+    // `unknown` is a terminal state for this mount's own evidence, but the route
+    // may still hold the session log's fold — a historical conversation's round
+    // is exactly that shape. So `unknown` is re-opened here, read-only.
     const committedText =
       options !== null && typeof options === 'object' && typeof options.committedText === 'string'
         ? options.committedText
         : null;
-    if (committedText === null) {
-      // Without the session log's fold, only this mount's own observation may
-      // answer — and only when the committed section is a real text to compare.
-      const own = committedSectionText(record);
-      if (own === null) return view;
-      return settleLastAssembly(view, textDigest(own) === view.digest, 'committed');
-    }
-    return settleLastAssembly(view, textDigest(committedText) === view.digest, 'committed');
+    const text = committedText !== null ? committedText : committedSectionText(record);
+    if (text === null) return view;
+    return settleLastAssembly(view, textDigest(text) === view.digest, 'committed');
   }
 
   /**
