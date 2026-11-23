@@ -20297,3 +20297,90 @@ test('client g-100 B2: re-entering「高级」restarts a bounded window only whi
   await openTab(settledPage, 'advanced');
   assert.equal(urlsFor(settledPage, PATHS.assemblyStatus).length, settledReads, '终态复用缓存（g-073 R3 不变）');
 });
+
+// ---------------------------------------------------------------------------
+// g-100 resume: a historical session's first read lands before `sessions.get()`
+// can see it. The read is `available:false` with `code: 'not-in-store'`; the
+// surfaces must say "unavailable (reason)" — never a bare「暂无」and never a
+// fabricated committed set — and retry inside one bounded window.
+// ---------------------------------------------------------------------------
+
+test('client g-100 resume: only the in-flight `not-in-store` shape earns the bounded retry', () => {
+  const policy = loadClient('throw').module.__internals.assemblyAside;
+  const limit = policy.HISTORY_POLL_LIMIT;
+  const pending = {
+    record: null,
+    committed: { available: false, code: 'not-in-store', reason: 'the session is not in the store' },
+  };
+  assert.equal(policy.followUpPlan(pending, 0, limit).follow, true);
+  assert.equal(policy.followUpPlan(pending, limit - 1, limit).follow, true);
+  assert.equal(policy.followUpPlan(pending, limit, limit).follow, false, '满窗停止，不无限轮询');
+  assert.equal(
+    policy.followUpPlan({ record: null, committed: { available: false, code: 'no-service', reason: 'x' } }, 0, limit).follow,
+    false,
+    '服务缺失是终态，重试无用',
+  );
+  assert.equal(
+    policy.followUpPlan({ record: null, committed: { available: false, code: 'fold-failed', reason: 'x' } }, 0, limit).follow,
+    false,
+  );
+  assert.equal(policy.followUpPlan({ record: null, committed: null }, 0, limit).follow, false, '没有 committed 视图可等');
+
+  const bar = loadClient('throw').module.__internals.composerBar;
+  assert.equal(bar.historyPendingOf({ ok: true, payload: pending }), true);
+  assert.equal(bar.historyPendingOf({ ok: false, payload: pending }), false, '失败的读不进入重试链');
+  assert.equal(
+    bar.historyPendingOf({ ok: true, payload: { record: null, committed: { available: false, code: 'no-service' } } }),
+    false,
+  );
+  assert.equal(
+    bar.historyPendingOf({ ok: true, payload: { record: { notice: null }, committed: { available: false, code: 'not-in-store' } } }),
+    false,
+    '已有 record 就不是首读 pending',
+  );
+});
+
+test('client g-100 resume: an unavailable historical read states the reason instead of「暂无」or a fabricated set', async () => {
+  const payload = assemblyFixture({
+    session: 's2',
+    record: null,
+    committed: {
+      available: false,
+      code: 'not-in-store',
+      reason: 'the session is not in the store',
+      sections: [],
+      complete: false,
+      needsRebuild: false,
+      messages: [],
+    },
+  });
+  const page = makeOpenPage({
+    useSessions: sessionsHook(SESSIONS_STATE),
+    responses: defaultResponses({ [PATHS.assemblyStatus]: { payload } }),
+  });
+  const tree = await openTab(page, 'advanced');
+  const note = oneBy(tree, 'data-assembly-note', 'history-unavailable');
+  assert.ok(hasText(note, 'the session is not in the store'), '原因随文案一起显示');
+  assert.equal(
+    collect(tree, (node) => node.props && node.props['data-assembly-note'] === 'no-record').length,
+    0,
+    '不是裸「暂无」',
+  );
+  assert.equal(
+    collect(tree, (node) => node.props && node.props['data-region'] === 'assembly-last-round').length,
+    0,
+    '没有伪造最近一轮或历史已提交',
+  );
+
+  const barPage = makePage({
+    primitives: 'throw',
+    responses: defaultResponses({ [PATHS.assemblyStatus]: { payload } }),
+  });
+  const bar = makeAssemblyBar(barPage, { session: { sessionId: 's2' } });
+  const barTree = await bar.flush();
+  assert.equal(barValueOf(barTree, 'bar-assembly'), barPage.zh.barHistoryUnavailable);
+  assert.ok(
+    String(barValueNodeOf(barTree, 'bar-assembly').props.title).includes('the session is not in the store'),
+    'tooltip 带原因',
+  );
+});

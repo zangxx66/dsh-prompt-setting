@@ -779,6 +779,19 @@
           title: fmt(t('assemblyHistoryCommitted'), { sections: String(count) }),
         };
       }
+      // g-100 resume: the very first read of a historical session happens
+      // before its resume completes, so `committed` is `available:false`. Saying
+      //「暂无」there would hide a known, retrying state; say it is unavailable and
+      // carry the Host's reason. The bounded window may still turn this into the
+      // committed set a moment later.
+      const fold = payload !== null && typeof payload === 'object' ? payload.committed : null;
+      if (fold !== null && typeof fold === 'object' && fold.available === false) {
+        return {
+          text: t('barHistoryUnavailable'),
+          tone: 'unknown',
+          title: fmt(t('assemblyHistoryUnavailable'), { reason: String(fold.reason ?? '') }),
+        };
+      }
       return { text: t('barSummaryNone'), tone: 'unknown' };
     }
 
@@ -841,7 +854,18 @@
         (committedReadable || ownCommitted);
       const committedCount = committedSectionCountOf(payload);
       const historyOnly = record === null && committedCount !== null && committedCount > 0;
-      const wantsMore = noticeWaiting || lastWaiting || historyOnly;
+      // g-100 resume: `sessions.get()` only sees a Session after its resume
+      // completes, so a historical conversation's **first** read legitimately
+      // answers `available:false` with code `not-in-store`. That is the one
+      // transient unavailable state, and it earns the same bounded window as the
+      // other reasons; a terminal code (no service, fold failed) does not.
+      const historyPending =
+        record === null &&
+        committedFold !== null &&
+        typeof committedFold === 'object' &&
+        committedFold.available === false &&
+        committedFold.code === 'not-in-store';
+      const wantsMore = noticeWaiting || lastWaiting || historyOnly || historyPending;
       const countHistory = wantsMore && historyPolls < limit;
       return { follow: countHistory, countHistory };
     }
@@ -876,6 +900,14 @@
         );
       }
       if (state.record === null) {
+        const fold = state.committed !== null && typeof state.committed === 'object' ? state.committed : null;
+        if (fold !== null && fold.available === false) {
+          return h(
+            'p',
+            { 'data-assembly-note': 'history-unavailable', style: state.noteStyle },
+            fmt(t('assemblyHistoryUnavailable'), { reason: String(fold.reason ?? '') }),
+          );
+        }
         return h('p', { 'data-assembly-note': 'no-record', style: state.noteStyle }, t('assemblyNoRecord'));
       }
       if (state.notice !== null) return null;

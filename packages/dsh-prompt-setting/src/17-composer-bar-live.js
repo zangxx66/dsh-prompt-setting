@@ -485,6 +485,31 @@
     }
 
     /**
+     * g-100 resume: is this assembly read the **in-flight** first read of a
+     * historical conversation?
+     *
+     * `sessions.get()` only sees a Session after its resume completes, so a
+     * historical conversation's first read answers `record: null` with
+     * `committed.available:false` and the Host's `code: "not-in-store"`. That is
+     * the one transient shape worth a bounded retry; any other unavailable code
+     * (no service, fold failure) is terminal and must not be retried.
+     * @param result - one `requestJson` answer for `/assembly-status`.
+     * @returns true when a bounded retry should be scheduled.
+     */
+    function composerBarHistoryPendingOf(result) {
+      const payload = result !== null && typeof result === 'object' && result.ok === true ? result.payload : null;
+      if (payload === null || typeof payload !== 'object') return false;
+      if (payload.record !== null && typeof payload.record === 'object') return false;
+      const committed = payload.committed;
+      return (
+        committed !== null &&
+        typeof committed === 'object' &&
+        committed.available === false &&
+        committed.code === 'not-in-store'
+      );
+    }
+
+    /**
      * The four facts the bar prints, as one comparable string.
      *
      * Only what the five regions **show** is folded in: the section count, the
@@ -825,6 +850,10 @@
           lastTriggerAt: Number.NEGATIVE_INFINITY,
           /** The Session the last installed answer belongs to (forces a replace on switch). */
           lastSession: null,
+          /** g-100 resume: bounded retry for a historical Session's `not-in-store` first read. */
+          historyTimer: null,
+          historyPolls: 0,
+          historySession: null,
         };
       }
       const book = bookRef.current;
@@ -921,6 +950,19 @@
           return undefined;
         }
         let cancelled = false;
+        // g-100 resume: a new Session starts a fresh bounded window.
+        if (book.historySession !== sessionId) {
+          book.historySession = sessionId;
+          book.historyPolls = 0;
+          if (book.historyTimer !== null && io.clearTimer !== null) {
+            try {
+              io.clearTimer(book.historyTimer);
+            } catch {
+              // Already fired.
+            }
+            book.historyTimer = null;
+          }
+        }
         book.round += 1;
         const round = book.round;
         book.inflight = true;
@@ -976,6 +1018,26 @@
           const changedSession = book.lastSession !== sessionId;
           book.lastSession = sessionId;
           if (results !== null) setRead((current) => composerBarNextRead(current, results, changedSession));
+          // g-100 resume: one bounded, Session-scoped retry chain for the
+          // `not-in-store` shape; it stops at the shared window.
+          if (results !== null && composerBarHistoryPendingOf(results.assembly)) {
+            if (book.historyPolls < ASSEMBLY_HISTORY_POLL_LIMIT && io.setTimer !== null) {
+              book.historyPolls += 1;
+              if (book.historyTimer !== null && io.clearTimer !== null) {
+                try {
+                  io.clearTimer(book.historyTimer);
+                } catch {
+                  // Already fired.
+                }
+                book.historyTimer = null;
+              }
+              book.historyTimer = io.setTimer(() => {
+                book.historyTimer = null;
+                if (!composerBarVisibleNow(io.document)) return;
+                setNonce((value) => value + 1);
+              }, ASSEMBLY_POLL_MS);
+            }
+          }
           // A trigger that landed mid-flight gets exactly one follow-up read — and
           // only where the tab is still visible (checked just above).
           if (again) setNonce((value) => value + 1);
@@ -983,6 +1045,14 @@
         void load();
         return () => {
           cancelled = true;
+          if (book.historyTimer !== null && io.clearTimer !== null) {
+            try {
+              io.clearTimer(book.historyTimer);
+            } catch {
+              // Already fired.
+            }
+            book.historyTimer = null;
+          }
         };
       }, [enabled, sessionId, nonce]);
 

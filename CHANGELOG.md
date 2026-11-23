@@ -66,6 +66,12 @@ and route-auth contract. Single code path; 0.2.1/0.2.2 are not supported.**
   但边界必定结束它；客户端只对「仍可能获得证据」的轮次做 follow-up，所有原因共享 8 次 × 2.5 s 窗口，
   空段/不可读不轮询。新增 `assemblyDeliveryNotApplicable` / `assemblyDeliveryUnknown` /
   `barSummaryUnknown` 三键（8 语言）。 / Terminal delivery states and a bounded follow-up window.
+- **历史会话 resume 时序（g-100 返工 resume）**：`committed` 不可用视图新增结构化 `code`
+  （`no-session` / `no-service` / **`not-in-store`** / `fold-failed`）；历史会话首读在宿主异步 resume
+  完成前返回 `not-in-store`，高级块与状态栏对它做**同一个**有界重试窗口（8×2.5s），resume 完成后显示
+  「历史已提交 N 段」，窗口耗尽仍不可用则显示「不可用（原因）」——不再裸「暂无」、不伪造、不无限轮询。
+  新增 `assemblyHistoryUnavailable` / `barHistoryUnavailable` 两键（8 语言，622 键/语言）。 /
+  Structured `code` for the committed view and a bounded retry for the resume race.
 - **测试**：五类事件序列（首次/变化/不变/退役/重建）、hide、order JSON 往返、frozen(complete)、
   多 complete、fence 拒绝路径、committed/contexts 面板与 host 快照双视图。 / Tests for the five
   admission sequences and every changed decision.

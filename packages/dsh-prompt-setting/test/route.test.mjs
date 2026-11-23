@@ -4011,3 +4011,41 @@ test('assembly-status g-100: the read is pure — repeated reads are identical a
   assert.deepEqual(second, first, 'the route is a pure read');
   assert.deepEqual(readdirSync(home).sort(), before, 'no observation record or state file appears on disk');
 });
+
+test('assembly-status g-100 resume: a historical session is `not-in-store` first, then folds once its resume completes', async () => {
+  const base = sessionsWith([
+    {
+      seq: 7,
+      event: committedEvent(7, [{ name: CUSTOM_SECTION_NAME, state: 'active', order: 1000000, contentIndex: 0 }], ['MINE']),
+    },
+  ]);
+  let resumed = false;
+  const sessions = { get: (id) => (resumed ? base.get(id) : undefined) };
+  const { route } = mount({ agents: [{ id: 's1' }], sessions });
+
+  // First read: `sessions.get()` returns undefined until the controller's
+  // asynchronous resume finishes. The answer must be an *identified* transient
+  // state, not a bare「暂无」— the client uses `code` to decide the bounded retry.
+  const cold = await readStatus(route, 's1');
+  assert.equal(cold.record, null);
+  assert.equal(cold.committed.available, false);
+  assert.equal(cold.committed.code, 'not-in-store');
+  assert.equal(typeof cold.committed.reason, 'string');
+
+  // Resume completes; the very same read now returns the session log's fold.
+  resumed = true;
+  const warm = await readStatus(route, 's1');
+  assert.equal(warm.record, null, 'no assembly was observed — the record is still absent');
+  assert.equal(warm.committed.available, true);
+  assert.equal(warm.committed.code, null);
+  assert.equal(warm.committed.sections.find((section) => section.name === CUSTOM_SECTION_NAME).text, 'MINE');
+});
+
+test('assembly-status g-100 resume: terminal unavailable codes are distinguishable from `not-in-store`', async () => {
+  // No sessions service at all: the answer must not claim a retryable shape.
+  const { route } = mount({ agents: [{ id: 's1' }] });
+  const payload = await readStatus(route, 's1');
+  assert.equal(payload.committed.available, false);
+  assert.equal(payload.committed.code, 'no-service');
+  assert.notEqual(payload.committed.code, 'not-in-store');
+});

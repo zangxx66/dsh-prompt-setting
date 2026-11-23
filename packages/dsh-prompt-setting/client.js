@@ -1240,6 +1240,7 @@ window.__ModuleLoader__.load({
       assemblyLastEmpty: '未装配到本插件的 Prompt 段（本插件段为空）。',
       assemblyLastBasis: '（basis: {basis}）',
       assemblyHistoryCommitted: '历史会话：已提交 {sections} 段（来自会话日志）；本轮送达未观察。',
+      assemblyHistoryUnavailable: '无法读取该会话的历史已提交（{reason}）；当前只显示本次观察。',
       assemblyKindFirst: '新会话首次装配',
       assemblyKindChange: '保存 Prompt 之后的下一个 run',
       assemblyLayerAssembly: '装配层',
@@ -1619,6 +1620,7 @@ window.__ModuleLoader__.load({
       barSummaryUnknown: '已装配 · 无法判定',
       barLastSummary: '最近一轮 · {summary}',
       barHistoryCommitted: '历史已提交 {sections} 段',
+      barHistoryUnavailable: '历史不可用',
       barUserLabel: '用户',
       barWorkspaceLabel: '工作区',
       barCoverageShort: '覆盖 {total} · 未生效 {ineffective}',
@@ -3021,6 +3023,19 @@ window.__ModuleLoader__.load({
           title: fmt(t('assemblyHistoryCommitted'), { sections: String(count) }),
         };
       }
+      // g-100 resume: the very first read of a historical session happens
+      // before its resume completes, so `committed` is `available:false`. Saying
+      //「暂无」there would hide a known, retrying state; say it is unavailable and
+      // carry the Host's reason. The bounded window may still turn this into the
+      // committed set a moment later.
+      const fold = payload !== null && typeof payload === 'object' ? payload.committed : null;
+      if (fold !== null && typeof fold === 'object' && fold.available === false) {
+        return {
+          text: t('barHistoryUnavailable'),
+          tone: 'unknown',
+          title: fmt(t('assemblyHistoryUnavailable'), { reason: String(fold.reason ?? '') }),
+        };
+      }
       return { text: t('barSummaryNone'), tone: 'unknown' };
     }
 
@@ -3083,7 +3098,18 @@ window.__ModuleLoader__.load({
         (committedReadable || ownCommitted);
       const committedCount = committedSectionCountOf(payload);
       const historyOnly = record === null && committedCount !== null && committedCount > 0;
-      const wantsMore = noticeWaiting || lastWaiting || historyOnly;
+      // g-100 resume: `sessions.get()` only sees a Session after its resume
+      // completes, so a historical conversation's **first** read legitimately
+      // answers `available:false` with code `not-in-store`. That is the one
+      // transient unavailable state, and it earns the same bounded window as the
+      // other reasons; a terminal code (no service, fold failed) does not.
+      const historyPending =
+        record === null &&
+        committedFold !== null &&
+        typeof committedFold === 'object' &&
+        committedFold.available === false &&
+        committedFold.code === 'not-in-store';
+      const wantsMore = noticeWaiting || lastWaiting || historyOnly || historyPending;
       const countHistory = wantsMore && historyPolls < limit;
       return { follow: countHistory, countHistory };
     }
@@ -3118,6 +3144,14 @@ window.__ModuleLoader__.load({
         );
       }
       if (state.record === null) {
+        const fold = state.committed !== null && typeof state.committed === 'object' ? state.committed : null;
+        if (fold !== null && fold.available === false) {
+          return h(
+            'p',
+            { 'data-assembly-note': 'history-unavailable', style: state.noteStyle },
+            fmt(t('assemblyHistoryUnavailable'), { reason: String(fold.reason ?? '') }),
+          );
+        }
         return h('p', { 'data-assembly-note': 'no-record', style: state.noteStyle }, t('assemblyNoRecord'));
       }
       if (state.notice !== null) return null;
@@ -7025,6 +7059,7 @@ window.__ModuleLoader__.load({
       // read-only; the page states which one it shows.
       const lastRound = lastRoundOf(ready ? payload : null);
       const committedCount = committedSectionCountOf(ready ? payload : null);
+      const committedFold = ready && payload !== null && typeof payload === 'object' ? payload.committed : null;
       const historyCommitted = record === null && committedCount !== null && committedCount > 0;
       // g-073 (Revision 55): 「高级」's own workspace selector names the session
       // whose assembly record is read (the host keys one record per session id) —
@@ -7132,7 +7167,7 @@ window.__ModuleLoader__.load({
           : null,
         // g-100: no key node is not「暂无」. The aside states the latest round,
         // or the session log's committed set, in one shared order.
-        renderAssemblyAside(t, { hasSession, ready, record, notice, lastRound, lastMeta, historyCommitted, committedCount, sep, noteStyle, lineStyle }),
+        renderAssemblyAside(t, { hasSession, ready, record, notice, lastRound, lastMeta, historyCommitted, committedCount, committed: committedFold, sep, noteStyle, lineStyle }),
         notice !== null
           ? h(
               'div',
@@ -14001,6 +14036,31 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * g-100 resume: is this assembly read the **in-flight** first read of a
+     * historical conversation?
+     *
+     * `sessions.get()` only sees a Session after its resume completes, so a
+     * historical conversation's first read answers `record: null` with
+     * `committed.available:false` and the Host's `code: "not-in-store"`. That is
+     * the one transient shape worth a bounded retry; any other unavailable code
+     * (no service, fold failure) is terminal and must not be retried.
+     * @param result - one `requestJson` answer for `/assembly-status`.
+     * @returns true when a bounded retry should be scheduled.
+     */
+    function composerBarHistoryPendingOf(result) {
+      const payload = result !== null && typeof result === 'object' && result.ok === true ? result.payload : null;
+      if (payload === null || typeof payload !== 'object') return false;
+      if (payload.record !== null && typeof payload.record === 'object') return false;
+      const committed = payload.committed;
+      return (
+        committed !== null &&
+        typeof committed === 'object' &&
+        committed.available === false &&
+        committed.code === 'not-in-store'
+      );
+    }
+
+    /**
      * The four facts the bar prints, as one comparable string.
      *
      * Only what the five regions **show** is folded in: the section count, the
@@ -14341,6 +14401,10 @@ window.__ModuleLoader__.load({
           lastTriggerAt: Number.NEGATIVE_INFINITY,
           /** The Session the last installed answer belongs to (forces a replace on switch). */
           lastSession: null,
+          /** g-100 resume: bounded retry for a historical Session's `not-in-store` first read. */
+          historyTimer: null,
+          historyPolls: 0,
+          historySession: null,
         };
       }
       const book = bookRef.current;
@@ -14437,6 +14501,19 @@ window.__ModuleLoader__.load({
           return undefined;
         }
         let cancelled = false;
+        // g-100 resume: a new Session starts a fresh bounded window.
+        if (book.historySession !== sessionId) {
+          book.historySession = sessionId;
+          book.historyPolls = 0;
+          if (book.historyTimer !== null && io.clearTimer !== null) {
+            try {
+              io.clearTimer(book.historyTimer);
+            } catch {
+              // Already fired.
+            }
+            book.historyTimer = null;
+          }
+        }
         book.round += 1;
         const round = book.round;
         book.inflight = true;
@@ -14492,6 +14569,26 @@ window.__ModuleLoader__.load({
           const changedSession = book.lastSession !== sessionId;
           book.lastSession = sessionId;
           if (results !== null) setRead((current) => composerBarNextRead(current, results, changedSession));
+          // g-100 resume: one bounded, Session-scoped retry chain for the
+          // `not-in-store` shape; it stops at the shared window.
+          if (results !== null && composerBarHistoryPendingOf(results.assembly)) {
+            if (book.historyPolls < ASSEMBLY_HISTORY_POLL_LIMIT && io.setTimer !== null) {
+              book.historyPolls += 1;
+              if (book.historyTimer !== null && io.clearTimer !== null) {
+                try {
+                  io.clearTimer(book.historyTimer);
+                } catch {
+                  // Already fired.
+                }
+                book.historyTimer = null;
+              }
+              book.historyTimer = io.setTimer(() => {
+                book.historyTimer = null;
+                if (!composerBarVisibleNow(io.document)) return;
+                setNonce((value) => value + 1);
+              }, ASSEMBLY_POLL_MS);
+            }
+          }
           // A trigger that landed mid-flight gets exactly one follow-up read — and
           // only where the tab is still visible (checked just above).
           if (again) setNonce((value) => value + 1);
@@ -14499,6 +14596,14 @@ window.__ModuleLoader__.load({
         void load();
         return () => {
           cancelled = true;
+          if (book.historyTimer !== null && io.clearTimer !== null) {
+            try {
+              io.clearTimer(book.historyTimer);
+            } catch {
+              // Already fired.
+            }
+            book.historyTimer = null;
+          }
         };
       }, [enabled, sessionId, nonce]);
 
@@ -16068,6 +16173,7 @@ window.__ModuleLoader__.load({
       assemblyLastEmpty: 'This plugin\'s prompt section was not assembled (the section is empty).',
       assemblyLastBasis: ' (basis: {basis})',
       assemblyHistoryCommitted: 'Historical session: {sections} section(s) committed (from the session log); delivery for this round was not observed.',
+      assemblyHistoryUnavailable: 'Could not read this session\'s committed history ({reason}); only this process\'s observation is shown.',
       assemblyKindFirst: 'First assembly of a new conversation',
       assemblyKindChange: 'Next run after a prompt was saved',
       assemblyLayerAssembly: 'Assembly layer',
@@ -16447,6 +16553,7 @@ window.__ModuleLoader__.load({
       barSummaryUnknown: 'Assembled · unknown',
       barLastSummary: 'Latest round · {summary}',
       barHistoryCommitted: 'History committed: {sections}',
+      barHistoryUnavailable: 'History unavailable',
       barUserLabel: 'User',
       barWorkspaceLabel: 'Workspace',
       barCoverageShort: 'Overrides {total} · missed {ineffective}',
@@ -16692,6 +16799,7 @@ window.__ModuleLoader__.load({
       assemblyLastEmpty: 'このプラグインの Prompt セクションはアセンブルされませんでした（セクションが空です）。',
       assemblyLastBasis: '（基準: {basis}）',
       assemblyHistoryCommitted: '履歴セッション：{sections} セクションをコミット済み（セッションログから）。今回のラウンドの配送は未観測です。',
+      assemblyHistoryUnavailable: 'このセッションのコミット済み履歴を読めません（{reason}）。現在はこのプロセスの観測のみ表示しています。',
       assemblyKindFirst: '新しい会話の最初のアセンブリ',
       assemblyKindChange: 'プロンプト保存後の次の実行',
       assemblyLayerAssembly: 'アセンブリレイヤー',
@@ -17071,6 +17179,7 @@ window.__ModuleLoader__.load({
       barSummaryUnknown: 'アセンブル済み · 判定不能',
       barLastSummary: '最近のラウンド · {summary}',
       barHistoryCommitted: '履歴コミット {sections}',
+      barHistoryUnavailable: '履歴は利用不可',
       barUserLabel: 'ユーザー',
       barWorkspaceLabel: 'ワークスペース',
       barCoverageShort: '上書き {total} · 未反映 {ineffective}',
@@ -17316,6 +17425,7 @@ window.__ModuleLoader__.load({
       assemblyLastEmpty: 'No se ensambló la sección de prompt de este plugin (la sección está vacía).',
       assemblyLastBasis: ' (basis: {basis})',
       assemblyHistoryCommitted: 'Sesión histórica: {sections} sección(es) confirmadas (del registro de la sesión); la entrega de esta ronda no se observó.',
+      assemblyHistoryUnavailable: 'No se pudo leer el historial confirmado de esta sesión ({reason}); solo se muestra la observación de este proceso.',
       assemblyKindFirst: 'Primer ensamblado de una conversación nueva',
       assemblyKindChange: 'Siguiente ejecución tras guardar un prompt',
       assemblyLayerAssembly: 'Capa de ensamblado',
@@ -17695,6 +17805,7 @@ window.__ModuleLoader__.load({
       barSummaryUnknown: 'Ensamblado · desconocido',
       barLastSummary: 'Última ronda · {summary}',
       barHistoryCommitted: 'Historial confirmado: {sections}',
+      barHistoryUnavailable: 'Historial no disponible',
       barUserLabel: 'Usuario',
       barWorkspaceLabel: 'Espacio de trabajo',
       barCoverageShort: 'Sobrescrituras {total} · omitidas {ineffective}',
@@ -17940,6 +18051,7 @@ window.__ModuleLoader__.load({
       assemblyLastEmpty: 'La section de prompt de ce plugin n\'a pas été assemblée (la section est vide).',
       assemblyLastBasis: ' (basis : {basis})',
       assemblyHistoryCommitted: 'Session historique : {sections} section(s) validée(s) (depuis le journal de session) ; la livraison de cette exécution n\'a pas été observée.',
+      assemblyHistoryUnavailable: 'Impossible de lire l\'historique validé de cette session ({reason}) ; seule l\'observation de ce processus est affichée.',
       assemblyKindFirst: 'Premier assemblage d\'une nouvelle conversation',
       assemblyKindChange: 'Exécution suivante après l\'enregistrement d\'un prompt',
       assemblyLayerAssembly: 'Couche d\'assemblage',
@@ -18319,6 +18431,7 @@ window.__ModuleLoader__.load({
       barSummaryUnknown: 'Assemblé · inconnu',
       barLastSummary: 'Dernière exécution · {summary}',
       barHistoryCommitted: 'Historique validé : {sections}',
+      barHistoryUnavailable: 'Historique indisponible',
       barUserLabel: 'Utilisateur',
       barWorkspaceLabel: 'Espace de travail',
       barCoverageShort: 'Remplacements {total} · manqués {ineffective}',
@@ -18564,6 +18677,7 @@ window.__ModuleLoader__.load({
       assemblyLastEmpty: 'Der Prompt-Abschnitt dieses Plugins wurde nicht zusammengestellt (der Abschnitt ist leer).',
       assemblyLastBasis: ' (Basis: {basis})',
       assemblyHistoryCommitted: 'Historische Sitzung: {sections} Abschnitt(e) übernommen (aus dem Sitzungsprotokoll); die Zustellung dieser Runde wurde nicht beobachtet.',
+      assemblyHistoryUnavailable: 'Der übernommene Verlauf dieser Sitzung konnte nicht gelesen werden ({reason}); es wird nur die Beobachtung dieses Prozesses angezeigt.',
       assemblyKindFirst: 'Erste Zusammenstellung eines neuen Gesprächs',
       assemblyKindChange: 'Nächster Lauf, nachdem ein Prompt gespeichert wurde',
       assemblyLayerAssembly: 'Zusammenstellungs-Ebene',
@@ -18943,6 +19057,7 @@ window.__ModuleLoader__.load({
       barSummaryUnknown: 'Zusammengestellt · unbekannt',
       barLastSummary: 'Letzte Runde · {summary}',
       barHistoryCommitted: 'Verlauf übernommen: {sections}',
+      barHistoryUnavailable: 'Verlauf nicht verfügbar',
       barUserLabel: 'Benutzer',
       barWorkspaceLabel: 'Arbeitsbereich',
       barCoverageShort: 'Überschreibungen {total} · verfehlt {ineffective}',
@@ -19188,6 +19303,7 @@ window.__ModuleLoader__.load({
       assemblyLastEmpty: 'Раздел промпта этого плагина не был собран (раздел пуст).',
       assemblyLastBasis: ' (basis: {basis})',
       assemblyHistoryCommitted: 'Исторический сеанс: разделов зафиксировано: {sections} (из журнала сеанса); доставка этого раунда не наблюдалась.',
+      assemblyHistoryUnavailable: 'Не удалось прочитать зафиксированную историю этого сеанса ({reason}); показано только наблюдение этого процесса.',
       assemblyKindFirst: 'Первая сборка нового диалога',
       assemblyKindChange: 'Следующий запуск после сохранения промпта',
       assemblyLayerAssembly: 'Слой сборки',
@@ -19567,6 +19683,7 @@ window.__ModuleLoader__.load({
       barSummaryUnknown: 'Собрано · неизвестно',
       barLastSummary: 'Последний раунд · {summary}',
       barHistoryCommitted: 'В истории: {sections}',
+      barHistoryUnavailable: 'История недоступна',
       barUserLabel: 'Пользователь',
       barWorkspaceLabel: 'Рабочая область',
       barCoverageShort: 'Переопределений {total} · не сработало {ineffective}',
@@ -19812,6 +19929,7 @@ window.__ModuleLoader__.load({
       assemblyLastEmpty: 'A seção de prompt deste plugin não foi montada (a seção está vazia).',
       assemblyLastBasis: ' (basis: {basis})',
       assemblyHistoryCommitted: 'Sessão histórica: {sections} seção(ões) confirmada(s) (do log da sessão); a entrega desta rodada não foi observada.',
+      assemblyHistoryUnavailable: 'Não foi possível ler o histórico confirmado desta sessão ({reason}); apenas a observação deste processo é exibida.',
       assemblyKindFirst: 'Primeira montagem de uma nova conversa',
       assemblyKindChange: 'Próxima execução depois de salvar um prompt',
       assemblyLayerAssembly: 'Camada de montagem',
@@ -20191,6 +20309,7 @@ window.__ModuleLoader__.load({
       barSummaryUnknown: 'Montado · desconhecido',
       barLastSummary: 'Última rodada · {summary}',
       barHistoryCommitted: 'Histórico confirmado: {sections}',
+      barHistoryUnavailable: 'Histórico indisponível',
       barUserLabel: 'Usuário',
       barWorkspaceLabel: 'Área de trabalho',
       barCoverageShort: 'Substituições {total} · não aplicadas {ineffective}',
@@ -20495,6 +20614,10 @@ window.__ModuleLoader__.load({
           sessionStatusEntryOf: composerBarSessionStatusEntryOf,
           sessionTick: composerBarSessionTick,
           liveIoOf: composerBarLiveIoOf,
+          // g-100 resume: the one transient "historical session not in the store
+          // yet" shape, which earns the bounded retry. Asserted directly because
+          // a rendered tree cannot express "would this read schedule another?".
+          historyPendingOf: composerBarHistoryPendingOf,
         },
         /**
          * g-100: the latest-round / historical-session policy, asserted directly.

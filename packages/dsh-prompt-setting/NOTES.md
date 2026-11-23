@@ -11617,3 +11617,51 @@ scrim 与面板都显式 `pointerEvents: 'auto'`。**不**做 DOM 增强、**不
 6. **`lastAssemblyView` JSDoc**：改为现状（`committedText` 只重开 `unknown`；非空 `waiting` 原样返回）。
 
 验证：`client-build --check` ok；`verify` 6 步 0 失败；全量 **1151 pass / 0 fail**。
+
+## 181. g-100 att-002 resume 时序：历史会话首读不可用与有界重试（2026-11-23，基线 `7627f6f`，隔离工作树 `g-100-att-02`）
+
+### 一、现象与根因（已按源码确认）
+
+负责人重启后在 dev 真机复验：只有当前打开的这个会话显示「历史已提交 24 段」，点开其它历史会话仍显示
+「暂无」；那些日志里确实有 21–23 个 `source.sections`。
+
+根因是 **resume 时序**：`committedViewFor` 读 `ctx.sessions.get(sessionId)`，而
+`@deepseek-ai/dsh-session` 的 `SessionStore.get()` 只返回 store 里的 live session
+（`dsh-session/src/index.ts`）；Web 控制器打开历史会话走**异步 resume**，在它完成前 session 不在 store。
+于是首次读返回 `available:false`（旧 reason「the session is not in the store」）；高级块原先的
+`historyOnly` 要求 `committedCount>0`，首读不成立 → 不再重读，之后没有事件（未发消息）→ 一直「暂无」。
+状态栏有 20s 兜底轮询，但用户不会等。
+
+### 二、修法
+
+1. **结构化原因码**：`committedViewFor` 的不可用视图新增 `code`（`no-session` / `no-service` /
+   `not-in-store` / `fold-failed`）与 `available` 并列，route 与 snapshot 自动透传；只有
+   `not-in-store` 是可重试的瞬时态（契约 §2.2a、§21.9）。
+2. **高级块**：`assemblyFollowUpPlanOf` 增加 `historyPending = record===null &&
+   committed.available===false && committed.code==='not-in-store'`，与 notice/latest/history 共用同一个
+   `ASSEMBLY_HISTORY_POLL_LIMIT`（8×2.5s）窗口；resume 完成后首次读到 `available:true` 且有段即显示
+   「历史已提交 N 段」；窗口耗尽仍不可用则停。
+3. **状态栏**：新增纯函数 `composerBarHistoryPendingOf(result)` 与 Session 级重试链
+   （`book.historyPolls` 上限同 8，2.5s 间隔，hidden 不排、切 Session 重置、cleanup 清 timer）；
+   既有 20s 兜底轮询保留。不新增事件订阅（宿主 `api-session/added` 是 server 侧 emit，客户端插件没有
+   可靠订阅通道；按评审「没有就只用有界窗口」处理）。
+4. **诚实显示**：不可用时高级块 `data-assembly-note="history-unavailable"`、状态栏
+   `barHistoryUnavailable`，都带 Host 的 `reason`；不再用裸「暂无」，也不伪造 committed 段。窗口耗尽
+   仍显示「不可用（原因）」。
+5. **locale**：+2 键（8 语言，622 键/语言）：`assemblyHistoryUnavailable`、`barHistoryUnavailable`。
+
+### 三、测试
+
+- `route.test.mjs` +2：可变 sessions 替身模拟异步 resume（第一次 `record:null, available:false,
+  code:'not-in-store'` → resume 后 `available:true` 且有自定义段）；无 sessions 服务时 `code:'no-service'`
+  且不等于 `not-in-store`。
+- `client.test.mjs` +2：`followUpPlan` 的 `historyPending`（窗口内 follow、满窗停、no-service/
+  fold-failed 不 follow、无 committed 不 follow）；`composerBar.historyPendingOf`（失败读/终态 code/
+  已有 record 不重试）；不可用文案与原因（高级块与状态栏），且不出现 no-record / 最近一轮。
+- 段坐标、§1.3/§5.1、architecture-map 与文档引用随产物重算。
+
+### 四、验证
+
+`client-build --check` ok；全量 1155 pass / 0 fail；`verify` 6 步 0 失败（最终提交状态复跑）。
+真机见交付回报（临时 profile 下两个历史会话的 `not-in-store` 首读证据；resume 完成后的 UI 目视受
+无浏览器自动化限制，由 route 模拟 + 用户真机确认）。

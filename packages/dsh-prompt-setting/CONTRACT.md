@@ -794,8 +794,14 @@ expose that event through this source. The assembly watch's own fold does consum
   `surfaceOp` (`append` \| `replace` \| `null`), `reset`, `complete`, its
   `sections[]` records (with `contentIndex`, `noticeIndex`, the instruction text
   and the notice texts) and the concatenated `text`;
-- `available` / `reason` — `false` when the profile exposes no `sessions` service
-  or the session is not in the store; the view never guesses.
+- `available` / `code` / `reason` — `false` when the profile exposes no
+  `sessions` service or the session is not in the store; the view never guesses.
+  `code` is the machine-readable half of `reason`: `no-session` (no
+  `?session=`), `no-service` (the profile exposes no `sessions` service),
+  `not-in-store` (**transient**: the session exists in the log but its
+  asynchronous resume has not completed — `sessions.get()` only sees live
+  Sessions), or `fold-failed` (an unexpected fold error). Only `not-in-store`
+  is retryable.
 
 ### 2.2b `contexts` — a separate presentation part (Revision 58)
 
@@ -7819,7 +7825,7 @@ answer always carries `notifications`, and its meaning is defined in §21.6.
     "dropped": 0,
     "committed": { "sections": [], "complete": false, "needsRebuild": false }
   },
-  "committed": { "available": true, "reason": null, "sections": [], "complete": false, "needsRebuild": false, "messages": [] },
+  "committed": { "available": true, "code": null, "reason": null, "sections": [], "complete": false, "needsRebuild": false, "messages": [] },
   "counts": { "sessions": 1, "notices": 1, "droppedNotices": 0, "writes": 1, "rejectedProbes": 0, "noticeSeq": 2, "history": 1, "bootId": "m1-ab12cd" },
   "notifications": { "bootId": "m1-ab12cd", "cursor": 2, "stale": false, "notices": [] },
   "basis": { "assembly": "plugin-return", "delivery": "committed-sections", "httpObservable": false, "outerRewritePossible": true, "postWaterfallResort": true, "postWaterfallCollapse": true }
@@ -8009,25 +8015,33 @@ not this block's scope or cache. The block carries
 stated limits are `data-region="assembly-limitation"`. `data-action="assembly-toggle"`
 is the switch. Reads happen only while that tab is open.
 
-**Follow-up reads (g-100, bounded in the B1 rework).** A read is followed by one
-more (2.5 s) for exactly three reasons, and **all three share one bounded window**
-(`ASSEMBLY_HISTORY_POLL_LIMIT` = 8 reads ≈ 20 s):
+**Follow-up reads (g-100, bounded in the B1 rework; resume case added in g-100
+resume).** A read is followed by one more (2.5 s) for exactly four reasons, and
+**all four share one bounded window** (`ASSEMBLY_HISTORY_POLL_LIMIT` = 8 reads
+≈ 20 s):
   - a notice whose delivery is still `waiting`;
   - a latest round that is `assembled` and still `waiting` **while a committed
     view is readable** — an empty section (`not-applicable`) and an unreadable
     committed fold (`unknown`) can never resolve, so they earn no read;
   - a **historical/restarted** conversation — `record: null` while the session
-    log already exposes committed sections.
+    log already exposes committed sections;
+  - a **historical conversation whose resume is still in flight** —
+    `record: null` with `committed.code === "not-in-store"` (§21.9). This is the
+    first read after the user opens a historical conversation: `sessions.get()`
+    only sees live Sessions, and resume is asynchronous.
 
 The first two exist because a verdict is settled by an event after the assembly;
 the third lets the first message sent from that conversation become visible
-without a tab switch. When the window is exhausted the chain stops. A tab switch
-or reload starts a fresh window **only while the cached answer still wanted
-evidence** (`follow: true`); a terminal answer keeps the g-073 R3 reuse and costs
-no request. The block carries `data-assembly-round` (`notice` | `last` | `history`
-| `none`); `data-region="assembly-last-round"` is the latest-round block and
+without a tab switch; the fourth covers the resume race above. When the window
+is exhausted the chain stops and the surface says「不可用（原因）」— it never
+fabricates a committed set. A tab switch or reload starts a fresh window **only
+while the cached answer still wanted evidence** (`follow: true`); a terminal
+answer keeps the g-073 R3 reuse and costs no request. The block carries
+`data-assembly-round` (`notice` | `last` | `history` | `none`);
+`data-region="assembly-last-round"` is the latest-round block and
 `data-assembly-note="history-committed"` is the session-log sentence, rendered
-when the watch has no record at all.
+when the watch has no record at all; `data-assembly-note="history-unavailable"`
+is the transient-unavailable sentence and always carries the Host's `reason`.
 
 Revision 46 adds one marker and one attribute to this block and nothing else.
 `data-assembly-toast-seat` is `ready` (an overlay entry is registered), `absent`
@@ -8189,6 +8203,38 @@ Rules that follow from the table:
 The page renders the two new terminal states with their own sentences
 (`assemblyDeliveryNotApplicable` / `assemblyDeliveryUnknown`; the bar's short
 form is `barSummaryUnknown`).「等待」is used only for `waiting`.
+
+### 21.9 Historical resume timing (g-100 resume)
+
+Opening a historical conversation is a **two-step** fact on the Host side, and
+the read must state both steps honestly:
+
+1. The user opens the conversation. The Web controller starts an **asynchronous**
+   resume. Until it completes, `sessions.get(id)` returns `undefined` — the
+   session exists only in the log, not in the live store — so `committed` answers
+   `available: false` with `code: "not-in-store"` and a human-readable `reason`.
+2. Resume completes and the session enters the store. The **next** read folds its
+   `system/message` records and answers `available: true` with `sections[]`.
+
+Neither step writes anything: `assembly-status` remains a pure read, and no
+observation is persisted (§21.1). The two surfaces handle the gap identically:
+
+- the read earns the same bounded follow-up window as §21.5 (2.5 s, at most 8
+  reads); the advanced block's read and the resident bar's own retry chain both
+  use `code === "not-in-store"` as the **only** trigger — `no-service` and
+  `fold-failed` are terminal and are not retried;
+- while unavailable, the block renders `data-assembly-note="history-unavailable"`
+  and the bar renders its short form, both carrying the Host's `reason`; the page
+  never shows a bare「暂无」for a session whose log it could not read, and never
+  invents a committed set;
+- when the window is exhausted and the session is still not in the store, the
+  same「不可用（原因）」stays on screen. The resident bar keeps its existing 20 s
+  fallback poll (a low-frequency read, not a retry loop); the settings block
+  stops until the next tab switch/reload.
+
+Terminal codes are stated for completeness: `no-session` (the page has no
+session selected), `no-service` (the profile exposes no `sessions` service),
+`fold-failed` (the fold threw).
 
 ## 22. The locale dictionaries (g-066, Revision 49)
 

@@ -1693,27 +1693,34 @@ function mount(ctx, config, cleanups) {
    * instructions the resumed session really carries. `deriveMessages()` would
    * also work but returns no seq, and the panel shows one row per message.
    * @param sessionId - the session id, or anything else.
-   * @returns `{available, reason, sections, complete, needsRebuild, messages}`.
+   * @returns `{available, code, reason, sections, complete, needsRebuild, messages}`.
+   *
+   * `code` is the machine-readable half of `reason`: `not-in-store` is the one
+   * retryable state (a historical session is not in the store until its resume
+   * completes); the others are terminal for this read.
    */
   function committedViewFor(sessionId) {
-    const empty = (reason) => ({
+    const empty = (reason, code) => ({
       available: false,
+      code,
       reason,
       sections: [],
       complete: false,
       needsRebuild: false,
       messages: [],
     });
-    if (typeof sessionId !== 'string' || sessionId.length === 0) return empty('no session is selected');
+    if (typeof sessionId !== 'string' || sessionId.length === 0) return empty('no session is selected', 'no-session');
     const sessions = sessionsService();
-    if (sessions === null) return empty('the sessions service is not available');
+    if (sessions === null) return empty('the sessions service is not available', 'no-service');
     let session = null;
     try {
       session = sessions.get(sessionId);
     } catch {
       session = null;
     }
-    if (session === null || session === undefined) return empty('the session is not in the store');
+    if (session === null || session === undefined) {
+      return empty('the session is not in the store', 'not-in-store');
+    }
     const entries = [];
     let nodes = [];
     try {
@@ -1732,9 +1739,12 @@ function mount(ctx, config, cleanups) {
     }
     try {
       const folded = foldSystemMessages(entries);
-      return { available: true, reason: null, ...folded };
+      return { available: true, code: null, reason: null, ...folded };
     } catch (error) {
-      return empty(`the committed view could not be folded: ${error?.message ?? String(error)}`);
+      return empty(
+        `the committed view could not be folded: ${error?.message ?? String(error)}`,
+        'fold-failed',
+      );
     }
   }
 

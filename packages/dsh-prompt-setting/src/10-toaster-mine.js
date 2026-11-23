@@ -403,6 +403,7 @@
       // read-only; the page states which one it shows.
       const lastRound = lastRoundOf(ready ? payload : null);
       const committedCount = committedSectionCountOf(ready ? payload : null);
+      const committedFold = ready && payload !== null && typeof payload === 'object' ? payload.committed : null;
       const historyCommitted = record === null && committedCount !== null && committedCount > 0;
       // g-073 (Revision 55): 「高级」's own workspace selector names the session
       // whose assembly record is read (the host keys one record per session id) —
@@ -510,7 +511,7 @@
           : null,
         // g-100: no key node is not「暂无」. The aside states the latest round,
         // or the session log's committed set, in one shared order.
-        renderAssemblyAside(t, { hasSession, ready, record, notice, lastRound, lastMeta, historyCommitted, committedCount, sep, noteStyle, lineStyle }),
+        renderAssemblyAside(t, { hasSession, ready, record, notice, lastRound, lastMeta, historyCommitted, committedCount, committed: committedFold, sep, noteStyle, lineStyle }),
         notice !== null
           ? h(
               'div',

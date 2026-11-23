@@ -121,6 +121,8 @@
   > 会话日志）；本轮送达未观察」，不会只显示「暂无」。观察只存内存、不写盘，重启后如实标注来源。
   > 空插件段会显示「无需送达」、无法读取已提交文本的轮次会显示「无法判定」，都不会停在「等待」；
   > 只对还能得到证据的轮次做有界重读（最多 8 次 × 2.5 秒），不会无限轮询。
+  > 打开历史会话时，宿主需要先把它 resume 进内存，这之前会显示「历史不可用（原因）」并在有界窗口内
+  > 自动重试；resume 完成后变为「历史已提交 N 段」，既不伪造、也不无限轮询。
   > 口径与边界见 `CONTRACT.md` §21（例如：HTTP 是否真的发出在插件侧不可观测，本提示不作此声称；
   > 后台标签页的计时器被浏览器节流，因此提示在回到页面时可见，不是实时通道）。
   > The **assembly-status notice** (g-062) sits at the top of this panel since g-065 (it moved here from
@@ -138,7 +140,10 @@
   > observation lives in memory only and is never persisted — after a restart the block names its source
   > rather than passing it off as live. An empty plugin section says "nothing to deliver", and a round
   > whose committed text cannot be read says "unknown" — neither is shown as「waiting」. Only rounds that
-  > can still gain evidence are re-read, in a bounded window (at most 8 reads × 2.5 s).
+  > can still gain evidence are re-read, in a bounded window (at most 8 reads × 2.5 s). Opening a
+  > historical conversation needs the host to resume it into memory first; until then the block says
+  > "history unavailable (reason)" and retries inside that bounded window, then shows the committed set
+  > once resume completes — never fabricated, never an unbounded poll.
   > The exact wording and its limits are in `CONTRACT.md` §21 (for one: whether the HTTP request was
   > actually sent is not observable from a plugin, and this notice does not claim it; background-tab timers
   > are throttled by the browser, so a toast is seen when you return to the page — it is not real-time).

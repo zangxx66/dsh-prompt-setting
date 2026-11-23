@@ -283,6 +283,10 @@
           sessionStatusEntryOf: composerBarSessionStatusEntryOf,
           sessionTick: composerBarSessionTick,
           liveIoOf: composerBarLiveIoOf,
+          // g-100 resume: the one transient "historical session not in the store
+          // yet" shape, which earns the bounded retry. Asserted directly because
+          // a rendered tree cannot express "would this read schedule another?".
+          historyPendingOf: composerBarHistoryPendingOf,
         },
         /**
          * g-100: the latest-round / historical-session policy, asserted directly.
