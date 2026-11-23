@@ -377,7 +377,7 @@ test('client source: completeness is anchored on the artifact, not on a hand-kep
   assert.equal(healthy.code, 'CLIENT-SRC-DRIFT');
   assert.match(healthy.message, /逐字节一致/);
   // 安装现场 IO（判据 6）：`prepare` 把已读到的 client.js 经 `clientSource` 传进来，drift
-  // **不再读盘**那份 610 KiB。机器证明：给一个**不存在**的 packageDir 注入产物字节与渲染
+  // **不再读盘**那份 1.2 MB。机器证明：给一个**不存在**的 packageDir 注入产物字节与渲染
   // 结果，它必须照样判绿 —— 若它仍偷偷读 `packageDir/client.js`，这里会变成 FAIL。
   const virtual = inspectClientDrift({
     packageDir: join(packageDir, 'no-such-dir-for-g077'),

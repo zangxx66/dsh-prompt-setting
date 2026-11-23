@@ -14,7 +14,7 @@
 `scripts/client-build.mjs` 注入、不属于任何段，所以它不参与本表的编号
 （`docs/check-refs.mjs` 的 `CLIENT_HEAD_LINES` 就是这条约定的实现）。
 
-段的划分与行数预算是 `docs/refactor-plan.md` §5.1 的**目标段表**（27 段，每段 ≤ 1200 行；g-092 起 locale 生成段由 1 段扩为 4 段）。
+段的划分与行数预算是 `docs/refactor-plan.md` §5.1 的**目标段表**（27 段，每段 ≤ 1200 行；g-092 起 locale 生成段由 1 段扩为多段，0.3.0 起为 8 段、每段 1 语言）。
 表里的「行数」按**剥掉片段声明行之后**算，与 §5.1 的预算口径一致 —— 所以 `wc -l src/*.js`
 每个文件都会多出 1 行（最大段 `13-page-a.js` 读作 1200，预算判的是 1199，见 `CONTRACT.md`
 §23.2 规则 6）。

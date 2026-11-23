@@ -456,15 +456,15 @@ node packages/dsh-prompt-setting/scripts/verify.mjs
 
 - **改文案只改 `locale/*.json` / Copy lives in `locale/*.json`**：`client.js` 里的 8 个语言块
   （`zh`/`en`/`ja`/`es`/`fr`/`de`/`ru`/`pt`）是**生成物**，由 `scripts/locale-pack.mjs --write`
-  从 8 份 JSON 渲染进 8 个生成段（0.3.0 起每段 1 语言，每段约 614 行）；`--check` 是门禁（`prepare` 也会跑，
-  测试见 `test/locale.test.mjs`）。JSON 各 610 键/语言（559 主词典 + 51 个 `error.<code>`），是
+  从 8 份 JSON 渲染进 8 个生成段（0.3.0 起每段 1 语言，每段 627 行）；`--check` 是门禁（`prepare` 也会跑，
+  测试见 `test/locale.test.mjs`）。JSON 各 623 键/语言（572 主词典 + 51 个 `error.<code>`），是
   **唯一人工真源**；语言清单的**唯一真源**是 `locale-pack.mjs` 的 `LOCALES`（段名、段数、boot 段序号
   都从它派生，加一种语言只需加一项 + 一份 JSON）。浏览器运行时**不读**这些 JSON —— bundle 是
   classic script、宿主零转译、插件路由不服务子目录 —— 所以词典必须内联，只是不再手工维护
   （`CONTRACT.md` §22）。
-  > Edit copy in `locale/*.json` only (8 files, 597 keys each; `LOCALES` in `scripts/locale-pack.mjs` is
+  > Edit copy in `locale/*.json` only (8 files, 623 keys each; `LOCALES` in `scripts/locale-pack.mjs` is
   > the single truth source for the language list — segment names, segment count and the boot index are
-  > derived from it). The eight blocks inside `client.js` are generated into four `src/` segments by
+  > derived from it). The eight blocks inside `client.js` are generated into eight `src/` segments by
   > `scripts/locale-pack.mjs --write`; `--check` (also run by `prepare`) fails on any drift. The JSON is
   > never fetched at runtime — the bundle is a classic script and the plugin route does not serve
   > subdirectories — so the dictionaries stay inlined and synchronous (`CONTRACT.md` §22).
