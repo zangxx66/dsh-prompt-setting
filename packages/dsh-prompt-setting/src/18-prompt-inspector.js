@@ -15,10 +15,7 @@
     const PROMPT_INSPECTOR_PANEL_ID = 'prompt-setting-prompt-inspector-panel';
     const PROMPT_INSPECTOR_REGION = 'composer-prompt-inspector';
     const PROMPT_INSPECTOR_LAYERS = Object.freeze(['user', 'workspace']);
-    /**
-     * g-101: the body's four mutually exclusive tabs, in order. The first one is
-     * the default every time the panel opens (the choice is not persisted).
-     */
+    /** g-101: the body's four mutually exclusive tabs, in order; the first is the default on every open. */
     const PROMPT_INSPECTOR_TABS = Object.freeze(['sections', 'committed', 'contexts', 'messages']);
     /** Each tab label reuses an existing locale key — a tab must add no untranslated entry. */
     const PROMPT_INSPECTOR_TAB_LABEL_KEYS = Object.freeze({
@@ -83,8 +80,8 @@
       return null;
     }
 
-    /** The one seat the two entries share. `revision` is the store snapshot. */
-    const promptInspectorSeat = { open: false, sessionId: '', returnFocus: null, dragCenter: null, dragState: null, revision: 0, listeners: new Set() };
+    /** The one seat the two entries share. `openEpoch` bumps on every open (g-102). */
+    const promptInspectorSeat = { open: false, sessionId: '', returnFocus: null, dragCenter: null, dragState: null, openEpoch: 0, revision: 0, listeners: new Set() };
 
     /** Subscribe to the seat; the returned unsubscribe is what unmount calls. */
     function promptInspectorSubscribe(listener) {
@@ -117,6 +114,7 @@
       // panel closed mid-drag must not keep moving the new one.
       promptInspectorSeat.dragCenter = null;
       promptInspectorSeat.dragState = null;
+      promptInspectorSeat.openEpoch += 1;
       promptInspectorNotify();
     }
 
@@ -550,15 +548,13 @@
       const [expanded, setExpanded] = React.useState(() => new Set());
       // g-101: which tab is showing. Never persisted and never part of the read
       // path: switching is a pure render change (no new request, no re-read).
-      const [activeTab, setActiveTab] = React.useState(PROMPT_INSPECTOR_TABS[0]);
+      // g-102: stamped with `openEpoch` so the first render after a reopen shows 分段.
+      const [tabChoice, setTabChoice] = React.useState(() => ({ epoch: promptInspectorSeat.openEpoch, tab: PROMPT_INSPECTOR_TABS[0] }));
+      const activeTab = tabChoice.epoch === promptInspectorSeat.openEpoch ? tabChoice.tab : PROMPT_INSPECTOR_TABS[0];
       const tabNodeRefs = React.useRef({});
       const panelRef = React.useRef(null);
       const live = usePromptInspectorRead({ open, sessionId });
       const read = live.read;
-      // Every open starts on the default tab — the choice is not remembered.
-      React.useEffect(() => {
-        if (open === true) setActiveTab(PROMPT_INSPECTOR_TABS[0]);
-      }, [open]);
       React.useEffect(() => {
         if (!open) return undefined;
         const doc = composerBarDocumentOf(props);
@@ -627,7 +623,7 @@
       // without a real node simply skips that step.
       const activateTab = (next) => {
         if (next === null || next === undefined || !PROMPT_INSPECTOR_TABS.includes(next)) return;
-        setActiveTab(next);
+        setTabChoice({ epoch: promptInspectorSeat.openEpoch, tab: next });
         const node = tabNodeRefs.current[next];
         if (node !== null && node !== undefined && typeof node.focus === 'function') {
           try {
@@ -1033,7 +1029,8 @@
             {
               role: 'tablist',
               'data-inspector-tablist': '',
-              'aria-label': t('barAssemblyLabel'),
+              // A dedicated key: "Assembly" names the panel, not these four controls (g-102).
+              'aria-label': t('inspTabsLabel'),
               style: PROMPT_INSPECTOR_STYLE.tabs,
             },
             PROMPT_INSPECTOR_TABS.map((tab) =>
@@ -1045,7 +1042,8 @@
                   role: 'tab',
                   id: promptInspectorTabId(tab),
                   'aria-selected': activeTab === tab ? 'true' : 'false',
-                  'aria-controls': promptInspectorTabPanelId(tab),
+                  // Only the active tab points at a panel; the other three are not mounted (g-102).
+                  ...(activeTab === tab ? { 'aria-controls': promptInspectorTabPanelId(tab) } : {}),
                   tabIndex: activeTab === tab ? 0 : -1,
                   'data-inspector-tab': tab,
                   'data-inspector-tab-active': activeTab === tab ? 'true' : 'false',
@@ -1075,6 +1073,8 @@
               role: 'tabpanel',
               id: promptInspectorTabPanelId(activeTab),
               'aria-labelledby': promptInspectorTabId(activeTab),
+              // APG: a panel with no focusable content must itself be reachable by Tab (g-102).
+              tabIndex: 0,
               'data-inspector-tabpanel': activeTab,
               style: PROMPT_INSPECTOR_STYLE.tabPanel,
             },

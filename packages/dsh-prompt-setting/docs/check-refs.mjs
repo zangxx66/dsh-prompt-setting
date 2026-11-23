@@ -18,7 +18,8 @@
  *      （长区间，明确声明只判首行）；跨度 > 90 行而不声明 `loose` ⇒ FAIL；`at` 必须落在区间内。
  *   另：**围栏代码块内的文本不参与体检**（§10 记录的"历史错值"因此不会污染计数）。
  *
- * 另外校验 **§1.3 版图表**与 **§5.1 目标段表**（R4-C1）：行数 == 区间长度、区间首尾相接、
+ * 另外校验 **§1.3 版图表**与 **§5.1 目标段表**（R4-C1），以及 **`docs/architecture-map.md`
+ * 的 27 行段表与入口函数行号**（g-102）：行数 == 区间长度、区间首尾相接、
  * 合计 == client.js 的段真源行数（从产物派生，g-092 起不再写死）、每段 ≤ 1200。
  * 这两张表是阶段 1/2 的门禁基础，必须可复跑而不是粘贴输出。
  * **§5.1 的段名集合还与磁盘 `src/` 的段名集合逐名对账（g-077 起）**：
@@ -70,7 +71,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { CLIENT_SRC_DIR, GENERATED_BANNER, segmentNames, stripBanner } from '../scripts/client-build.mjs';
+import { CLIENT_SRC_DIR, GENERATED_BANNER, readSegments, segmentNames, stripBanner } from '../scripts/client-build.mjs';
 
 /** `docs/` 目录（本文件所在）。 */
 const DOCS_DIR = dirname(fileURLToPath(import.meta.url));
@@ -139,37 +140,37 @@ const REFS = [
   { ref: 'client.js:115', file: 'client.js', from: 115, expect: '@build-fingerprint:begin' },
   { ref: 'client.js:182', file: 'client.js', from: 182, expect: 'SELF_BUILD = fingerprintOf(promptSettingFactory.toString())' },
   { ref: 'client.js:213', file: 'client.js', from: 213, expect: "const React = require('react');" },
-  { ref: 'client.js:1009-1634', file: 'client.js', from: 1009, to: 1634, expect: '// 生成段：真源 locale', toExpect: 'const LOCALE_DICTS', loose: true },
-  { ref: 'client.js:1703', file: 'client.js', from: 1703, expect: '#region fallback atoms' },
-  { ref: 'client.js:2237', file: 'client.js', from: 2237, expect: '#region pure helpers' },
-  { ref: 'client.js:3227', file: 'client.js', from: 3227, expect: 'function chunkStampMap' },
-  { ref: 'client.js:3265', file: 'client.js', from: 3265, expect: 'function buildVerdict' },
-  { ref: 'client.js:7395', file: 'client.js', from: 7395, expect: 'function renderMinePanel' },
-  { ref: 'client.js:7395-7404', file: 'client.js', from: 7395, to: 7404, expect: 'function renderMinePanel', toExpect: "}", loose: true },
-  { ref: 'client.js:7944', file: 'client.js', from: 7944, stripEquals: '}' },
-  { ref: 'client.js:7963', file: 'client.js', from: 7963, expect: 'const CHUNK_STAMPS = Object.freeze([' },
-  { ref: 'client.js:7980', file: 'client.js', from: 7980, expect: 'const CHUNK_FACILITIES = Object.freeze({' },
-  { ref: 'client.js:7980-8069', file: 'client.js', from: 7980, to: 8069, expect: 'const CHUNK_FACILITIES = Object.freeze({', toExpect: "});" },
-  { ref: 'client.js:8069', file: 'client.js', from: 8069, stripEquals: '});' },
-  { ref: 'client.js:8153', file: 'client.js', from: 8153, expect: 'function loadChunk' },
-  { ref: 'client.js:8164', file: 'client.js', from: 8164, expect: 'function recordLoadedChunk' },
-  { ref: 'client.js:8258', file: 'client.js', from: 8258, expect: 'function chunkModule' },
-  { ref: 'client.js:7965', file: 'client.js', from: 7965, expect: 'client.history.js' },
-  { ref: 'client.js:8334-8362', file: 'client.js', from: 8334, to: 8362, expect: 'HistoryTabChunk', toExpect: "? React.lazy(() => chunkModule('client.presets.js', (chunkExports) => chunkExports && chunkExports.PresetsTab))" },
-  { ref: 'client.js:8338-8343', file: 'client.js', from: 8338, to: 8343, expect: 'deliberately', toExpect: "* click, which is exactly the case a lazy boundary is for." },
-  { ref: 'client.js:8383', file: 'client.js', from: 8383, expect: 'function chunkTab' },
-  { ref: 'client.js:9123', file: 'client.js', from: 9123, expect: 'data-build-loaded' },
-  { ref: 'client.js:9110', file: 'client.js', from: 9110, expect: 'function PromptSettingSection' },
-  { ref: 'client.js:9110-9158', file: 'client.js', from: 9110, to: 9158, expect: 'function PromptSettingSection', toExpect: "}", loose: true },
-  { ref: 'client.js:9139', file: 'client.js', from: 9139, expect: 'React.useSyncExternalStore(' },
-  { ref: 'client.js:11996', file: 'client.js', from: 11996, stripEquals: '}' },
-  { ref: 'client.js:20336', file: 'client.js', from: 20336, expect: 'function renderFailureCard' },
-  { ref: 'client.js:20473', file: 'client.js', from: 20473, expect: 'return { failed: true };' },
-  { ref: 'client.js:20488', file: 'client.js', from: 20488, expect: "inject: ['slots', 'locale']," },
-  { ref: 'client.js:20496', file: 'client.js', from: 20496, expect: '__internals' },
-  { ref: 'client.js:20499', file: 'client.js', from: 20499, expect: 'shared: CHUNK_FACILITIES' },
-  { ref: 'client.js:20663', file: 'client.js', from: 20663, expect: 'apply(ctx)' },
-  { ref: 'client.js:20960', file: 'client.js', from: 20960, expect: 'function degradedPlugin' },
+  { ref: 'client.js:1009-1635', file: 'client.js', from: 1009, to: 1635, expect: '// 生成段：真源 locale', toExpect: 'const LOCALE_DICTS', loose: true },
+  { ref: 'client.js:1704', file: 'client.js', from: 1704, expect: '#region fallback atoms' },
+  { ref: 'client.js:2238', file: 'client.js', from: 2238, expect: '#region pure helpers' },
+  { ref: 'client.js:3228', file: 'client.js', from: 3228, expect: 'function chunkStampMap' },
+  { ref: 'client.js:3266', file: 'client.js', from: 3266, expect: 'function buildVerdict' },
+  { ref: 'client.js:7396', file: 'client.js', from: 7396, expect: 'function renderMinePanel' },
+  { ref: 'client.js:7396-7405', file: 'client.js', from: 7396, to: 7405, expect: 'function renderMinePanel', toExpect: "}", loose: true },
+  { ref: 'client.js:7945', file: 'client.js', from: 7945, stripEquals: '}' },
+  { ref: 'client.js:7964', file: 'client.js', from: 7964, expect: 'const CHUNK_STAMPS = Object.freeze([' },
+  { ref: 'client.js:7981', file: 'client.js', from: 7981, expect: 'const CHUNK_FACILITIES = Object.freeze({' },
+  { ref: 'client.js:7981-8070', file: 'client.js', from: 7981, to: 8070, expect: 'const CHUNK_FACILITIES = Object.freeze({', toExpect: "});" },
+  { ref: 'client.js:8070', file: 'client.js', from: 8070, stripEquals: '});' },
+  { ref: 'client.js:8154', file: 'client.js', from: 8154, expect: 'function loadChunk' },
+  { ref: 'client.js:8165', file: 'client.js', from: 8165, expect: 'function recordLoadedChunk' },
+  { ref: 'client.js:8259', file: 'client.js', from: 8259, expect: 'function chunkModule' },
+  { ref: 'client.js:7966', file: 'client.js', from: 7966, expect: 'client.history.js' },
+  { ref: 'client.js:8335-8363', file: 'client.js', from: 8335, to: 8363, expect: 'HistoryTabChunk', toExpect: "? React.lazy(() => chunkModule('client.presets.js', (chunkExports) => chunkExports && chunkExports.PresetsTab))" },
+  { ref: 'client.js:8339-8344', file: 'client.js', from: 8339, to: 8344, expect: 'deliberately', toExpect: "* click, which is exactly the case a lazy boundary is for." },
+  { ref: 'client.js:8384', file: 'client.js', from: 8384, expect: 'function chunkTab' },
+  { ref: 'client.js:9124', file: 'client.js', from: 9124, expect: 'data-build-loaded' },
+  { ref: 'client.js:9111', file: 'client.js', from: 9111, expect: 'function PromptSettingSection' },
+  { ref: 'client.js:9111-9159', file: 'client.js', from: 9111, to: 9159, expect: 'function PromptSettingSection', toExpect: "}", loose: true },
+  { ref: 'client.js:9140', file: 'client.js', from: 9140, expect: 'React.useSyncExternalStore(' },
+  { ref: 'client.js:11997', file: 'client.js', from: 11997, stripEquals: '}' },
+  { ref: 'client.js:20344', file: 'client.js', from: 20344, expect: 'function renderFailureCard' },
+  { ref: 'client.js:20481', file: 'client.js', from: 20481, expect: 'return { failed: true };' },
+  { ref: 'client.js:20496', file: 'client.js', from: 20496, expect: "inject: ['slots', 'locale']," },
+  { ref: 'client.js:20504', file: 'client.js', from: 20504, expect: '__internals' },
+  { ref: 'client.js:20507', file: 'client.js', from: 20507, expect: 'shared: CHUNK_FACILITIES' },
+  { ref: 'client.js:20671', file: 'client.js', from: 20671, expect: 'apply(ctx)' },
+  { ref: 'client.js:20968', file: 'client.js', from: 20968, expect: 'function degradedPlugin' },
   // ── index.js ─────────────────────────────────────────────────────────────
   { ref: 'index.js:232', file: 'index.js', from: 232, expect: 'CLIENT_BUNDLE_PATH' },
   { ref: 'index.js:794', file: 'index.js', from: 794, expect: 'export function apply' },
@@ -226,24 +227,24 @@ const REFS = [
   // ── 仓库内文档（零编译承诺 / 客户端入口为生成物；g-075 阶段 2 按 §9-1 裁决改口）──────
   { ref: 'README.md:157', file: 'README.md', from: 157, expect: '**零运行时依赖、零编译 / Zero runtime dependencies, zero compilation**' },
   { ref: 'NOTES.md:3635', file: 'NOTES.md', from: 3635, expect: '本包是**零编译**包（无 bundler / JSX / TypeScript）' },
-  { ref: 'CONTRACT.md:4617', file: 'CONTRACT.md', from: 4617, expect: '## 14. Client build stamp' },
-  { ref: 'CONTRACT.md:8076', file: 'CONTRACT.md', from: 8076, expect: 'no build step' },
+  { ref: 'CONTRACT.md:4626', file: 'CONTRACT.md', from: 4626, expect: '## 14. Client build stamp' },
+  { ref: 'CONTRACT.md:8085', file: 'CONTRACT.md', from: 8085, expect: 'no build step' },
   // ── 文档里实际引用的区间（补全，减少人工核对项）──────────────────────────
   { ref: 'client.js:55-55', file: 'client.js', from: 55, to: 55, expect: 'Two hard rules', toExpect: "*" },
   { ref: 'client.js:62-62', file: 'client.js', from: 62, to: 62, expect: 'Markers the page carries', toExpect: "*" },
   { ref: 'client.js:67-73', file: 'client.js', from: 67, to: 73, expect: 'Revision 6 adds', toExpect: "* failed ping yields, and which is deliberately never reported as「过期」." },
   { ref: 'client.js:1009-1013', file: 'client.js', from: 1009, to: 1013, expect: '// 生成段：真源 locale', toExpect: "subtitle: '查看并覆盖每轮会话最终装配的 system prompt。写入作用于下一轮装配（next-turn）。'," },
-  { ref: 'client.js:3816-3820', file: 'client.js', from: 3816, to: 3820, expect: 'g-061 batch 2', toExpect: "* renders in." },
-  { ref: 'client.js:7963-7969', file: 'client.js', from: 7963, to: 7969, expect: 'const CHUNK_STAMPS', toExpect: "]);" },
-  { ref: 'client.js:7972-7979', file: 'client.js', from: 7972, to: 7979, at: 7972, expect: 'cross-chunk facility', toExpect: "*/" },
-  { ref: 'client.js:8090-8104', file: 'client.js', from: 8090, to: 8104, expect: 'function subscribeChunkLoads', toExpect: "*/" },
-  { ref: 'client.js:8153-8155', file: 'client.js', from: 8153, to: 8155, expect: 'function loadChunk', toExpect: "}" },
-  { ref: 'client.js:8164-8170', file: 'client.js', from: 8164, to: 8170, expect: 'function recordLoadedChunk', toExpect: "}" },
-  { ref: 'client.js:8177', file: 'client.js', from: 8177, expect: 'function loadedChunkStamps' },
-  { ref: 'client.js:8198', file: 'client.js', from: 8198, expect: 'function chunkFailureComponent' },
-  { ref: 'client.js:8313', file: 'client.js', from: 8313, expect: 'function renderHistoryChunk' },
-  { ref: 'client.js:8383-8451', file: 'client.js', from: 8383, to: 8451, expect: 'function chunkTab', toExpect: "function renderPresetsChunk(t, m, a) {" },
-  { ref: 'client.js:20496-20499', file: 'client.js', from: 20496, to: 20499, expect: '__internals', toExpect: "shared: CHUNK_FACILITIES," },
+  { ref: 'client.js:3817-3821', file: 'client.js', from: 3817, to: 3821, expect: 'g-061 batch 2', toExpect: "* renders in." },
+  { ref: 'client.js:7964-7970', file: 'client.js', from: 7964, to: 7970, expect: 'const CHUNK_STAMPS', toExpect: "]);" },
+  { ref: 'client.js:7973-7980', file: 'client.js', from: 7973, to: 7980, at: 7973, expect: 'cross-chunk facility', toExpect: "*/" },
+  { ref: 'client.js:8091-8105', file: 'client.js', from: 8091, to: 8105, expect: 'function subscribeChunkLoads', toExpect: "*/" },
+  { ref: 'client.js:8154-8156', file: 'client.js', from: 8154, to: 8156, expect: 'function loadChunk', toExpect: "}" },
+  { ref: 'client.js:8165-8171', file: 'client.js', from: 8165, to: 8171, expect: 'function recordLoadedChunk', toExpect: "}" },
+  { ref: 'client.js:8178', file: 'client.js', from: 8178, expect: 'function loadedChunkStamps' },
+  { ref: 'client.js:8199', file: 'client.js', from: 8199, expect: 'function chunkFailureComponent' },
+  { ref: 'client.js:8314', file: 'client.js', from: 8314, expect: 'function renderHistoryChunk' },
+  { ref: 'client.js:8384-8452', file: 'client.js', from: 8384, to: 8452, expect: 'function chunkTab', toExpect: "function renderPresetsChunk(t, m, a) {" },
+  { ref: 'client.js:20504-20507', file: 'client.js', from: 20504, to: 20507, expect: '__internals', toExpect: "shared: CHUNK_FACILITIES," },
   { ref: 'client.history.js:36', file: 'client.history.js', from: 36, expect: "require('dsh-prompt-setting')" },
   { ref: 'core/store.js:280-296', file: 'core/store.js', from: 280, to: 296, at: 281, expect: 'Read the published client bundle', toExpect: "*   three fields for every chunk file beside it — or `null`." },
   { ref: 'core/store.js:298-318', file: 'core/store.js', from: 298, to: 318, expect: 'function clientBuildInfo', toExpect: "/**" },
@@ -267,7 +268,7 @@ const REFS = [
   { ref: 'index.js:2526-2889', file: 'index.js', from: 2526, to: 2889, expect: 'function handleHistory', toExpect: "*/", loose: true },
   { ref: 'CONTRACT.md:633', file: 'CONTRACT.md', from: 633, expect: '## 1. Routes and methods' },
   { ref: 'CONTRACT.md:2382', file: 'CONTRACT.md', from: 2382, expect: '## 13. Client-side contract' },
-  { ref: 'CONTRACT.md:4899-4907', file: 'CONTRACT.md', from: 4899, to: 4907, expect: 'what the page is running', toExpect: "moment." },
+  { ref: 'CONTRACT.md:4908-4916', file: 'CONTRACT.md', from: 4908, to: 4916, expect: 'what the page is running', toExpect: "moment." },
   { ref: 'README.md:388', file: 'README.md', from: 388, expect: '（本包零编译，客户端入口 `client.js` 是 `src/` 的生成物' },
   { ref: 'README.md:407', file: 'README.md', from: 407, expect: 'node --test' },
   { ref: 'NOTES.md:3679', file: 'NOTES.md', from: 3679, expect: '这一条对用户是' },
@@ -286,19 +287,19 @@ const REFS = [
   { ref: 'index.js:1142-1209', file: 'index.js', from: 1142, to: 1209, expect: "function assemblyNoticeEnabled() {", toExpect: "function workspaceRegistry() {" },
   { ref: 'test/host.test.mjs:210-212', file: 'test/host.test.mjs', from: 210, to: 212, expect: "assert.equal(packageJson.files.includes('test'), false);", toExpect: "assert.equal(packageJson.files.includes('node_modules'), false);" },
   { ref: 'test/build.test.mjs:142', file: 'test/build.test.mjs', from: 142, expect: "assert.ok(clientSource.indexOf(BEGIN) < clientSource.indexOf(END), 'be" },
-  { ref: 'client.js:21029', file: 'client.js', from: 21029, expect: "/* @build-fingerprint:end */" },
+  { ref: 'client.js:21037', file: 'client.js', from: 21037, expect: "/* @build-fingerprint:end */" },
   { ref: 'client.js:214', file: 'client.js', from: 214, expect: "const h = React.createElement;" },
   { ref: 'client.js:310', file: 'client.js', from: 310, expect: "const primitives =" },
-  { ref: 'client.js:1642', file: 'client.js', from: 1642, expect: "let fallbackT = (key) => key;" },
-  { ref: 'client.js:1645', file: 'client.js', from: 1645, expect: "const token = {" },
-  { ref: 'client.js:1862', file: 'client.js', from: 1862, expect: "const UI = {" },
-  { ref: 'client.js:1968', file: 'client.js', from: 1968, expect: "function tabs(items, value, onChange, label, group) {" },
-  { ref: 'client.js:2245', file: 'client.js', from: 2245, expect: "function fmt(text, params) {" },
-  { ref: 'client.js:3804', file: 'client.js', from: 3804, expect: "const cardStyle = {" },
-  { ref: 'client.js:3847', file: 'client.js', from: 3847, expect: "function scrimStyle(zIndex) {" },
-  { ref: 'client.js:4309', file: 'client.js', from: 4309, expect: "function errorBanner(t, error, title) {" },
-  { ref: 'client.js:4450', file: 'client.js', from: 4450, expect: "function stampOf(at) {" },
-  { ref: 'client.js:4839', file: 'client.js', from: 4839, expect: "function layerLabel(t, layer) {" },
+  { ref: 'client.js:1643', file: 'client.js', from: 1643, expect: "let fallbackT = (key) => key;" },
+  { ref: 'client.js:1646', file: 'client.js', from: 1646, expect: "const token = {" },
+  { ref: 'client.js:1863', file: 'client.js', from: 1863, expect: "const UI = {" },
+  { ref: 'client.js:1969', file: 'client.js', from: 1969, expect: "function tabs(items, value, onChange, label, group) {" },
+  { ref: 'client.js:2246', file: 'client.js', from: 2246, expect: "function fmt(text, params) {" },
+  { ref: 'client.js:3805', file: 'client.js', from: 3805, expect: "const cardStyle = {" },
+  { ref: 'client.js:3848', file: 'client.js', from: 3848, expect: "function scrimStyle(zIndex) {" },
+  { ref: 'client.js:4310', file: 'client.js', from: 4310, expect: "function errorBanner(t, error, title) {" },
+  { ref: 'client.js:4451', file: 'client.js', from: 4451, expect: "function stampOf(at) {" },
+  { ref: 'client.js:4840', file: 'client.js', from: 4840, expect: "function layerLabel(t, layer) {" },
   { ref: 'README.md:393', file: 'README.md', from: 393, expect: "> zero-compilation; `client.js` is generated from `src/`" },
 ];
 
@@ -678,13 +679,94 @@ function countUncoveredRefs(doc) {
   return { codeBare, paren, range, tableCovered };
 }
 
+/**
+ * `docs/architecture-map.md` 的机器复核（g-102）。
+ *
+ * 那张表是「改一个功能点，该打开哪个文件」的第一入口，过去只靠人维护：段区间、
+ * 行数、入口函数行号三列都可能静默漂移，而 `check-refs` 只体检 refactor-plan。
+ * 这里把三列都钉在真源上：
+ *   - 段区间/行数 == `src/` 的段真源（与 §5.1 同一派生方式，段名与顺序逐行对账）；
+ *   - ``函数` (行号)` 里的行号，必须在段真源坐标的该行真的出现该函数/绑定的定义。
+ * 任何一条不符 ⇒ 非零退出（与引用体检同一 fail-closed 口径）。
+ * @returns 失败说明数组（空数组 = 0 mismatch）。
+ */
+function checkArchitectureMap() {
+  const failures = [];
+  const mapPath = join(DOCS_DIR, 'architecture-map.md');
+  let doc = '';
+  try {
+    doc = readFileSync(mapPath, 'utf8');
+  } catch {
+    return ['architecture-map.md 读不到（fail-closed）'];
+  }
+  let segments = null;
+  try {
+    segments = readSegments();
+  } catch (error) {
+    return [`${CLIENT_SRC_DIR}/ 的段读不到：${error instanceof Error ? error.message : String(error)}`];
+  }
+  let from = 1;
+  const truth = segments.map((segment) => {
+    const row = { name: segment.name, from, to: from + segment.lines - 1, lines: segment.lines };
+    from += segment.lines;
+    return row;
+  });
+  const rows = [];
+  for (const line of doc.split('\n')) {
+    const match = /^\|\s*`([^`]+)`\s*\|\s*(\d+)[–-](\d+)\s*\|\s*(\d+)\s*\|/.exec(line);
+    if (match !== null) {
+      rows.push({ name: match[1], from: Number(match[2]), to: Number(match[3]), lines: Number(match[4]), text: line });
+    }
+  }
+  if (rows.length !== truth.length) {
+    failures.push(`architecture-map 段表 ${rows.length} 行，应为 ${truth.length} 行（段数变了？）`);
+  }
+  const clientBody = stripBanner(readFileSync(join(PACKAGE_DIR, 'client.js'), 'utf8')).split('\n');
+  for (let index = 0; index < Math.min(rows.length, truth.length); index += 1) {
+    const documented = rows[index];
+    const actual = truth[index];
+    const where = `architecture-map 第 ${index + 1} 行`;
+    if (documented.name !== actual.name) {
+      failures.push(`${where}: 段名 ${documented.name} ≠ 磁盘 ${actual.name}`);
+    }
+    if (documented.from !== actual.from || documented.to !== actual.to) {
+      failures.push(`${where}: 区间 ${documented.from}–${documented.to} ≠ 真源 ${actual.from}–${actual.to}`);
+    }
+    if (documented.lines !== actual.lines) {
+      failures.push(`${where}: 行数 ${documented.lines} ≠ 真源 ${actual.lines}`);
+    }
+  }
+  let checked = 0;
+  for (const row of rows) {
+    for (const match of row.text.matchAll(/`([A-Za-z][A-Za-z0-9_]*)` \((\d+)\)/g)) {
+      const name = match[1];
+      const at = Number(match[2]);
+      checked += 1;
+      const line = clientBody[at - 1];
+      if (line === undefined) {
+        failures.push(`architecture-map: ${name} 指向 client.js:${at}（段真源），越界`);
+        continue;
+      }
+      const definition = new RegExp(`(?:function|class)\\s+${name}\\b|(?:const|let|var)\\s+${name}\\s*=`);
+      if (!definition.test(line)) {
+        failures.push(`architecture-map: ${name} 应在 client.js:${at}（段真源），该行是 "${line.trim().slice(0, 60)}"`);
+      }
+    }
+  }
+  process.stdout.write(
+    `  map architecture-map: segments=${truth.length} mismatch=${failures.length === 0 ? 0 : failures.length}`
+    + ` | entryFns=${checked} ${failures.length === 0 ? '0 mismatch' : '见失败项'}\n`,
+  );
+  return failures;
+}
+
 /** 主流程：文档引用体检 + 两张表复算。 */
 function main() {
   const doc = readFileSync(DOC_PATH, 'utf8');
   const { declared, unowned } = collectRefs(doc);
   const table = new Map(REFS.map((entry) => [entry.ref, entry]));
 
-  const failures = [...checkTables(doc.split('\n'))];
+  const failures = [...checkTables(doc.split('\n')), ...checkArchitectureMap()];
   const manualList = [];
   const rangeOnlyList = [];
   let verified = 0;

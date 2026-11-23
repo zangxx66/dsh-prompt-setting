@@ -69,38 +69,38 @@ const packageJson = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'u
  * locale 生成段随之后移，boot 段回到最后（0.3.0 起为 `26-boot.js`）。（第 9 语言时
  * locale 段会铺到 22，boot 再顺延为 23——生成器按 LOCALES 派生，无需手工清单。）
  * g-092 把 locale 生成段从 1 段扩成多段；0.3.0 起每段 1 语言（原先 2 语言恰好用满
- * 1200 行预算，新增 12 个面板键后放不下）：locale 段为 `02` + `19–25`（`28` 段，
+ * 1200 行预算，新增 12 个面板键后放不下）：locale 段为 `02` + `19–25`（`27` 段，
  * boot 顺延为 `26-boot.js`）。段名/段数/boot 序号全部由 `LOCALES` 派生，新增语言无需
  * 手工清单。
  */
 const SEGMENTS = [
   [1, 215, '00-entry.js'],
   [216, 1008, '01-shared-head.js'],
-  [1009, 1634, '02-locale.js'],
-  [1635, 2236, '03-facilities.js'],
-  [2237, 3187, '04-helpers-a.js'],
-  [3188, 3799, '05-helpers-b.js'],
-  [3800, 4464, '06-tree.js'],
-  [4465, 5111, '07-stage2.js'],
-  [5112, 5853, '08-chrome-a.js'],
-  [5854, 6648, '09-chrome-b.js'],
-  [6649, 7843, '10-toaster-mine.js'],
-  [7844, 8454, '11-chunks.js'],
-  [8455, 9095, '12-update.js'],
-  [9096, 10295, '13-page-a.js'],
-  [10296, 11493, '14-page-b.js'],
-  [11494, 12383, '15-page-c.js'],
-  [12384, 13543, '16-composer-bar.js'],
-  [13544, 14741, '17-composer-bar-live.js'],
-  [14742, 15941, '18-prompt-inspector.js'],
-  [15942, 16567, '19-locale-b.js'],
-  [16568, 17193, '20-locale-c.js'],
-  [17194, 17819, '21-locale-d.js'],
-  [17820, 18445, '22-locale-e.js'],
-  [18446, 19071, '23-locale-f.js'],
-  [19072, 19697, '24-locale-g.js'],
-  [19698, 20323, '25-locale-h.js'],
-  [20324, 21031, '26-boot.js'],
+  [1009, 1635, '02-locale.js'],
+  [1636, 2237, '03-facilities.js'],
+  [2238, 3188, '04-helpers-a.js'],
+  [3189, 3800, '05-helpers-b.js'],
+  [3801, 4465, '06-tree.js'],
+  [4466, 5112, '07-stage2.js'],
+  [5113, 5854, '08-chrome-a.js'],
+  [5855, 6649, '09-chrome-b.js'],
+  [6650, 7844, '10-toaster-mine.js'],
+  [7845, 8455, '11-chunks.js'],
+  [8456, 9096, '12-update.js'],
+  [9097, 10296, '13-page-a.js'],
+  [10297, 11494, '14-page-b.js'],
+  [11495, 12384, '15-page-c.js'],
+  [12385, 13544, '16-composer-bar.js'],
+  [13545, 14742, '17-composer-bar-live.js'],
+  [14743, 15942, '18-prompt-inspector.js'],
+  [15943, 16569, '19-locale-b.js'],
+  [16570, 17196, '20-locale-c.js'],
+  [17197, 17823, '21-locale-d.js'],
+  [17824, 18450, '22-locale-e.js'],
+  [18451, 19077, '23-locale-f.js'],
+  [19078, 19704, '24-locale-g.js'],
+  [19705, 20331, '25-locale-h.js'],
+  [20332, 21039, '26-boot.js'],
 ];
 
 /**

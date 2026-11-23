@@ -624,5 +624,6 @@
   "inspNotice": "お知らせ",
   "inspNoMessages": "system/message はまだありません",
   "inspOrder": "order {order}",
-  "assemblyDeliveryBasisCommitted": "コミット済みのテキストがこのセクションと一致しています（変化なしのステップのため再送なし）"
+  "assemblyDeliveryBasisCommitted": "コミット済みのテキストがこのセクションと一致しています（変化なしのステップのため再送なし）",
+  "inspTabsLabel": "プロンプト注入ビュー"
 }

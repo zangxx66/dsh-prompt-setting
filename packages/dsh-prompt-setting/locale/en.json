@@ -624,5 +624,6 @@
   "inspNotice": "notice",
   "inspNoMessages": "No system/message yet",
   "inspOrder": "order {order}",
-  "assemblyDeliveryBasisCommitted": "The committed text already matches this section (unchanged step, nothing re-sent)"
+  "assemblyDeliveryBasisCommitted": "The committed text already matches this section (unchanged step, nothing re-sent)",
+  "inspTabsLabel": "Prompt injection views"
 }

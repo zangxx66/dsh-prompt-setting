@@ -4583,23 +4583,32 @@ probe surface; no class name is part of the contract.
 
 **g-101 — the body is four tabs plus a standing conclusion block.** The panel
 renders a `role="tablist"` (`data-inspector-tablist`) as a sibling **above** the
-scrolling body, so a long list scrolls without taking the tabs away; it holds
+scrolling body, so a long list scrolls without taking the tabs away. The
+tablist's `aria-label` is the dedicated `inspTabsLabel` key (g-102) — "Assembly"
+names the whole panel, not what these four controls switch between; it holds
 four `role="tab"` controls — 分段 / 已提交 / 上下文 / 累计 system/message —
 labelled by the existing `viewSections` / `inspCommitted` / `inspContexts` /
-`inspMessages` keys: no new string, and no count on a tab label. Each tab carries
-`data-inspector-tab` (its key), `data-inspector-tab-active` (`"true"` only for
-the active one), an `id`, `aria-selected`, `aria-controls`, and a roving
-`tabIndex`. Exactly one `role="tabpanel"` (`data-inspector-tabpanel`,
-`aria-labelledby` = the active tab's `id`) is mounted at a time, and it keeps
+`inspMessages` keys: the tab labels add no string of their own, and carry no
+count. Each tab has `data-inspector-tab` (its key), `data-inspector-tab-active`
+(`"true"` only for the active one), an `id`, `aria-selected`, and a roving
+`tabIndex`; **only the active tab carries `aria-controls`**, pointing at the one
+mounted panel. Exactly one `role="tabpanel"` (`data-inspector-tabpanel`,
+`aria-labelledby` = the active tab's `id`, `tabIndex="0"` so a panel without
+focusable content is still reachable by Tab) is mounted at a time, and it keeps
 that view's existing `data-inspector-block` value (`sections` / `committed` /
 `contexts` / `messages`) together with its empty-state and committed-unavailable
-semantics. The active indicator is a **separate, conditionally rendered element**
+semantics. The three inactive tabs have no `aria-controls` at all: their panels
+are not mounted, so pointing at them would dangle. The active indicator is a **separate, conditionally rendered element**
 (`data-inspector-tab-underline`: absolutely positioned at the tab's bottom, 2px
 high, business colour), mounted only inside the active tab; an inactive tab
 therefore has no underline element and no border, ring or marker at all. 分段 is
-the default on every open — the choice is not persisted. Click and ←/→/Home/End
-switch tabs (the arrows wrap; Home/End jump to the ends); a switch is local state
-only, so it issues **no** request and does not re-read the three `GET`s. Below
+the default on every open — the choice is not persisted. The reset is
+**render-time**: the choice is stamped with the seat's `openEpoch`, which every
+open bumps, so the very first painted frame after a close→open is already 分段.
+An effect-based reset would paint the previous tab for one frame first, which is
+why the panel does not use one (g-102). Click and ←/→/Home/End switch tabs (the
+arrows wrap; Home/End jump to the ends); a switch is local state only, so it
+issues **no** request and does not re-read the three `GET`s. Below
 the tab content, `data-inspector-conclusion` always carries the unchanged
 `layers` + `assembly` blocks, the frozen fact and the injection time; it never
 switches with the tab. The top summary and the panel-root
@@ -8240,8 +8249,8 @@ session selected), `no-service` (the profile exposes no `sessions` service),
 
 ## 22. The locale dictionaries (g-066, Revision 49)
 
-Every user-visible string this plugin renders — **622** keys per language in
-0.3.0 (Revision 59 added the 7 latest-round/historical-session keys, **the B1
+Every user-visible string this plugin renders — **623** keys per language in
+0.3.0 (g-102 added `inspTabsLabel`, the inspector tablist's own label; Revision 59 added the 7 latest-round/historical-session keys, **the B1
 rework added 3 terminal delivery-state keys** — `assemblyDeliveryNotApplicable`,
 `assemblyDeliveryUnknown`, `barSummaryUnknown` — **and the resume rework added 2
 more** — `assemblyHistoryUnavailable`, `barHistoryUnavailable`; Revision 58 added
@@ -8263,7 +8272,7 @@ Japanese script (or be an untranslated technical skeleton).
 ### 22.1 Source of truth
 
 - `locale/<language>.json` — eight files, one per Host language — are the
-  **only** human source. Each holds exactly 622 string values: the 571 main keys
+  **only** human source. Each holds exactly 623 string values: the 572 main keys
   plus 51 `error.<code>` keys. Keys are identical across all eight files, **in
   the same order** (the order is what the generated block follows, so a
   reordered file is a 546-line diff rather than a copy change).
@@ -8273,7 +8282,7 @@ Japanese script (or be an untranslated technical skeleton).
   From it the script derives (a) the JSON files it reads, (b) the generated
   segment groups — **one language per segment** since Revision 58: 610 keys × 2
   languages + two headers used to be 1220 lines, over the 1200-line segment
-  budget, so each dictionary now owns its slice (626 lines) — and (c) the boot
+  budget, so each dictionary now owns its slice (627 lines) — and (c) the boot
   segment's index (`19 + segments - 1`; slot 18 is the plugin's
   prompt-inspector slice, so 0.3.0's boot is `26-boot.js`). Adding a ninth
   language therefore means one entry in `LOCALES` + one JSON; a test pins that
@@ -8314,7 +8323,7 @@ forms and the g-092 compatibility ladder are §22.6).
 | `scripts/locale-pack.mjs --write` | Re-renders every segment from the JSON (creates a missing language segment, renumbers boot if the group count grew). Idempotent: a second run changes nothing. |
 | `scripts/locale-pack.mjs --check` | Fails (exit 1) when a segment is not byte-for-byte what `--write` would produce, or when one language's block appears in two segments. |
 | `scripts/prepare.mjs` → `LOCALE-SYNC` | The same check on the **install/publish** path, plus a `files` allowlist test for all eight JSONs (a source that does not ship cannot be re-derived from the installed package). |
-| `test/locale.test.mjs` | Key parity across all eight files, the 571 + 51 split, no placeholder drift, byte equality with `--write`, a negative control (one drifted character is refused), non-zh copy carrying no CJK, the `ja` stage hook (placeholder == en, translation must carry Japanese script), the derived segment table (every language once, one per segment, boot index), and that adding a ninth language needs no other edit. |
+| `test/locale.test.mjs` | Key parity across all eight files, the 572 + 51 split, no placeholder drift, byte equality with `--write`, a negative control (one drifted character is refused), non-zh copy carrying no CJK, the `ja` stage hook (placeholder == en, translation must carry Japanese script), the derived segment table (every language once, one per segment, boot index), and that adding a ninth language needs no other edit. |
 | `test/client.test.mjs` | The registration shape: baseline object form first, then one single-language call per extra locale; two compatibility seats (an old Host refusing the single-language form keeps zh/en; a Host rejecting one locale id drops only that language) still apply without a white screen. |
 
 ### 22.4 Error codes
@@ -8554,7 +8563,7 @@ history; the state is reported unknown until a message is observed.
 - `dsh.client.inject`: `@deepseek-ai/dsh-client-ui-primitives`,
   `@deepseek-ai/dsh-client-connection`, `@deepseek-ai/dsh-client-locale`,
   `@deepseek-ai/dsh-client-ui-settings`.
-- Locale layout: one dictionary per generated segment (622 keys each), segments
+- Locale layout: one dictionary per generated segment (623 keys each), segments
   `02-locale.js` + `19`–`25`; boot is `26-boot.js` (§22).
 
 ### 24.6 Real-machine verification recipe

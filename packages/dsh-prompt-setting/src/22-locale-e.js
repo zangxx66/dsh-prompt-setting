@@ -623,5 +623,6 @@
       inspNoMessages: 'Aucun system/message pour l’instant',
       inspOrder: 'order {order}',
       assemblyDeliveryBasisCommitted: 'Le texte validé correspond déjà à cette section (étape inchangée, rien n\'a été renvoyé)',
+      inspTabsLabel: 'Vues de l’injection de prompt',
     };
     Object.assign(LOCALE_DICTS, { fr });

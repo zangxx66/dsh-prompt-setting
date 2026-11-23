@@ -19710,11 +19710,19 @@ test('client: the inspector body is four tabs, only the active one is mounted, a
   assert.equal(collect(tree, (node) => node.props && node.props['data-inspector-tablist'] !== undefined).length, 1);
   const tablist = collect(tree, (node) => node.props && node.props['data-inspector-tablist'] !== undefined)[0];
   assert.equal(tablist.props.role, 'tablist');
+  // g-102: a dedicated label key, not the panel's own「装配」title.
+  assert.equal(tablist.props['aria-label'], page.zh.inspTabsLabel);
   for (const [position, tab] of tabs.entries()) {
     const name = tab.props['data-inspector-tab'];
     assert.equal(tab.props.role, 'tab', `${name} 是 tab`);
     assert.equal(tab.props.id, `prompt-setting-prompt-inspector-tab-${name}`);
-    assert.equal(tab.props['aria-controls'], `prompt-setting-prompt-inspector-tabpanel-${name}`);
+    // g-102: only the active tab points at a mounted panel; the other three
+    // panels do not exist, so an aria-controls on them would dangle.
+    assert.equal(
+      tab.props['aria-controls'],
+      position === 0 ? `prompt-setting-prompt-inspector-tabpanel-${name}` : undefined,
+      `${name} 的 aria-controls（仅激活项）`,
+    );
     assert.equal(tab.props['aria-selected'], position === 0 ? 'true' : 'false', `${name} 的 aria-selected`);
     assert.equal(tab.props['data-inspector-tab-active'], position === 0 ? 'true' : 'false', `${name} 的激活标记`);
     assert.equal(tab.props.tabIndex, position === 0 ? 0 : -1, 'roving tabindex');
@@ -19724,6 +19732,8 @@ test('client: the inspector body is four tabs, only the active one is mounted, a
   assert.equal(tabPanel.props.id, 'prompt-setting-prompt-inspector-tabpanel-sections');
   assert.equal(tabPanel.props['aria-labelledby'], 'prompt-setting-prompt-inspector-tab-sections');
   assert.equal(tabPanel.props['data-inspector-tabpanel'], 'sections');
+  // g-102 / APG: the panel itself is Tab-reachable (no focusable content inside).
+  assert.equal(tabPanel.props.tabIndex, 0);
   // 同一时间只挂载一个 panel：其余三块不在树里。
   assert.equal(collect(tree, (node) => node.props && node.props['data-inspector-block'] === 'sections').length, 1);
   for (const block of ['committed', 'contexts', 'messages']) {
@@ -19771,6 +19781,20 @@ test('client: clicking a tab switches the view without a new read, and the concl
     '唯一激活项',
   );
   assert.equal(inspectorTabPanelNode(next).props['data-inspector-tabpanel'], 'committed');
+  // The pointer moves with the selection: exactly one aria-controls, on the tab
+  // whose panel is actually mounted (g-102).
+  assert.deepEqual(
+    inspectorTabNodes(next)
+      .filter((node) => node.props['aria-controls'] !== undefined)
+      .map((node) => node.props['data-inspector-tab']),
+    ['committed'],
+    '仅激活 tab 带 aria-controls',
+  );
+  assert.equal(
+    inspectorTabNodes(next).find((node) => node.props['data-inspector-tab'] === 'committed').props['aria-controls'],
+    inspectorTabPanelNode(next).props.id,
+    'aria-controls 指向唯一挂载的 panel',
+  );
   assert.equal(collect(next, (node) => node.props && node.props['data-inspector-block'] === 'committed').length, 1);
   assert.equal(collect(next, (node) => node.props && node.props['data-inspector-block'] === 'sections').length, 0, '内容隔离');
   const conclusion = collect(next, (node) => node.props && node.props['data-inspector-conclusion'] !== undefined)[0];
@@ -19804,6 +19828,37 @@ test('client: clicking a tab switches the view without a new read, and the concl
     '每次打开默认「分段」',
   );
 });
+
+test('client: closing and reopening the same mount paints 分段 on the first frame, not after an effect (g-102)', async () => {
+  // The previous case reopened through a **fresh** panel entry, so it stayed green
+  // even when the reset lived in a `useEffect` (a new mount just starts on the
+  // default). This one keeps the same entry mounted: `draw()` renders without
+  // running pending effects, which is exactly the frame React would commit first.
+  const page = makePage({ primitives: 'throw', responses: defaultResponses() });
+  const inspector = page.loaded.module.__internals.promptInspector;
+  inspector.open({ sessionId: 's1' });
+  const entry = makeInspectorPanel(page);
+  await entry.flush();
+  const activeOf = (tree) =>
+    collect(tree, (node) => node.props && node.props['data-inspector-tab-active'] === 'true')
+      .map((node) => node.props['data-inspector-tab']);
+  clickInspectorTab(entry, 'messages');
+  assert.deepEqual(activeOf(entry.draw()), ['messages'], '先切到非默认 tab');
+  inspector.close();
+  inspector.open({ sessionId: 's1' });
+  // No flush: this render has not run any effect yet.
+  const firstFrame = entry.draw();
+  assert.deepEqual(activeOf(firstFrame), ['sections'], '重开第一帧就回到分段（删掉 openEpoch 重置会变红）');
+  assert.equal(inspectorTabPanelNode(firstFrame).props['data-inspector-tabpanel'], 'sections');
+  assert.equal(
+    inspectorTabNodes(firstFrame).find((node) => node.props['data-inspector-tab'] === 'sections').props['aria-controls'],
+    inspectorTabPanelNode(firstFrame).props.id,
+    '第一帧的 aria-controls 已经指向唯一 panel',
+  );
+  const settled = await entry.flush();
+  assert.deepEqual(activeOf(settled), ['sections'], 'effects 跑完后仍是分段');
+});
+
 
 test('client: ArrowLeft/ArrowRight/Home/End move between tabs (with wrap) and swallow the key (g-101)', async () => {
   const page = makePage({ primitives: 'throw', responses: defaultResponses() });
@@ -20383,4 +20438,145 @@ test('client g-100 resume: an unavailable historical read states the reason inst
     String(barValueNodeOf(barTree, 'bar-assembly').props.title).includes('the session is not in the store'),
     'tooltip 带原因',
   );
+});
+// ---------------------------------------------------------------------------
+// g-102: the bar's history retry chain is a **component-level** policy. The pure
+// `historyPendingOf` / `followUpPlan` cases above only answer "is this shape
+// pending?"; these four drive the real `ComposerAssemblyBar` through its own
+// effects and injected clock, so the window (8), the hidden gate, the Session
+// reset and the unmount cleanup are asserted on the code that ships.
+// ---------------------------------------------------------------------------
+
+/** The one `not-in-store` assembly answer the retry chain exists for. */
+function pendingHistoryPayload(session = 's1') {
+  return assemblyFixture({
+    session,
+    record: null,
+    committed: {
+      available: false,
+      code: 'not-in-store',
+      reason: 'the session is not in the store',
+      sections: [],
+      complete: false,
+      needsRebuild: false,
+      messages: [],
+    },
+  });
+}
+
+/** A `not-in-store` page plus a live bar with an injected clock; `delays` records every armed timer. */
+function makePendingHistoryBar(pending = pendingHistoryPayload()) {
+  const clock = makeFakeClock(1000);
+  const delays = [];
+  const doc = makeLiveDocument('visible');
+  const page = makePage({
+    primitives: 'throw',
+    responses: defaultResponses({ [PATHS.assemblyStatus]: { payload: pending } }),
+    enforceEffectDeps: true,
+  });
+  const bar = makeAssemblyBar(page, {
+    session: { sessionId: 's1' },
+    livePollMs: 0,
+    liveDocument: doc,
+    liveSetTimeout: (fn, ms) => {
+      delays.push(ms);
+      return clock.setTimeout(fn, ms);
+    },
+    liveClearTimeout: clock.clearTimeout,
+    liveNow: clock.now,
+  });
+  return { page, bar, clock, doc, delays };
+}
+
+test('client g-102: the bar retries a `not-in-store` first read at most 8 times, then stops', async () => {
+  const { page, bar, clock, delays } = makePendingHistoryBar();
+  await bar.flush();
+  assert.equal(page.router.calls.length, 3, '首读是三条 GET');
+  assert.equal(clock.pending(), 1, 'pending 答案排了一次有界重试');
+  assert.deepEqual(delays, [2500], '重试间隔沿用共享窗口 ASSEMBLY_POLL_MS');
+  for (let round = 0; round < 8; round += 1) {
+    clock.advance(2500);
+    await bar.flush();
+  }
+  assert.equal(page.router.calls.length, 27, '首读 + 8 次重试 = 9 轮 × 3 条');
+  assert.equal(clock.pending(), 0, '第 8 次后不再排期（上限）');
+  assert.deepEqual(delays, Array(8).fill(2500), '恰好 8 个 2.5 s 的定时器');
+  clock.advance(600000);
+  await bar.flush();
+  assert.equal(page.router.calls.length, 27, '上限之后时间再走也不读');
+  assert.equal(barValueOf(bar.draw(), 'bar-assembly'), page.zh.barHistoryUnavailable, '终态文案留下');
+});
+
+test('client g-102: a retry timer that fires into a hidden tab schedules nothing', async () => {
+  const { page, bar, clock, doc } = makePendingHistoryBar();
+  await bar.flush();
+  assert.equal(clock.pending(), 1);
+  doc.visibilityState = 'hidden';
+  clock.advance(2500);
+  await bar.flush();
+  assert.equal(page.router.calls.length, 3, '隐藏时触发不读');
+  assert.equal(clock.pending(), 0, '隐藏时不重新排期');
+  clock.advance(600000);
+  await bar.flush();
+  assert.equal(page.router.calls.length, 3, '隐藏期间一直零请求');
+  // Coming back does not inherit the stale timer; the visibility trigger reads once.
+  doc.visibilityState = 'visible';
+  doc.fire('visibilitychange');
+  await bar.flush();
+  assert.equal(page.router.calls.length, 6, '切回可见立即读一轮三条');
+  assert.equal(clock.pending(), 1, '并重新进入有界窗口');
+});
+
+test('client g-102: switching Session resets the retry budget and clears the old timer', async () => {
+  const { page, bar, clock, delays } = makePendingHistoryBar();
+  await bar.flush();
+  for (let round = 0; round < 2; round += 1) {
+    clock.advance(2500);
+    await bar.flush();
+  }
+  assert.equal(page.router.calls.length, 9, 's1 已用掉两次重试');
+  bar.props.session = { sessionId: 's2' };
+  await bar.flush();
+  assert.equal(page.router.calls.length, 12, '切 Session 立即按 s2 读三条');
+  assert.equal(clock.pending(), 1, '旧 timer 已被清掉，只留 s2 的一个');
+  for (let round = 0; round < 8; round += 1) {
+    clock.advance(2500);
+    await bar.flush();
+  }
+  assert.equal(page.router.calls.length, 36, 's2 仍有完整的 8 次窗口（预算已重置）');
+  assert.equal(clock.pending(), 0, 's2 满窗后停止');
+  assert.equal(delays.length, 11, 's1 两次 + s2 八次 + 切会话时的那一次');
+});
+
+test('client g-102: unmount cleanup clears the armed history retry timer', async () => {
+  const clock = makeFakeClock(1000);
+  const doc = makeLiveDocument('visible');
+  const page = makePage({
+    primitives: 'throw',
+    responses: defaultResponses({ [PATHS.assemblyStatus]: { payload: pendingHistoryPayload() } }),
+    enforceEffectDeps: true,
+  });
+  const registration = page.mounted.registrations.find((entry) => entry.options.name === 'conversation.input.dock');
+  assert.notEqual(registration, undefined, 'the assembly bar entry is registered');
+  const bound = {
+    t: (key) => dict(page.mounted.dictionaries, NS, key, page.language),
+    session: { sessionId: 's1' },
+    livePollMs: 0,
+    liveDocument: doc,
+    liveSetTimeout: clock.setTimeout,
+    liveClearTimeout: clock.clearTimeout,
+    liveNow: clock.now,
+  };
+  const rendered = page.loaded.runtime.render(registration.component, bound);
+  const cleanups = rendered.pending.map((effect) => effect());
+  await settle();
+  assert.equal(page.router.calls.length, 3);
+  assert.equal(clock.pending(), 1, '重试 timer 已排');
+  for (const cleanup of cleanups) {
+    if (typeof cleanup === 'function') cleanup();
+  }
+  assert.equal(clock.pending(), 0, '卸载 cleanup 清掉了重试 timer');
+  clock.advance(600000);
+  await settle();
+  assert.equal(page.router.calls.length, 3, '卸载后不再有重试读');
 });

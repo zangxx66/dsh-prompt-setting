@@ -623,5 +623,6 @@
       inspNoMessages: 'Пока нет system/message',
       inspOrder: 'order {order}',
       assemblyDeliveryBasisCommitted: 'Зафиксированный текст уже совпадает с этим разделом (шаг без изменений, повторно не отправлялся)',
+      inspTabsLabel: 'Представления инъекции промпта',
     };
     Object.assign(LOCALE_DICTS, { ru });

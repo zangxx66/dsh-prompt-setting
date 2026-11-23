@@ -623,5 +623,6 @@
       inspNoMessages: 'system/message はまだありません',
       inspOrder: 'order {order}',
       assemblyDeliveryBasisCommitted: 'コミット済みのテキストがこのセクションと一致しています（変化なしのステップのため再送なし）',
+      inspTabsLabel: 'プロンプト注入ビュー',
     };
     Object.assign(LOCALE_DICTS, { ja });

@@ -623,5 +623,6 @@
       inspNoMessages: 'Aún no hay system/message',
       inspOrder: 'order {order}',
       assemblyDeliveryBasisCommitted: 'El texto confirmado ya coincide con esta sección (paso sin cambios, no se reenvió)',
+      inspTabsLabel: 'Vistas de inyección de prompt',
     };
     Object.assign(LOCALE_DICTS, { es });

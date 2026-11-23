@@ -623,5 +623,6 @@
       inspNoMessages: 'Noch keine system/message',
       inspOrder: 'order {order}',
       assemblyDeliveryBasisCommitted: 'Der bestätigte Text entspricht bereits diesem Abschnitt (unveränderter Schritt, nichts erneut gesendet)',
+      inspTabsLabel: 'Ansichten der Prompt-Injektion',
     };
     Object.assign(LOCALE_DICTS, { de });

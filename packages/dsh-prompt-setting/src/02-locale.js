@@ -623,5 +623,6 @@
       inspNoMessages: '还没有 system/message',
       inspOrder: 'order {order}',
       assemblyDeliveryBasisCommitted: '已提交文本与本段一致（本步无变化，未重发）',
+      inspTabsLabel: '提示词注入视图',
     };
     const LOCALE_DICTS = { zh };

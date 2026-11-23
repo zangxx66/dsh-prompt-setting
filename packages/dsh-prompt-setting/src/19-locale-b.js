@@ -623,5 +623,6 @@
       inspNoMessages: 'No system/message yet',
       inspOrder: 'order {order}',
       assemblyDeliveryBasisCommitted: 'The committed text already matches this section (unchanged step, nothing re-sent)',
+      inspTabsLabel: 'Prompt injection views',
     };
     Object.assign(LOCALE_DICTS, { en });
