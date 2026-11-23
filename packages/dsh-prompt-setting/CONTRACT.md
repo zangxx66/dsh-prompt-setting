@@ -794,9 +794,10 @@ expose that event through this source. The assembly watch's own fold does consum
   `surfaceOp` (`append` \| `replace` \| `null`), `reset`, `complete`, its
   `sections[]` records (with `contentIndex`, `noticeIndex`, the instruction text
   and the notice texts) and the concatenated `text`;
-- `available` / `code` / `reason` — `false` when the profile exposes no
+- `available` / `reason` / `code` — `false` when the profile exposes no
   `sessions` service or the session is not in the store; the view never guesses.
-  `code` is the machine-readable half of `reason`: `no-session` (no
+  `code` is the machine-readable half of `reason` and is **appended after
+  `messages`** so every pre-existing field keeps its position: `no-session` (no
   `?session=`), `no-service` (the profile exposes no `sessions` service),
   `not-in-store` (**transient**: the session exists in the log but its
   asynchronous resume has not completed — `sessions.get()` only sees live
@@ -7825,7 +7826,7 @@ answer always carries `notifications`, and its meaning is defined in §21.6.
     "dropped": 0,
     "committed": { "sections": [], "complete": false, "needsRebuild": false }
   },
-  "committed": { "available": true, "code": null, "reason": null, "sections": [], "complete": false, "needsRebuild": false, "messages": [] },
+  "committed": { "available": true, "reason": null, "sections": [], "complete": false, "needsRebuild": false, "messages": [], "code": null },
   "counts": { "sessions": 1, "notices": 1, "droppedNotices": 0, "writes": 1, "rejectedProbes": 0, "noticeSeq": 2, "history": 1, "bootId": "m1-ab12cd" },
   "notifications": { "bootId": "m1-ab12cd", "cursor": 2, "stale": false, "notices": [] },
   "basis": { "assembly": "plugin-return", "delivery": "committed-sections", "httpObservable": false, "outerRewritePossible": true, "postWaterfallResort": true, "postWaterfallCollapse": true }
@@ -8230,7 +8231,8 @@ observation is persisted (§21.1). The two surfaces handle the gap identically:
 - when the window is exhausted and the session is still not in the store, the
   same「不可用（原因）」stays on screen. The resident bar keeps its existing 20 s
   fallback poll (a low-frequency read, not a retry loop); the settings block
-  stops until the next tab switch/reload.
+  stops until the next reload (or a scope change), while a plain tab switch keeps
+  the cached terminal answer (the g-073 R3 reuse, §21.5).
 
 Terminal codes are stated for completeness: `no-session` (the page has no
 session selected), `no-service` (the profile exposes no `sessions` service),
@@ -8238,11 +8240,12 @@ session selected), `no-service` (the profile exposes no `sessions` service),
 
 ## 22. The locale dictionaries (g-066, Revision 49)
 
-Every user-visible string this plugin renders — **620** keys per language in
-0.3.0 (Revision 59 added the 7 latest-round/historical-session keys **and, in the B1
-rework, 3 terminal delivery-state keys** — `assemblyDeliveryNotApplicable`,
-`assemblyDeliveryUnknown`, `barSummaryUnknown`; Revision 58 added 13
-inspector/committed/delivery-basis keys; 597 since g-084) — used to
+Every user-visible string this plugin renders — **622** keys per language in
+0.3.0 (Revision 59 added the 7 latest-round/historical-session keys, **the B1
+rework added 3 terminal delivery-state keys** — `assemblyDeliveryNotApplicable`,
+`assemblyDeliveryUnknown`, `barSummaryUnknown` — **and the resume rework added 2
+more** — `assemblyHistoryUnavailable`, `barHistoryUnavailable`; Revision 58 added
+13 inspector/committed/delivery-basis keys; 597 since g-084) — used to
 be hardcoded inside `client.js`: a 513-key `zh` object, a 513-key `en` object,
 and an `ERROR_TEXT` table of 51 `code → [zh, en]` rows that a loop expanded into
 `error.<code>` entries. The copy now lives in JSON files, and the inlined
@@ -8252,7 +8255,7 @@ Since **g-092** the same copy ships in the **eight interface languages the Host
 itself carries** (`@deepseek-ai/dsh-client-locale` 0.2.2: `zh`, `en`, `ja`, `es`,
 `fr`, `de`, `ru`, `pt`; the last six fall back to `en` in the Host). The six new
 dictionaries are real translations, key-for-key and line-count-for-line-count
-with `en`: only values differ, never keys, never the 624-line block shape. The
+with `en`: only values differ, never keys, never the 626-line block shape. The
 translation gate keeps `en` as the baseline: every `{placeholder}` set must match
 `en` verbatim, no non-`zh` file may carry CJK, and `ja` values must carry
 Japanese script (or be an untranslated technical skeleton).
@@ -8260,7 +8263,7 @@ Japanese script (or be an untranslated technical skeleton).
 ### 22.1 Source of truth
 
 - `locale/<language>.json` — eight files, one per Host language — are the
-  **only** human source. Each holds exactly 620 string values: the 569 main keys
+  **only** human source. Each holds exactly 622 string values: the 571 main keys
   plus 51 `error.<code>` keys. Keys are identical across all eight files, **in
   the same order** (the order is what the generated block follows, so a
   reordered file is a 546-line diff rather than a copy change).
@@ -8270,7 +8273,7 @@ Japanese script (or be an untranslated technical skeleton).
   From it the script derives (a) the JSON files it reads, (b) the generated
   segment groups — **one language per segment** since Revision 58: 610 keys × 2
   languages + two headers used to be 1220 lines, over the 1200-line segment
-  budget, so each dictionary now owns its slice (624 lines) — and (c) the boot
+  budget, so each dictionary now owns its slice (626 lines) — and (c) the boot
   segment's index (`19 + segments - 1`; slot 18 is the plugin's
   prompt-inspector slice, so 0.3.0's boot is `26-boot.js`). Adding a ninth
   language therefore means one entry in `LOCALES` + one JSON; a test pins that
@@ -8311,7 +8314,7 @@ forms and the g-092 compatibility ladder are §22.6).
 | `scripts/locale-pack.mjs --write` | Re-renders every segment from the JSON (creates a missing language segment, renumbers boot if the group count grew). Idempotent: a second run changes nothing. |
 | `scripts/locale-pack.mjs --check` | Fails (exit 1) when a segment is not byte-for-byte what `--write` would produce, or when one language's block appears in two segments. |
 | `scripts/prepare.mjs` → `LOCALE-SYNC` | The same check on the **install/publish** path, plus a `files` allowlist test for all eight JSONs (a source that does not ship cannot be re-derived from the installed package). |
-| `test/locale.test.mjs` | Key parity across all eight files, the 569 + 51 split, no placeholder drift, byte equality with `--write`, a negative control (one drifted character is refused), non-zh copy carrying no CJK, the `ja` stage hook (placeholder == en, translation must carry Japanese script), the derived segment table (every language once, one per segment, boot index), and that adding a ninth language needs no other edit. |
+| `test/locale.test.mjs` | Key parity across all eight files, the 571 + 51 split, no placeholder drift, byte equality with `--write`, a negative control (one drifted character is refused), non-zh copy carrying no CJK, the `ja` stage hook (placeholder == en, translation must carry Japanese script), the derived segment table (every language once, one per segment, boot index), and that adding a ninth language needs no other edit. |
 | `test/client.test.mjs` | The registration shape: baseline object form first, then one single-language call per extra locale; two compatibility seats (an old Host refusing the single-language form keeps zh/en; a Host rejecting one locale id drops only that language) still apply without a white screen. |
 
 ### 22.4 Error codes
@@ -8551,7 +8554,7 @@ history; the state is reported unknown until a message is observed.
 - `dsh.client.inject`: `@deepseek-ai/dsh-client-ui-primitives`,
   `@deepseek-ai/dsh-client-connection`, `@deepseek-ai/dsh-client-locale`,
   `@deepseek-ai/dsh-client-ui-settings`.
-- Locale layout: one dictionary per generated segment (620 keys each), segments
+- Locale layout: one dictionary per generated segment (622 keys each), segments
   `02-locale.js` + `19`–`25`; boot is `26-boot.js` (§22).
 
 ### 24.6 Real-machine verification recipe

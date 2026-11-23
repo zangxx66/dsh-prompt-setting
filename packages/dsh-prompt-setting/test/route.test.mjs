@@ -4031,6 +4031,11 @@ test('assembly-status g-100 resume: a historical session is `not-in-store` first
   assert.equal(cold.committed.available, false);
   assert.equal(cold.committed.code, 'not-in-store');
   assert.equal(typeof cold.committed.reason, 'string');
+  assert.deepEqual(
+    Object.keys(cold.committed).slice(-1),
+    ['code'],
+    'the new field is appended after the pre-existing ones (old field positions unchanged)',
+  );
 
   // Resume completes; the very same read now returns the session log's fold.
   resumed = true;
@@ -4038,6 +4043,7 @@ test('assembly-status g-100 resume: a historical session is `not-in-store` first
   assert.equal(warm.record, null, 'no assembly was observed — the record is still absent');
   assert.equal(warm.committed.available, true);
   assert.equal(warm.committed.code, null);
+  assert.deepEqual(Object.keys(warm.committed).slice(-1), ['code'], 'the available view appends it too');
   assert.equal(warm.committed.sections.find((section) => section.name === CUSTOM_SECTION_NAME).text, 'MINE');
 });
 

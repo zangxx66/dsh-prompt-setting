@@ -1700,14 +1700,17 @@ function mount(ctx, config, cleanups) {
    * completes); the others are terminal for this read.
    */
   function committedViewFor(sessionId) {
+    // `code` is appended after `messages` on purpose: every field the view had
+    // before the resume rework keeps its position (and its bytes), and the new
+    // field is the only addition (CONTRACT §2.2a).
     const empty = (reason, code) => ({
       available: false,
-      code,
       reason,
       sections: [],
       complete: false,
       needsRebuild: false,
       messages: [],
+      code,
     });
     if (typeof sessionId !== 'string' || sessionId.length === 0) return empty('no session is selected', 'no-session');
     const sessions = sessionsService();
@@ -1739,7 +1742,7 @@ function mount(ctx, config, cleanups) {
     }
     try {
       const folded = foldSystemMessages(entries);
-      return { available: true, code: null, reason: null, ...folded };
+      return { available: true, reason: null, ...folded, code: null };
     } catch (error) {
       return empty(
         `the committed view could not be folded: ${error?.message ?? String(error)}`,
