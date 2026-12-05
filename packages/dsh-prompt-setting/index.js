@@ -1688,8 +1688,9 @@ function mount(ctx, config, cleanups) {
    * Fold one session's committed system instructions for the snapshot's
    * `committed` view (0.2.3 admission model).
    *
-   * Reads the session's current system surface (`surface.systemNodes` +
-   * `eventAt(seq)`) rather than caching, so a page load after a resume sees the
+   * Reads the session's current system surface (`surface.systemNodes` + the
+   * read-only data view's `eventAt(seq)`) rather than caching, so a page load
+   * after a resume sees the
    * instructions the resumed session really carries. `deriveMessages()` would
    * also work but returns no seq, and the panel shows one row per message.
    * @param sessionId - the session id, or anything else.
@@ -1724,6 +1725,24 @@ function mount(ctx, config, cleanups) {
     if (session === null || session === undefined) {
       return empty('the session is not in the store', 'not-in-store');
     }
+    // DSH 0.2.3-alpha.3 deprecates synchronous reads on the `Session`
+    // interface (`eventAt` / `snapshotEvents` / `ownEvents`; new calls are
+    // prohibited). The supported replacement is the read-only Session data
+    // view, whose own `eventAt` is not deprecated. Keep the direct reader as a
+    // fallback for 0.2.3 alpha builds that predate `readonlyView()`.
+    // (dsh-session upgrade guide: session-construction-data / session-data-package.)
+    let readEvent = null;
+    try {
+      const view = typeof session.readonlyView === 'function' ? session.readonlyView() : null;
+      if (view !== null && view !== undefined && typeof view.eventAt === 'function') {
+        readEvent = (seq) => view.eventAt(seq);
+      }
+    } catch {
+      // A throwing data view must not hide the direct reader below.
+    }
+    if (readEvent === null && typeof session.eventAt === 'function') {
+      readEvent = (seq) => session.eventAt(seq);
+    }
     const entries = [];
     let nodes = [];
     try {
@@ -1734,7 +1753,7 @@ function mount(ctx, config, cleanups) {
     for (const node of nodes) {
       try {
         const seq = typeof node === 'number' ? node : node?.seq;
-        const event = typeof session.eventAt === 'function' ? session.eventAt(seq) : undefined;
+        const event = readEvent === null ? undefined : readEvent(seq);
         if (event !== undefined && event !== null) entries.push({ seq, event });
       } catch {
         // One unreadable event must not hide the rest of the committed view.

@@ -15,7 +15,7 @@
 
 3. **推荐方案：生成期分段（`src/` 源段 + 拼接生成 `client.js`）**。发布物、指纹区间、`CHUNK_STAMPS`、chunk 加载协议、`data-*` 冻结 marker **全部零改动**；改变的只是"人读哪几个文件"。这条路的全部方法论，包里**已经有一个在跑的同类先例**：`locale/*.json` → `client.js` 内联生成段（g-066），配 `--write`/`--check` + `scripts/prepare.mjs` 门禁 + `files` 白名单三件套。照搬即可，不需要发明新机制。
 
-4. **配套（另立目标，不在本方案实施范围内）**：宿主侧 `index.js`（5339 行，ESM）可自由拆分——它不受 browser factory 协议约束，只有「`mount` 内闭包共享可变状态」这一项真实成本。**本方案不实施它**（§4.5、§7.2）：`mount` 闭包状态显式化是独立类型的重构，与客户端阶段 1/2 的风险面无关。
+4. **配套（另立目标，不在本方案实施范围内）**：宿主侧 `index.js`（5358 行，ESM）可自由拆分——它不受 browser factory 协议约束，只有「`mount` 内闭包共享可变状态」这一项真实成本。**本方案不实施它**（§4.5、§7.2）：`mount` 闭包状态显式化是独立类型的重构，与客户端阶段 1/2 的风险面无关。
 
 5. **不做的事**：不引入 bundler、不改 `client.js` 的注册形态、不动 `package.json` 的 `exports["./client"]`、不重写 DOM 结构。
 
@@ -28,7 +28,7 @@
 | 文件 | 行数 | 体积 | 说明 |
 |---|---:|---:|---|
 | `client.js` | 21048 | 1197 KB | 主 factory（浏览器侧唯一入口）；段真源 21039（去 9 行生成头注，见 §1.3） |
-| `index.js` | 5339 | 237 KB | 宿主侧 ESM 入口 |
+| `index.js` | 5358 | 238 KB | 宿主侧 ESM 入口 |
 | `core/update.js` | 1812 | — | |
 | `client.history.js` | 1177 | 51 KB | chunk |
 | `core/install.js` | 1064 | — | |
@@ -50,7 +50,7 @@
 ### 1.2 注释与代码的构成（可复算）
 
 `client.js`：21048 行 = 空行 **424** + 注释 **5910** + 代码 **14714**（评审 R1-6 订正：原稿 294+4235+7351 加总为 11880，自相矛盾；本组数字按当前工作树重新实测 —— 8 语言词典与 21039 行段真源把三分法整体抬高）。
-`index.js`：5339 行 = 空行 **152** + 注释 **2406** + 代码 **2781**。
+`index.js`：5358 行 = 空行 **152** + 注释 **2414** + 代码 **2792**。
 
 > 复算口径：以「文件按 `\n` 切分后的**实际行**」为准（`strip()==''` 记空行，行首为 `//` / `*` / `/*` 记注释），**不含**末尾换行产生的伪空行。注意 `locale/*.json` 的 5032 行是 `wc -l` 口径，与本节的 split 口径不要混用。
 
@@ -167,12 +167,12 @@
 ### 2.6 宿主读取 client.js 的方式
 
 - 路径只解析一次，从模块自身 URL 出发（绝不用 cwd）：`index.js:236`（`CLIENT_BUNDLE_PATH`）。
-- ping 里报告：`index.js:5072`（`clientBuild: clientBuildInfo(CLIENT_BUNDLE_PATH)`），随 `version`、`repositoryUrl`、`launchKind` 一起返回（`index.js:5054–7588`）。
+- ping 里报告：`index.js:5106`（`clientBuild: clientBuildInfo(CLIENT_BUNDLE_PATH)`），随 `version`、`repositoryUrl`、`launchKind` 一起返回（`index.js:5054–7588`）。
 - **含义**：宿主读的是**文件字节**，不关心文件里有多少个逻辑模块。任何"拆分后 client.js 仍是同一个文件"的方案，宿主侧零改动。
 
 ### 2.7 冻结契约与测试面
 
-- `CONTRACT.md` 551 KB，章节 §1–§24+（`CONTRACT.md:633` 起）；与客户端形态直接相关的是 §13（客户端契约，`CONTRACT.md:2382`）、§13.0（六个一级 tab，`CONTRACT.md:2384`）、§14（构建戳，`CONTRACT.md:4626`，含 §14.2 `clientBuild`、§14.3 三态、§14.4 区间与归一化、§14.5 边界）。
+- `CONTRACT.md` 551 KB，章节 §1–§24+（`CONTRACT.md:633` 起）；与客户端形态直接相关的是 §13（客户端契约，`CONTRACT.md:2389`）、§13.0（六个一级 tab，`CONTRACT.md:2391`）、§14（构建戳，`CONTRACT.md:4633`，含 §14.2 `clientBuild`、§14.3 三态、§14.4 区间与归一化、§14.5 边界）。
 - 测试规模：21 个 `test/*.test.mjs`，**实测 922 个用例全部通过**（`node --test test/*.test.mjs`，pass 922 / fail 0，本基线 `c6bbccb` 于本次分析中实跑）；`assert.*` 调用约 **6290** 处（`test/client.test.mjs` 单文件 2383 处断言 / 295 个用例）。
   > **命令注意**：Node 24 下 `node --test test/` 会把 `test/` 当模块名并报 `MODULE_NOT_FOUND`（实测）；可执行形式是 `node --test test/*.test.mjs`。仓库里的正确写法见 `README.md:365`（`node --test`，在包目录下自动发现）；`test/client.test.mjs:10` 的 `Run: node --test test/` 属历史写法。
   > 目标描述里"900+ 断言"应理解为**用例数**；实际断言调用数是六千量级。这个差别对本方案有利也有害：**用例数**决定回归成本，**断言数**决定源码文本断言的密度。
@@ -307,17 +307,17 @@ g-066 把文案真源搬到 `locale/*.json`（各 623 键；g-092 起 8 份）�
 
 ### 4.5 候选 E（附带）：宿主侧 `index.js` 拆分
 
-`index.js` 是 `"type": "module"` 的 ESM（`package.json:16`），**不受 factory 协议约束**，可以自由 `import`。真正的成本只有一项：`mount`（`index.js:999–5325`，**约 4327 行**）内部 60+ 个闭包共享可变状态（`report`、layers 缓存、`variables` 等，例如 `index.js:1142–1274`、`1615-1657`、`1692-1763`）。注意 `export function apply`（`index.js:794–808`）只有 15 行，是 `mount` 的薄守卫（`try { mount(...) } catch { reportMountFailure(...) }`）——**巨型函数是 `mount`，不是 `apply`**（评审 R1-12 订正）。
+`index.js` 是 `"type": "module"` 的 ESM（`package.json:16`），**不受 factory 协议约束**，可以自由 `import`。真正的成本只有一项：`mount`（`index.js:999–5344`，**约 4346 行**）内部 60+ 个闭包共享可变状态（`report`、layers 缓存、`variables` 等，例如 `index.js:1142–1274`、`1615-1657`、`1692-1763`）。注意 `export function apply`（`index.js:794–808`）只有 15 行，是 `mount` 的薄守卫（`try { mount(...) } catch { reportMountFailure(...) }`）——**巨型函数是 `mount`，不是 `apply`**（评审 R1-12 订正）。
 
 | 维度 | 评估 |
 |---|---|
 | 可行性 | 高（需要一次"闭包状态显式化"的小重构） |
 | 硬约束冲突 | 无协议冲突；但 `core/*.js` 已有 18 个模块，新模块要遵守既有的纯函数 + 注入惯例 |
-| 迁移成本 | 中：每搬一个域（如 history/export/diff/rollback/import 五个 handler，`index.js:2526–3336`）需显式传入 state 访问器 |
+| 迁移成本 | 中：每搬一个域（如 history/export/diff/rollback/import 五个 handler，`index.js:2545–3355`）需显式传入 state 访问器 |
 | 风险 | 中（宿主侧改坏 = 插件起不来；但 `test/route.test.mjs` 822 断言 / 109 用例是强网） |
-| 收益 | 5339 → 最大模块约 800 行（把 `mount` 的 4327 行按域搬出后）；宿主侧注释占比 45%，拆分收益明显（若另立目标并实施） |
+| 收益 | 5358 → 最大模块约 800 行（把 `mount` 的 4346 行按域搬出后）；宿主侧注释占比 45%，拆分收益明显（若另立目标并实施） |
 | 对 922 用例的影响 | **中**：`test/route.test.mjs`（822 断言 / 109 用例）、`test/host.test.mjs`、`test/integration.test.mjs` 覆盖宿主路由；拆分为纯搬运时断言不动，但 `mount` 状态显式化会触及多处闭包引用 |
-| **结论** | **另立目标**（不在本方案实施范围内）。宿主侧可拆是真事实，但 `mount`（`index.js:999–5325`）的闭包状态显式化是独立类型的重构；本方案只做客户端生成期分段，把它列为 §7.2 的另立目标 |
+| **结论** | **另立目标**（不在本方案实施范围内）。宿主侧可拆是真事实，但 `mount`（`index.js:999–5344`）的闭包状态显式化是独立类型的重构；本方案只做客户端生成期分段，把它列为 §7.2 的另立目标 |
 
 ---
 
@@ -480,7 +480,7 @@ fingerprintOf(加 1 行头注后的同一文件)      = 4d998612 / 567230   # �
 
 #### 阶段 3（另立目标）：宿主侧 `index.js` 拆分
 
-见 §4.5。建议单独立目标，理由是：宿主侧是 ESM 自由拆分，但 `mount`（`index.js:999–5325`，约 4327 行）的闭包状态显式化是一次真正的重构，风险面与客户端阶段 1/2 完全不同，混在一起会互相拖累。`apply`（`:794-808`）只是 15 行的守卫，不构成拆分对象。
+见 §4.5。建议单独立目标，理由是：宿主侧是 ESM 自由拆分，但 `mount`（`index.js:999–5344`，约 4346 行）的闭包状态显式化是一次真正的重构，风险面与客户端阶段 1/2 完全不同，混在一起会互相拖累。`apply`（`:794-808`）只是 15 行的守卫，不构成拆分对象。
 
 #### 阶段 4（另立目标，可选）：运行期 chunk 协议扩展
 
@@ -516,7 +516,7 @@ fingerprintOf(加 1 行头注后的同一文件)      = 4d998612 / 567230   # �
 | **B. 页面模型内部改动**（state / fetch / handler） | **3274（一个不可分的函数体）** | 600–1200 | `PromptSettingSection`（`client.js:9111–12384`）闭包互相引用，现状无法局部读；目标 = `13/14/15-page-*.js` 三段之一 |
 | **C. 跨段改动 / 共享设施签名变更** | 2000–3500 | **2000–3500（不降）** | 必须 `grep` 全库找调用点，分段**不改变**这一点 |
 | **D. 全量通读**（接手、审计；罕见） | 21039 | ≤1200（最大段）+ 生成器 | 只有这一类是「全量 vs 最大段」；**不得**用它的降幅代表整体收益 |
-| **E. 宿主侧**（另立目标，本方案不实施） | 5339（其中 `mount` 4327 不可分） | ≤800 | 见 §7.2 |
+| **E. 宿主侧**（另立目标，本方案不实施） | 5358（其中 `mount` 4346 不可分） | ≤800 | 见 §7.2 |
 
 **收益的正确表述**：典型场景是 A 与 B。**B 行的降幅是稳定的**（3274 → 600–1200 = **−63.3%~−81.7%**，因为现状是一个不可分割的函数体）；**A 行的 −40% 只是乐观端**，存在端点交叉（见下方边界 4）。D 的 **−94%** 只在罕见场景成立——`21039 → 最大段 ≤1200` 属于 D 行，**不得**挪用作整体结论。
 
@@ -580,7 +580,7 @@ fingerprintOf(加 1 行头注后的同一文件)      = 4d998612 / 567230   # �
 
 | 工作 | 为什么另立 |
 |---|---|
-| 宿主 `index.js` 拆分（候选 E） | `mount`（`index.js:999–5325`，约 4327 行）的闭包状态显式化是独立类型的工作，风险面与客户端无关（`apply` 只是 15 行守卫） |
+| 宿主 `index.js` 拆分（候选 E） | `mount`（`index.js:999–5344`，约 4346 行）的闭包状态显式化是独立类型的工作，风险面与客户端无关（`apply` 只是 15 行守卫） |
 | 运行期 chunk 协议扩展（候选 C） | 需要新的降级设计（设施未就绪 → 空白页），属新能力而非重构 |
 | 把「我的 Prompt」做成 chunk | 与 `client.js:8339–8345` 的既有设计决定冲突，属产品决策 |
 | `core/*.js` 内部拆分（`update.js` 1729 / `install.js` 1064） | 与客户端痛点无关，收益独立 |
@@ -662,7 +662,7 @@ withHead = '// GENERATED...\n' + src
 `:107` load 注册 · `:114` factory 头 · `:115` begin 标记 / `:182` `SELF_BUILD` · `:1009-1635` locale 生成段 · `:1704` fallback atoms · `:2238` pure helpers region · `:3228` `chunkStampMap` · `:3266` `buildVerdict` · `:7396` `renderMinePanel` · `:7964` `CHUNK_STAMPS` · `:7981` `CHUNK_FACILITIES` · `:8154` `loadChunk` · `:8165` `recordLoadedChunk` · `:8259` `chunkModule` · `:8298` `HistoryTabChunk` · `:8384` `chunkTab` · `:9071` `data-build-loaded` · `:9111` `PromptSettingSection` · `:20344` `renderFailureCard` · `:20481` `return {`（`:20496` 是 `inject: ['slots', 'locale'],` 行） · `:20504` `__internals` · `:20507` `shared: CHUNK_FACILITIES` · `:20671` `apply(ctx)` · `:20968` `degradedPlugin`
 
 **`packages/dsh-prompt-setting/index.js`**
-`:232` `CLIENT_BUNDLE_PATH` · `:794-808` `export function apply`（15 行薄守卫） · `:999-5325` `mount`（约 4327 行） · `:2526-3336` history/export/diff/rollback/import handlers · `:5067-5094` ping 响应 · `:5087` `clientBuild: clientBuildInfo(...)` · `:5328` 文件尾 `export { ACTIONS, LAYERS, sameSections }`
+`:232` `CLIENT_BUNDLE_PATH` · `:794-808` `export function apply`（15 行薄守卫） · `:999-5344` `mount`（约 4346 行） · `:2545-3355` history/export/diff/rollback/import handlers · `:5067-5094` ping 响应 · `:5087` `clientBuild: clientBuildInfo(...)` · `:5328` 文件尾 `export { ACTIONS, LAYERS, sameSections }`
 
 **`packages/dsh-prompt-setting/core/`**
 `store.js:298` `clientBuildInfo` · `store.js:311` `chunks: clientChunkStamps(...)` · `store.js:326` `CLIENT_CHUNK_PATTERN` · `store.js:340` `clientChunkStamps` · `build.js:35-37` 指纹标记 · `build.js:52` `normalizeBuildText` · `build.js:66` `fingerprintRegion` · `build.js:101` `fingerprintOf`

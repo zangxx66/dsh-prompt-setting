@@ -784,6 +784,13 @@ snapshot's `needsRebuild`: it stays `false` there unless the session log can
 expose that event through this source. The assembly watch's own fold does consume
 `compaction/summary` and reports `record.committed.needsRebuild`.
 
+Event reads are capability-detected: the snapshot prefers `session.readonlyView()`
+(the read-only data view's `eventAt`, not deprecated) and falls back to
+`Session.eventAt()` on 0.2.3 alpha builds that predate the data view; when neither
+exists the fold sees an empty set instead of guessing. DSH 0.2.3-alpha.3 marks the
+synchronous `Session.eventAt` / `snapshotEvents` / `ownEvents` readers deprecated
+(g-103).
+
 - `sections[]` — the active committed instructions (`{name, order, text}`), sorted
   by `order` for display. A `retired` record removes the name; `source.reset`
   clears the set first; an empty non-reset delta leaves the state unchanged; a

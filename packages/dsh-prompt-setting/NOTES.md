@@ -11665,3 +11665,27 @@ scrim 与面板都显式 `pointerEvents: 'auto'`。**不**做 DOM 增强、**不
 `client-build --check` ok；全量 1155 pass / 0 fail；`verify` 6 步 0 失败（最终提交状态复跑）。
 真机见交付回报（临时 profile 下两个历史会话的 `not-in-store` 首读证据；resume 完成后的 UI 目视受
 无浏览器自动化限制，由 route 模拟 + 用户真机确认）。
+
+## 182. g-103：Session 同步读取接口弃用兼容（2026-12-05，基线 `cbc15ab`，dev 分支）
+
+### 一、背景
+
+DSH `0.2.3-alpha.3` 起把 `Session.eventAt()` / `snapshotEvents()` / `ownEvents()` 标记为弃用
+（新代码禁止调用；实现仍保留）。`committedViewFor()` 直接调用 `session.eventAt(seq)`，属弃用面。
+替代路径是 `session.readonlyView(): ReadonlySessionData`（其 `eventAt` 未弃用，属数据层 API）。
+
+### 二、修法
+
+`committedViewFor()` 做能力探测：优先 `session.readonlyView().eventAt(seq)`；没有该方法
+（0.2.3 早期 alpha / 旧版）时回退 `session.eventAt(seq)`；两者都缺时按空集合折叠，不抛错、
+不新增错误码。`surface.systemNodes` 与折叠逻辑不变。契约 §2.2a 补读取路径说明。
+
+### 三、测试
+
+`route.test.mjs`：`sessionsWith()` 双形态化（`directReader` / `dataView` 开关 + 调用计数），
+新增 1 条三路径用例：readonlyView 优先（eventAt 计数为 0）、回退 eventAt、两者皆无时
+`available:true` 且空集合；两条读取路径的 committed 折叠结果 deepEqual。
+
+### 四、验证
+
+`route.test.mjs` 119 pass / 0 fail；`node packages/dsh-prompt-setting/scripts/verify.mjs` 6 步 0 失败。
