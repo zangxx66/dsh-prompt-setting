@@ -11,7 +11,7 @@ install**.
 
 ![license](https://img.shields.io/badge/license-MIT-blue)
 ![version](https://img.shields.io/badge/version-0.3.0-blue)
-![dsh](https://img.shields.io/badge/DSH-%3E%3D0.2.3--0%20%3C0.3.0--0-blueviolet)
+![dsh](https://img.shields.io/badge/DSH-%3E%3D0.2.3--0%20%3C0.4.0--0-blueviolet)
 ![deps](https://img.shields.io/badge/dependencies-0-brightgreen)
 
 - **Zero runtime dependencies, zero build step**: one package of plain JS — nothing to fetch, nothing to compile.
@@ -112,12 +112,12 @@ can follow. **Nothing here restarts anything.**
 
 ## 3. Installation
 
-**Prerequisites**: DSH installed at `>= 0.2.3-0 < 0.3.0-0` — every `0.2.3` prerelease (including
-`0.2.3-alpha.2`, the runtime this release was built against), the `0.2.3` release, and **every later
-`0.2.x` patch** are in range. 0.2.1/0.2.2 are **out**: 0.3.0 is a single-path migration to the
-`system/message` admission model and the `auth`/`admit` route contract that arrived in 0.2.3, and there
-is no old-runtime branch. The whole **0.3.0 line and everything after it** is out until re-declared.
-Node `>= 22` is needed only to run the tests or to develop.
+**Prerequisites**: DSH installed at `>= 0.2.3-0 < 0.4.0-0` — every `0.2.3` prerelease (including
+`0.2.3-alpha.2`, the runtime this release was built against), the `0.2.3` release, **every later
+`0.2.x` patch**, and the **whole `0.3.x` line** (including `0.3.0-alpha.1`, the g-104 audited runtime)
+are in range. 0.2.1/0.2.2 are **out** — 0.3.0 is a single-path migration to the `system/message`
+admission model and the `auth`/`admit` route contract that arrived in 0.2.3. **0.4.0 and everything
+after it** is out until the next minor is re-declared and audited. Node `>= 22` runs the tests.
 
 > **Upgrading from 0.2.x?** 0.3.0 is a breaking plugin release (DSH 0.2.3+ only). If the settings page
 > disappears after a DSH upgrade, confirm the profile's `dsh.profile.bundles` still lists this plugin —

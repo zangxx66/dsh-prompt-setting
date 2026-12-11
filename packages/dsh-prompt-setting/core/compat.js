@@ -32,13 +32,13 @@
  * implements no **strict** `node-semver` §11 prerelease exclusion, so a
  * prerelease is judged numerically against the comparators instead of being
  * held back from a range whose comparators all name releases. The declared range
- * (`>=0.2.3-0 <0.3.0-0`, the 0.3.0 single-path migration) is a two-comparator
- * AND with no `||` alternative; what remains is that this parser and
- * `node-semver` agree on `0.2.3-alpha.2`, because the range's own `-0` floor
- * names the 0.2.3 tuple with a prerelease. The upper comparator is likewise a
- * `-0` floor (`<0.3.0-0`), which is what keeps the whole `0.3.0` line —
- * prereleases included — out under both this parser and `node-semver`; the
- * parser itself is unchanged.
+ * (`>=0.2.3-0 <0.4.0-0`, the g-104 re-declaration) is a two-comparator AND with
+ * no `||` alternative; what remains is that this parser and `node-semver` agree
+ * on `0.2.3-alpha.2`, because the range's own `-0` floor names the 0.2.3 tuple
+ * with a prerelease. The upper comparator is likewise a `-0` floor
+ * (`<0.4.0-0`), which is what keeps the whole `0.4.0` line — prereleases
+ * included — out under both this parser and `node-semver`; the parser itself is
+ * unchanged.
  *
  * @module dsh-prompt-setting/core/compat
  */
@@ -129,7 +129,7 @@ export function compareSemver(left, right) {
 /**
  * Test one comparator against a parsed version.
  * @param version - a {@link parseSemver} result.
- * @param comparator - e.g. `>=0.2.3-0` or `<0.3.0-0`.
+ * @param comparator - e.g. `>=0.2.3-0` or `<0.4.0-0`.
  * @returns true/false, or `null` when the comparator is not understood.
  */
 function testComparator(version, comparator) {
@@ -167,7 +167,7 @@ function testComparator(version, comparator) {
  * already satisfies `>=0.2.1 <0.2.2`, whereas `node-semver` would reject it
  * because no comparator names the 0.2.2 tuple with a prerelease.
  * @param version - the version under test.
- * @param range - the range, e.g. `>=0.2.3-0 <0.3.0-0`.
+ * @param range - the range, e.g. `>=0.2.3-0 <0.4.0-0`.
  * @returns true, false, or null when the answer is not knowable.
  */
 export function satisfiesRange(version, range) {
