@@ -10,10 +10,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
-## [Unreleased]
+## [0.3.1] - 2026-12-12
 
-**兼容性修复：放行 DSH 0.3 线（g-104）。 / Compatibility fix: admit the DSH 0.3 line (g-104).**
+**兼容性修复：放行 DSH 0.3 线（g-104）+ Session 同步读取接口弃用兼容（g-103）。 /
+Compatibility fix: admit the DSH 0.3 line (g-104) and stop using the deprecated Session sync reader (g-103).**
 
+- **Session 同步读取接口弃用兼容（g-103）**：`committedViewFor()` 优先用数据层的
+  `session.readonlyView().eventAt(seq)`（该接口未被弃用），旧版 / 0.2.3 早期 alpha 上回退
+  `session.eventAt(seq)`；两者都不存在时保持既有降级语义（不抛、不新增错误码）。测试按双形态覆盖。
+  **/ Deprecated Session sync-reader compatibility (g-103): the committed view prefers the
+  non-deprecated `readonlyView().eventAt()`, falls back to `session.eventAt()` on older runtimes, and
+  keeps the existing degradation when neither exists.**
 - **DSH peer 范围 `>=0.2.3-0 <0.3.0-0` → `>=0.2.3-0 <0.4.0-0`**（`package.json` 的 `engines.dsh` 与
   `peerDependencies['@deepseek-ai/dsh']` 同步；`index.js` 的 `DSH_PEER_RANGE_FALLBACK` 与之逐字相等，
   既有「fallback == manifest」断言仍为绿）。**根因**：平台启动门禁只看 `engines.dsh`，且用
@@ -44,8 +51,8 @@ and route-auth contract. Single code path; 0.2.1/0.2.2 are not supported.**
 
 （本次发布覆盖 g-100。适配的运行时是 `0.2.3-alpha.2`；peer 与 `engines.dsh` 同时收敛为
 `>=0.2.3-0 <0.3.0-0`。 / This release covers g-100. The tested runtime is `0.2.3-alpha.2`; peer and
-`engines.dsh` both narrow to `>=0.2.3-0 <0.3.0-0`. 该上界已由 g-104 放宽到 `<0.4.0-0`，见 Unreleased。 /
-That ceiling was widened to `<0.4.0-0` by g-104; see Unreleased.）
+`engines.dsh` both narrow to `>=0.2.3-0 <0.3.0-0`. 该上界已由 g-104 放宽到 `<0.4.0-0`，见 `[0.3.1]`。 /
+That ceiling was widened to `<0.4.0-0` by g-104; see `[0.3.1]`.）
 
 ### Breaking 破坏性变更
 

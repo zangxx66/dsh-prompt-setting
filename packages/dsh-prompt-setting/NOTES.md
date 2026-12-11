@@ -11828,3 +11828,47 @@ DSH_HOME="$VERIFY_HOME" dsh --profile g104 --port 3199 --host 127.0.0.1 --no-ope
 
 版本号（0.3.0 → 0.3.1）与 npm pack / 发布属另一个发布准备目标；profile 的 `compatibility.json` 豁免、
 dsh-graph 插件与负责人正在运行的 `dsh web` 均未改动。
+
+## 184. v0.3.1 发布准备：版本号 0.3.0 → 0.3.1、更新夹具上移 0.3.2、dev 合并 main 与分支清理（g-105，2026-12-12，基线 `1f5959c`，`v0.3.1-test` 工作树）
+
+### 一、发布范围
+
+v0.3.1 覆盖 g-103（Session 同步读取接口弃用兼容）与 g-104（DSH 0.3 线重新声明 + 0.3.0-alpha.1
+运行时审计）。`main` 停在 `cbc15ab`（`origin/main`），`dev` 为 `b7a1c3b`；`merge-base(main, dev)` =
+`cbc15ab`，属正常单 patch 升级。
+
+### 二、本包当前版本 0.3.0 → 0.3.1 的同步点（全部改为 0.3.1）
+
+| 文件 | 位置 |
+| --- | --- |
+| `package.json` | `version`（权威源①） |
+| `index.js` | `PLUGIN_VERSION`（权威源②，`host` / `client` 双 lockstep 断言） |
+| `README.md` / `README_zh.md` | 徽章 `version-0.3.1`、安装段「本仓库为 `0.3.1`」、文档表同一表述 |
+| 包内 `README.md` | 安装段中英「本仓库 / this repository is `0.3.1`」 |
+| `CONTRACT.md` | §10 export 示例 `plugin.version` / `pluginVersion`、§13.8 版本节点文案 `v0.3.1`、§14 ping 示例、§17 update-check 示例 `current`、§24.5 plugin version、§24.8 ping 200 示例 |
+| 测试 | `test/stage2.test.mjs`（`pluginVersion` / `plugin.version`）、`test/update.test.mjs`（`OLD_TARBALL_URL`、npm 文档的当前版本条目、ping `body.version`）、`test/install.test.mjs`（`OLD_TARBALL_URL`、`table.begin` 当前版本、npm 文档当前版本条目）、`test/route.test.mjs`（`hasUpdate` 注释） |
+
+### 三、更新夹具整体上移 0.3.1 → 0.3.2
+
+夹具必须**严格高于**本包版本（否则 `hasUpdate` 从真翻假）。`test/install.test.mjs`（36 处）、
+`test/update.test.mjs`（23 处）、`test/route.test.mjs`（13 处）与 `CONTRACT.md` §17/§18 示例
+（`latest` / `latestTag` / `tag` / `tarball` / `releaseUrl` / `releaseLink` / `versions` 键）统一上移到
+`0.3.2`；「本包已是的那版」条目（`OLD_TARBALL_URL`、`versions['0.3.1']`）保持 `0.3.1`。
+CONTRACT §17/§18 的示例原为陈旧的 `0.2.8`，本轮一并自洽为 `current: 0.3.1` / `latest: 0.3.2`。
+
+### 四、CHANGELOG
+
+`[Unreleased]` 定稿为 `## [0.3.1] - 2026-12-12`，补记 g-103，保留 g-104 的三条；0.3.0 段内
+「见 Unreleased」改为「见 `[0.3.1]`」。历史段一字不动。
+
+### 五、合并与分支清理
+
+- `v0.3.1-test` → `dev`（--no-ff）→ `main`（--no-ff）；`main` 与 `dev` 指向同一发布提交。
+- 移除 `.worktrees/v0.3.1-test`；删除已合入的本地分支 `v0.3.1-test` 与 `g-104-att-01`。
+- 未执行 `git push` / `git tag` / `npm publish`（发布副作用仍为人工 gate）。
+
+### 六、验证
+
+- `node scripts/verify.mjs`：6 步 / 0 失败（exit 0）；`client.js` 未重建，`client-build --check` 逐字节一致。
+- `grep -rn "0\.3\.0"`：仅剩历史叙述（CHANGELOG 旧段、NOTES 旧节、CONTRACT §24 历史章节）与 DSH 版本
+  （peer 范围 `0.3.x`、`0.3.0-alpha.1` 审计叙述）。
