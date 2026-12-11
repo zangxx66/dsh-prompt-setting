@@ -10,6 +10,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [Unreleased]
+
+**兼容性修复：放行 DSH 0.3 线（g-104）。 / Compatibility fix: admit the DSH 0.3 line (g-104).**
+
+- **DSH peer 范围 `>=0.2.3-0 <0.3.0-0` → `>=0.2.3-0 <0.4.0-0`**（`package.json` 的 `engines.dsh` 与
+  `peerDependencies['@deepseek-ai/dsh']` 同步；`index.js` 的 `DSH_PEER_RANGE_FALLBACK` 与之逐字相等，
+  既有「fallback == manifest」断言仍为绿）。**根因**：平台启动门禁只看 `engines.dsh`，且用
+  `includePrerelease` 判定；原上界把整条 0.3 线（含 `0.3.0-alpha.1`）排除，于是 DSH 0.3.0 上整个
+  bundle 被**静默跳过**（终端 `skipping profile bundle "dsh-prompt-setting"`），插件一行代码都不会被
+  import。**/ The DSH peer range widens to `>=0.2.3-0 <0.4.0-0`; the old ceiling made the platform's
+  preflight skip the whole bundle on every 0.3 host.**
+- **0.2.3→0.3.0-alpha.1 运行时审计**（结论见 `packages/dsh-prompt-setting/NOTES.md` §183）：本插件使用的
+  Host/客户端接口——`webServer.register`、`connection`、`systemPrompt.section` / `assemble`、
+  `system-prompt/assemble` 瀑布、`agent/pre-step`、`session/event`、`session/disposed`、
+  `sessions.get` + `readonlyView().eventAt()`、以及客户端 `settings.section` / `settings.section.icon` /
+  `shell.overlay` / `conversation.input.left` / `conversation.input.dock` 槽、`locale` 面与 primitives
+  导出——在 0.3.0-alpha.1 上**未发现破坏性差异**（只新增字段/入口），因此除范围声明外无需改行为。
+  **/ The 0.2.3→0.3.0-alpha.1 audit found no breaking difference in the faces this plugin uses, so no
+  behavioural change beyond the range.**
+- **真机验证**（隔离 `DSH_HOME` + `--port 3199` + headless Chrome/CDP）：启动终端不再出现
+  `skipping profile bundle`，无 import/pending/apply 报错；`/prompt-setting/ping` 认证后 200、裸请求
+  401；设置页「Prompt 管理」分区可打开，六个一级 tab 与注入面板的四个 tab 均可切换；客户端走
+  `primitives` 渲染分支（`data-renderer="primitives"`）；写入覆盖后快照 `effective` 显示
+  `applied: true`。 **/ Verified on an isolated profile: no skip line, route 200/401 as designed,
+  settings section and every tab switch, primitives renderer, and an applied override.**
+
 ## [0.3.0] - 2026-11-23
 
 **破坏性版本：迁移到 DSH 0.2.3+ 的 system/message 增量准入模型与路由 auth 契约（单一路径，不支持
@@ -18,7 +44,8 @@ and route-auth contract. Single code path; 0.2.1/0.2.2 are not supported.**
 
 （本次发布覆盖 g-100。适配的运行时是 `0.2.3-alpha.2`；peer 与 `engines.dsh` 同时收敛为
 `>=0.2.3-0 <0.3.0-0`。 / This release covers g-100. The tested runtime is `0.2.3-alpha.2`; peer and
-`engines.dsh` both narrow to `>=0.2.3-0 <0.3.0-0`.）
+`engines.dsh` both narrow to `>=0.2.3-0 <0.3.0-0`. 该上界已由 g-104 放宽到 `<0.4.0-0`，见 Unreleased。 /
+That ceiling was widened to `<0.4.0-0` by g-104; see Unreleased.）
 
 ### Breaking 破坏性变更
 

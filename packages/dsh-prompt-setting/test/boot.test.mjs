@@ -322,11 +322,13 @@ test('boot: the tested range is the manifest range, and every verdict is silent 
   );
   assert.equal(packageJson.peerDependenciesMeta?.['@deepseek-ai/dsh']?.optional, true, 'the peer is optional');
 
-  // The range itself: `0.2.3-0` is the lower bound, `<0.3.0-0` is the upper
-  // bound — the whole 0.2.3 tuple and every later 0.2.x patch are in, the
-  // 0.1.x / 0.2.0 / 0.2.1 / 0.2.2 lines and the whole 0.3.0 line are out. This restores an
-  // upper bound (g-083 had dropped it): a new minor may be breaking in 0.x, so
-  // the 0.3 line has to be re-declared before it is admitted.
+  // The range itself: `0.2.3-0` is the lower bound, `<0.4.0-0` is the upper
+  // bound — the whole 0.2.3 tuple, every later 0.2.x patch and the whole 0.3.x
+  // line (prereleases included) are in; the 0.1.x / 0.2.0 / 0.2.1 / 0.2.2
+  // lines and the whole 0.4.0 line are out. g-104 re-declared the interval: the
+  // `<0.3.0-0` upper bound silently skipped the entire bundle on every 0.3
+  // host, and the 0.3.0-alpha.1 audit found no break, so the line is admitted
+  // and the bound moves to the next minor.
   assert.equal(satisfiesRange('0.1.7-rc.2', RANGE), false, 'the old lower bound is out');
   assert.equal(satisfiesRange('0.1.7', RANGE), false, 'and its release with it');
   assert.equal(satisfiesRange('0.1.8', RANGE), false, 'no 0.1.x release is supported any more');
@@ -345,21 +347,29 @@ test('boot: the tested range is the manifest range, and every verdict is silent 
   assert.equal(satisfiesRange('0.2.4-0', RANGE), true, 'the next 0.2.x tuple is in, floor included');
   assert.equal(satisfiesRange('0.2.4', RANGE), true, 'a 0.2.x patch release is in range');
   assert.equal(satisfiesRange('0.2.9', RANGE), true, 'every later 0.2.x patch is in range');
-  assert.equal(satisfiesRange('0.3.0-0', RANGE), false, 'the upper bound excludes the 0.3.0 floor itself');
-  assert.equal(satisfiesRange('0.3.0-alpha.1', RANGE), false, 'and every 0.3.0 prerelease');
-  assert.equal(satisfiesRange('0.3.0-rc.1', RANGE), false);
-  assert.equal(satisfiesRange('0.3.0', RANGE), false, 'the 0.3.0 release needs a new decision');
+  assert.equal(satisfiesRange('0.3.0-0', RANGE), true, 'the 0.3.0 floor itself is in range');
+  assert.equal(
+    satisfiesRange('0.3.0-alpha.1', RANGE),
+    true,
+    'the DSH the 0.3 line is re-declared and audited against is in range',
+  );
+  assert.equal(satisfiesRange('0.3.0-rc.1', RANGE), true, 'every later 0.3.0 prerelease is in too');
+  assert.equal(satisfiesRange('0.3.0', RANGE), true, 'the 0.3.0 release is in range');
+  assert.equal(satisfiesRange('0.3.9', RANGE), true, 'every later 0.3.x patch is in range');
+  assert.equal(satisfiesRange('0.4.0-0', RANGE), false, 'the upper bound excludes the 0.4.0 floor itself');
+  assert.equal(satisfiesRange('0.4.0-alpha.1', RANGE), false, 'and every 0.4.0 prerelease');
+  assert.equal(satisfiesRange('0.4.0', RANGE), false, 'the next minor needs a new declaration');
   assert.equal(satisfiesRange('1.0.0', RANGE), false, 'a future major is not silently admitted either');
 
   // Shape assertion (g-085): exactly two comparators, lower then upper, and no
   // `||` bridge. The behaviour above would also be green for a reordered or
   // extra branch, so pin the shape: the `-0` floor admits the 0.2.3
-  // prereleases, `<0.3.0-0` excludes the whole 0.3.0 line under both this
+  // prereleases, `<0.4.0-0` excludes the whole 0.4.0 line under both this
   // parser and strict `node-semver`.
   const comparators = RANGE.split('||').flatMap((alternative) => alternative.trim().split(/\s+/));
   assert.deepEqual(
     comparators,
-    ['>=0.2.3-0', '<0.3.0-0'],
+    ['>=0.2.3-0', '<0.4.0-0'],
     `"${RANGE}" must be exactly the two comparators of the declared interval`,
   );
   assert.equal(RANGE.includes('||'), false, 'no legacy branches remain');
@@ -466,7 +476,7 @@ test('boot: the version probe reads a real install and says why when it cannot',
     );
 
     // A different installed version is a verdict, not an error. `0.2.2-0` is
-    // below the 0.3.0 line's lower bound; `0.3.0-0` is at/above its upper bound.
+    // below the 0.2.3 floor; `0.4.0-0` is at/above the upper bound.
     writeFakeInstall(root, JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.2.2-0' }));
     const outOfRange = detectDshVersion({ anchors: anchor });
     assert.equal(outOfRange.version, '0.2.2-0');
@@ -479,15 +489,15 @@ test('boot: the version probe reads a real install and says why when it cannot',
     assert.equal(verdict.level, 'out-of-range');
     assert.ok(verdict.message.includes('0.2.2-0'));
 
-    writeFakeInstall(root, JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.3.0-0' }));
+    writeFakeInstall(root, JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.4.0-0' }));
     const aboveRange = compatibilityVerdict({
       pluginName: PLUGIN_NAME,
       pluginVersion: PLUGIN_VERSION,
       expectedRange: RANGE,
       detection: detectDshVersion({ anchors: anchor }),
     });
-    assert.equal(aboveRange.level, 'out-of-range', 'the 0.3.0 floor is above the upper bound');
-    assert.ok(aboveRange.message.includes('0.3.0-0'));
+    assert.equal(aboveRange.level, 'out-of-range', 'the 0.4.0 floor is above the upper bound');
+    assert.ok(aboveRange.message.includes('0.4.0-0'));
 
     // Found but unreadable is "undetected", and the reason names the file.
     writeFakeInstall(root, '{ this is not json');

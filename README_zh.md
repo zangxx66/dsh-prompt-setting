@@ -10,7 +10,7 @@ Prompt 管理器：**看得见**每一轮会话最终装配出来的系统提示
 
 ![license](https://img.shields.io/badge/license-MIT-blue)
 ![version](https://img.shields.io/badge/version-0.3.0-blue)
-![dsh](https://img.shields.io/badge/DSH-%3E%3D0.2.3--0%20%3C0.3.0--0-blueviolet)
+![dsh](https://img.shields.io/badge/DSH-%3E%3D0.2.3--0%20%3C0.4.0--0-blueviolet)
 ![deps](https://img.shields.io/badge/dependencies-0-brightgreen)
 
 - **零运行时依赖、零构建步骤**：装进去就是一整包 JS，不拉依赖、不编译。
@@ -88,11 +88,11 @@ DSH 每轮会话都会注入一段由 `@deepseek-ai/dsh-system-prompt` 装配出
 
 ## 三、安装
 
-**前置条件**：已安装 DSH，范围 `>= 0.2.3-0 < 0.3.0-0`：`0.2.3` 的全部预发布（含本版本适配的
-`0.2.3-alpha.2`）、`0.2.3` 正式版以及**其后整条 0.2.x 的每个 patch**都在范围内。**0.2.1 / 0.2.2 不在**：
-0.3.0 是迁移到 0.2.3 的 `system/message` 准入模型与 `auth` / `admit` 路由契约的**单一路径**版本，没有旧运行时
-分支。**0.3.0 及以后同样不在**——下一个 minor 需要重新声明（验证）之后才放行。跑测试和开发才需要
-Node `>= 22`。
+**前置条件**：已安装 DSH，范围 `>= 0.2.3-0 < 0.4.0-0`：`0.2.3` 的全部预发布（含本版本适配的
+`0.2.3-alpha.2`）、`0.2.3` 正式版、**其后整条 0.2.x 的每个 patch**，以及**整条 0.3.x 线**（含 g-104
+审计与真机实测所用的 `0.3.0-alpha.1`）都在范围内。**0.2.1 / 0.2.2 不在**：0.3.0 是迁移到 0.2.3 的
+`system/message` 准入模型与 `auth` / `admit` 路由契约的**单一路径**版本，没有旧运行时分支。**0.4.0 及以后
+不在**——下一个 minor 需要重新声明并验证之后才放行。跑测试和开发才需要 Node `>= 22`。
 
 > **从 0.2.x 升级？** 0.3.0 是插件的破坏性版本（只支持 DSH 0.2.3+）。DSH 升级后设置页消失时，先确认
 > profile 的 `dsh.profile.bundles` 仍列着本插件——bundle 不在列表里就是根本没加载（路由会 404）。
