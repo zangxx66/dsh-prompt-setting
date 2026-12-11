@@ -163,15 +163,15 @@ test('manifest: bundle, client and publish contract', () => {
   assert.equal(packageJson.exports['./client'], './client.js');
   assert.equal(packageJson.exports['./package.json'], './package.json');
   assert.equal(packageJson.engines?.node, '>=22');
-  // The 0.3.0 single-path migration: `0.2.3-0` (the -0 floor that admits the
-  // 0.2.3 prereleases under strict semver) up to, but not including, `0.3.0-0`.
-  // The whole 0.1.x / 0.2.0 / 0.2.1 / 0.2.2 lines stay out, and there is no
-  // `||` bridge. `engines.dsh` states the same range for the platform's gate.
+  // The g-104 interval: `0.2.3-0` (the -0 floor that admits the 0.2.3 prereleases
+  // under strict semver) up to, but not including, `0.4.0-0`, which admits every
+  // 0.2.x release and the whole 0.3.x line (0.3.0-alpha.1 included); the
+  // 0.1.x/0.2.0/0.2.1/0.2.2 lines stay out; no `||` bridge (same range in `engines.dsh`).
   assert.match(
     packageJson.peerDependencies['@deepseek-ai/dsh'],
-    /^>=0\.2\.3-0 <0\.3\.0-0$/,
+    /^>=0\.2\.3-0 <0\.4\.0-0$/,
   );
-  assert.match(packageJson.engines?.dsh ?? '', /^>=0\.2\.3-0 <0\.3\.0-0$/);
+  assert.match(packageJson.engines?.dsh ?? '', /^>=0\.2\.3-0 <0\.4\.0-0$/);
   // The client module graph: the static primitives library replaces the removed
   // runtime package (0.2.3 has no `dsh-client-runtime` at all).
   assert.equal(packageJson.dsh?.client?.inject?.includes('@deepseek-ai/dsh-client-runtime'), false);

@@ -8527,7 +8527,7 @@ there is **one** code path now — no 0.2.1/0.2.2 compatibility branch.
 | 5 | lastness | `{prepend:true}` keeper moved the section to the array end | keeper and `reservedSectionLast` removed; lastness is `order` alone (`1000000`) |
 | 6 | delivery verdict | any `system/message` in the step ⇒ delivered | committed fold of `source.sections[].contentIndex`; unchanged steps are `delivered` with `basis: "committed"`, never `unconfirmed` |
 | 7 | snapshot/panel | one `effective` view | `effective` + `committed` + `contexts`; the prompt-injection panel renders the cumulative `system/message` list (seq, source, replacement/retirement notices, body, committed active set) |
-| 8 | manifest | peer `>=0.2.1-0 <0.3.0-0`, `dsh-client-runtime` in `inject` | peer and `engines.dsh` `>=0.2.3-0 <0.3.0-0`; version 0.3.0; `dsh-client-runtime` removed, `dsh-client-ui-primitives` added |
+| 8 | manifest | peer `>=0.2.1-0 <0.3.0-0`, `dsh-client-runtime` in `inject` | peer and `engines.dsh` `>=0.2.3-0 <0.4.0-0` (g-104 moved the ceiling off the 0.3 line); version 0.3.0; `dsh-client-runtime` removed, `dsh-client-ui-primitives` added |
 
 ### 24.3 Delivery semantics (replaces §21.3's event-count rule)
 
@@ -8564,8 +8564,10 @@ history; the state is reported unknown until a message is observed.
 ### 24.5 Compatibility and packaging
 
 - Supported runtime: `engines.dsh` and `peerDependencies["@deepseek-ai/dsh"]`
-  are both `>=0.2.3-0 <0.3.0-0`; the platform's preflight reads `engines.dsh`
-  first, so 0.2.1/0.2.2 are refused before a line of this package is imported.
+  are both `>=0.2.3-0 <0.4.0-0` (g-104; §24.7); the platform's preflight reads
+  `engines.dsh` first, so 0.2.1/0.2.2 and the `0.4.x` line are refused before a
+  line of this package is imported. Every `0.2.3+`, `0.2.x` and `0.3.x` release
+  (prereleases included, `0.3.0-alpha.1` among them) is in range.
 - Plugin version: **0.3.0** (`index.js` `PLUGIN_VERSION`, `package.json`).
 - `dsh.client.inject`: `@deepseek-ai/dsh-client-ui-primitives`,
   `@deepseek-ai/dsh-client-connection`, `@deepseek-ai/dsh-client-locale`,
@@ -8624,3 +8626,33 @@ The migration deliberately does **not** edit any real profile: restoring the
 bundle row in `~/.dsh/profiles/web/package.json` is the owner's action, and the
 plugin's own docs state the copyable command instead of touching it.
 
+### 24.7 g-104 — the 0.3 line is declarable again
+
+`<0.3.0-0` was a *decision*, not a fact about the code, and on 0.3.0 it became
+the bug: the platform's preflight reads `engines.dsh` **alone**, so a 0.3 host
+skipped the entire bundle (`skipping profile bundle "dsh-prompt-setting"`)
+before importing one line — no route, no settings section, not even the
+plugin's own boot warning. g-104 re-declared the interval as
+`>=0.2.3-0 <0.4.0-0` (single source: `package.json`; `index.js`
+`DSH_PEER_RANGE_FALLBACK` is byte-equal and asserted by `test/boot.test.mjs`).
+
+The re-declaration was preceded by an audit against the installed
+`0.3.0-alpha.1` runtime (NOTES.md §183). Every Host/client face this plugin
+uses is unchanged or a superset: `webServer.register({kind,path,auth,handler})`
+still returns the route disposer; `connection` and `systemPrompt` are still the
+service names; `systemPrompt.section()` still returns the registration
+disposer and `PromptSection` gained fields only (`retirement` / `replacement` /
+`complete`); the `system-prompt/assemble` waterfall is still
+`(assembly, context, next)` with `AssembleContext.agent` and `.scope` intact
+(`.session` was added); `agent/pre-step` still carries the fused `agent` plus
+`turn`/`step`; `session/event` and `session/disposed` are unchanged;
+`sessions.get(id)` still yields the Session whose `readonlyView().eventAt()`
+and `surface.systemNodes` the committed fold reads (the g-103 dual-form reader
+is a no-op change here); the client's `settings.section`,
+`settings.section.icon`, `shell.overlay`, `conversation.input.left` and
+`conversation.input.dock` slots, the `locale` `bind`/`register`/`subscribe`/
+`getSnapshot` face, and every primitives export the page probes (`Button`,
+`Input`, `Tag`, `Toast`, `writeClipboard`, the three folder/triangle icons)
+still exist. No breaking difference was found, so **no behavioural code
+change** was needed beyond the range itself — the audit outcome and its
+real-machine evidence are in NOTES.md §183.
