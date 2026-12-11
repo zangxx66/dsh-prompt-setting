@@ -218,7 +218,7 @@ import {
 /** Package name; echoed by the probe so the browser can assert identity. */
 const PLUGIN_NAME = 'dsh-prompt-setting';
 /** Package version; `test/host.test.mjs` asserts it matches package.json. */
-const PLUGIN_VERSION = '0.3.0';
+const PLUGIN_VERSION = '0.3.1';
 /** The one prefix this plugin owns. Every route lives under it. */
 const ROUTE_PREFIX = '/prompt-setting';
 /** Stage 1A's route: a read-only liveness probe (behaviour frozen). */
@@ -447,35 +447,35 @@ const OWN_MANIFEST_URL = new URL('./package.json', import.meta.url);
  * `peerDependencies['@deepseek-ai/dsh']` in `package.json`, so the two cannot
  * drift apart silently.
  *
- * The range is two comparators, `>=0.2.3-0 <0.3.0-0` (0.3.0 revision, the
- * single-path migration): the lower bound admits the whole `0.2.3` tuple (its
- * prereleases and the release) and every later `0.2.x` patch, because 0.3.0
- * adapts to the system/message admission model and the `auth`/`admit` route
- * contract that arrived with 0.2.3; the upper bound shuts out the whole `0.3.0`
- * line, prereleases included. 0.2.1/0.2.2 are deliberately out: there is one
- * code path and it assumes `source.sections` and a carrier-enforced route auth.
+ * The range is two comparators, `>=0.2.3-0 <0.4.0-0` (g-104 revision): the
+ * lower bound admits the whole `0.2.3` tuple (its prereleases and the release)
+ * and every later `0.2.x` / `0.3.x` release, because 0.3.0 adapts to the
+ * system/message admission model and the `auth`/`admit` route contract that
+ * arrived with 0.2.3; the upper bound shuts out the whole `0.4.0` line
+ * (prereleases included). 0.2.1/0.2.2 are deliberately out: one code path,
+ * which assumes `source.sections` and a carrier-enforced route auth.
  *
- * Why an upper bound after all (g-083 had dropped it, NOTES.md §165): semver 0.x
- * says a **minor** bump may be breaking while a patch should not, and the
- * platform's boot gate judges this range *before* importing a single line of
- * this package — with no upper bound, an incompatible `0.3` host passes the gate
- * and the plugin is loaded with no chance to self-check.
- * Pinning `<0.3.0-0` (the **smallest** `0.3.0` prerelease) keeps every `0.2.x`
- * patch in range and excludes the next minor until the 0.3 line is re-declared
- * here. Re-declaring at each new minor is the honest cost of shipping a
- * "declared, tested range" instead of an open-ended guess.
+ * Why the 0.3 line is admitted (it was not in the 0.3.0 release): the platform's
+ * gate reads `engines.dsh` **alone** and *skips the entire bundle* before
+ * importing one line of this package, so `<0.3.0-0` silently unloaded the plugin
+ * on every 0.3 host — no route, no settings section, not even this self-check's
+ * warning. The line was audited against the installed `0.3.0-alpha.1` runtime
+ * (NOTES.md §183): every Host/client face used here is unchanged or a superset
+ * (additions only), so nothing on the 0.2.3 path broke and the floor stays.
+ * The range therefore admits `0.3.x`, and the ceiling moves to the next minor.
  *
- * The `-0` floor is the **smallest** prerelease of the `0.2.3` tuple, and it is
- * load-bearing: under strict `node-semver` (npm/pnpm peer resolution, *without*
- * `includePrerelease`) a bare `>=0.2.3` would put every `0.2.3` prerelease —
- * `0.2.3-alpha.2` among them — out of range. The platform's boot gate judges
- * each profile bundle against this range and **skips the whole bundle** when it
- * fails (`dsh-app-boot`: `skipping profile bundle … is incompatible with dsh …`),
- * before a single line of this package is imported — so its own self-check
- * cannot help. `-0` admits the whole `0.2.3` train while still excluding
- * `0.2.2` and everything below.
+ * Why an upper bound at all (g-083 had dropped it, NOTES.md §165, §167): semver
+ * 0.x says a **minor** bump may be breaking while a patch should not, and the
+ * boot gate judges this range *before* this package can self-check. `<0.4.0-0`
+ * (the **smallest** `0.4.0` prerelease) keeps every `0.2.x` / `0.3.x` release in
+ * range and excludes the next minor until that line is re-declared and audited
+ * here. Re-declaring at each new minor is the honest cost of a declared range.
+ * The `-0` floor is equally load-bearing: under strict `node-semver` *without*
+ * `includePrerelease` a bare `>=0.2.3` would put every `0.2.3` prerelease —
+ * `0.2.3-alpha.2` among them — out of range. `-0` admits that whole train while
+ * still excluding `0.2.2` and everything below.
  */
-export const DSH_PEER_RANGE_FALLBACK = '>=0.2.3-0 <0.3.0-0';
+export const DSH_PEER_RANGE_FALLBACK = '>=0.2.3-0 <0.4.0-0';
 
 /**
  * The DSH range this plugin was tested against, read from its own manifest at
@@ -1688,8 +1688,9 @@ function mount(ctx, config, cleanups) {
    * Fold one session's committed system instructions for the snapshot's
    * `committed` view (0.2.3 admission model).
    *
-   * Reads the session's current system surface (`surface.systemNodes` +
-   * `eventAt(seq)`) rather than caching, so a page load after a resume sees the
+   * Reads the session's current system surface (`surface.systemNodes` + the
+   * read-only data view's `eventAt(seq)`) rather than caching, so a page load
+   * after a resume sees the
    * instructions the resumed session really carries. `deriveMessages()` would
    * also work but returns no seq, and the panel shows one row per message.
    * @param sessionId - the session id, or anything else.
@@ -1724,6 +1725,24 @@ function mount(ctx, config, cleanups) {
     if (session === null || session === undefined) {
       return empty('the session is not in the store', 'not-in-store');
     }
+    // DSH 0.2.3-alpha.3 deprecates synchronous reads on the `Session`
+    // interface (`eventAt` / `snapshotEvents` / `ownEvents`; new calls are
+    // prohibited). The supported replacement is the read-only Session data
+    // view, whose own `eventAt` is not deprecated. Keep the direct reader as a
+    // fallback for 0.2.3 alpha builds that predate `readonlyView()`.
+    // (dsh-session upgrade guide: session-construction-data / session-data-package.)
+    let readEvent = null;
+    try {
+      const view = typeof session.readonlyView === 'function' ? session.readonlyView() : null;
+      if (view !== null && view !== undefined && typeof view.eventAt === 'function') {
+        readEvent = (seq) => view.eventAt(seq);
+      }
+    } catch {
+      // A throwing data view must not hide the direct reader below.
+    }
+    if (readEvent === null && typeof session.eventAt === 'function') {
+      readEvent = (seq) => session.eventAt(seq);
+    }
     const entries = [];
     let nodes = [];
     try {
@@ -1734,7 +1753,7 @@ function mount(ctx, config, cleanups) {
     for (const node of nodes) {
       try {
         const seq = typeof node === 'number' ? node : node?.seq;
-        const event = typeof session.eventAt === 'function' ? session.eventAt(seq) : undefined;
+        const event = readEvent === null ? undefined : readEvent(seq);
         if (event !== undefined && event !== null) entries.push({ seq, event });
       } catch {
         // One unreadable event must not hide the rest of the committed view.

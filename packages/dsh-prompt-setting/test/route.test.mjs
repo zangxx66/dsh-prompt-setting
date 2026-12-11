@@ -45,7 +45,7 @@ const ASSEMBLY_STATUS_PATH = '/prompt-setting/assembly-status';
 /** g-042: the npm document, the GitHub fallback, and the registry's install spec. */
 const REGISTRY_URL = 'https://registry.npmjs.org/dsh-prompt-setting';
 const GITHUB_URL = 'https://api.github.com/repos/zangxx66/dsh-prompt-setting/releases/latest';
-const TARBALL_URL = 'https://registry.npmjs.org/dsh-prompt-setting/-/dsh-prompt-setting-0.3.1.tgz';
+const TARBALL_URL = 'https://registry.npmjs.org/dsh-prompt-setting/-/dsh-prompt-setting-0.3.2.tgz';
 
 /** Markers as documented in CONTRACT.md §14, written out independently. */
 const BUILD_BEGIN = '/* @build-fingerprint:begin */';
@@ -652,8 +652,8 @@ function updateTransport(handler) {
     const body = typeof handler === 'function'
       ? handler(target)
       : {
-          'dist-tags': { latest: '0.3.1' },
-          versions: { '0.3.1': { version: '0.3.1', dist: { tarball: TARBALL_URL } } },
+          'dist-tags': { latest: '0.3.2' },
+          versions: { '0.3.2': { version: '0.3.2', dist: { tarball: TARBALL_URL } } },
         };
     return { ok: true, status: 200, json: async () => body };
   };
@@ -667,8 +667,8 @@ test('update route: the check answers from npm, and names its source', async () 
   assert.equal(res.statusCode, 200);
   const body = json(res);
   assert.equal(body.source, 'npm');
-  assert.equal(body.hasUpdate, true, 'this package is 0.3.0 and the registry says 0.3.1');
-  assert.equal(body.latest, '0.3.1');
+  assert.equal(body.hasUpdate, true, 'this package is 0.3.1 and the registry says 0.3.2');
+  assert.equal(body.latest, '0.3.2');
   assert.equal(body.tarball, TARBALL_URL);
   assert.deepEqual(transport.calls, [REGISTRY_URL], 'GitHub is not asked while npm answers');
 });
@@ -681,7 +681,7 @@ test('update route: a registry that cannot answer falls back to GitHub, still 20
     // A *failure* on the registry is what makes the fallback run; GitHub then
     // answers the release the check reports.
     if (target === REGISTRY_URL) return { ok: false, status: 503, json: async () => ({ message: 'down' }) };
-    return { ok: true, status: 200, json: async () => ({ tag_name: 'v0.3.1', html_url: null }) };
+    return { ok: true, status: 200, json: async () => ({ tag_name: 'v0.3.2', html_url: null }) };
   };
   const { route } = mount({ config: { updateCheck: { fetch: failing } } });
   const res = await call(route, { url: UPDATE_CHECK_PATH });
@@ -689,7 +689,7 @@ test('update route: a registry that cannot answer falls back to GitHub, still 20
   const body = json(res);
   assert.equal(body.source, 'github');
   assert.equal(body.hasUpdate, true);
-  assert.equal(body.latest, '0.3.1');
+  assert.equal(body.latest, '0.3.2');
   assert.equal(body.tarball, null);
   assert.deepEqual(calls, [REGISTRY_URL, GITHUB_URL], 'npm first, GitHub second');
 });
@@ -699,8 +699,8 @@ test('update route: an untrustworthy registry tarball is refused before any pack
   // `pluginManager` at all: if the route needed one it would answer
   // `installer-unavailable`, which is exactly what this asserts it does not do.
   const transport = updateTransport(() => ({
-    'dist-tags': { latest: '0.3.1' },
-    versions: { '0.3.1': { version: '0.3.1', dist: { tarball: 'https://evil.test/pkg.zip' } } },
+    'dist-tags': { latest: '0.3.2' },
+    versions: { '0.3.2': { version: '0.3.2', dist: { tarball: 'https://evil.test/pkg.zip' } } },
   }));
   const { route } = mount({ config: { updateCheck: { fetch: transport.fetch } } });
   const res = await call(route, {
@@ -717,7 +717,7 @@ test('update route: an untrustworthy registry tarball is refused before any pack
   // An npm answer's `releaseUrl` is null, so the refusal itself has to carry a
   // clickable manual route (g-042 review fix) — the release page, which is the
   // same shape and the same label a GitHub refusal has always used.
-  assert.equal(body.manual.releaseUrl, 'https://github.com/zangxx66/dsh-prompt-setting/releases/tag/0.3.1');
+  assert.equal(body.manual.releaseUrl, 'https://github.com/zangxx66/dsh-prompt-setting/releases/tag/0.3.2');
   assert.deepEqual(transport.calls, [REGISTRY_URL], 'nothing was probed and nothing was installed');
 });
 
@@ -3838,17 +3838,31 @@ test('g-062 (R48):「取消应用」of the only application clears the section �
 /**
  * One session double with a system surface, as the snapshot route reads it.
  * @param events - `[{seq, event}]` pairs the surface should expose.
- * @returns a sessions service.
+ * @param options.directReader - expose the deprecated `session.eventAt` reader (default true).
+ * @param options.dataView - expose `session.readonlyView()` (default true).
+ * @returns a sessions service plus per-reader call counters.
  */
-function sessionsWith(events) {
+function sessionsWith(events, options = {}) {
   const bySeq = new Map(events.map((entry) => [entry.seq, entry.event]));
+  const calls = { readonlyView: 0, eventAt: 0 };
   const session = {
     id: 's1',
     surface: { systemNodes: events.map((entry) => ({ seq: entry.seq, isEmpty: false })) },
-    eventAt: (seq) => bySeq.get(seq),
     deriveMessages: () => [],
   };
-  return { get: (id) => (id === 's1' ? session : undefined) };
+  if (options.directReader !== false) {
+    session.eventAt = (seq) => {
+      calls.eventAt += 1;
+      return bySeq.get(seq);
+    };
+  }
+  if (options.dataView !== false) {
+    session.readonlyView = () => {
+      calls.readonlyView += 1;
+      return { eventAt: (seq) => bySeq.get(seq) };
+    };
+  }
+  return { get: (id) => (id === 's1' ? session : undefined), calls };
 }
 
 /** A 0.2.3 system/message event with two attributed sources. */
@@ -3896,6 +3910,37 @@ test('snapshot 0.2.3: effective and committed are separate views, and contexts g
   // The effective view is the probe's own assembly (the next render), not the log.
   assert.equal(payload.effective.sections.length > 0, true);
   assert.equal(Array.isArray(payload.contexts.sections), true);
+});
+
+test('g-103: committed prefers the read-only data view and falls back to the deprecated direct reader', async () => {
+  const events = [
+    {
+      seq: 3,
+      event: committedEvent(3, [
+        { name: 'harness:identity', state: 'active', order: -1000, contentIndex: 0 },
+        { name: CUSTOM_SECTION_NAME, state: 'active', order: 1000000, contentIndex: 1 },
+      ], ['You are an AI agent powered by DeepSeek Harness.', 'MINE']),
+    },
+  ];
+
+  const modern = sessionsWith(events);
+  const modernRoute = mount({ agents: [{ id: 's1' }], sessions: modern }).route;
+  const modernCommitted = json(await call(modernRoute, { url: `${SNAPSHOT_PATH}?session=s1` })).committed;
+  assert.equal(modern.calls.readonlyView > 0, true, 'the read-only data view is used');
+  assert.equal(modern.calls.eventAt, 0, 'the deprecated direct reader is not touched');
+
+  const legacy = sessionsWith(events, { dataView: false });
+  const legacyRoute = mount({ agents: [{ id: 's1' }], sessions: legacy }).route;
+  const legacyCommitted = json(await call(legacyRoute, { url: `${SNAPSHOT_PATH}?session=s1` })).committed;
+  assert.equal(legacy.calls.eventAt > 0, true, 'the fallback reader still works');
+  assert.deepEqual(legacyCommitted, modernCommitted, 'both readers fold the same committed view');
+
+  const bare = sessionsWith(events, { dataView: false, directReader: false });
+  const bareRoute = mount({ agents: [{ id: 's1' }], sessions: bare }).route;
+  const bareCommitted = json(await call(bareRoute, { url: `${SNAPSHOT_PATH}?session=s1` })).committed;
+  assert.equal(bareCommitted.available, true, 'no reader is not an error');
+  assert.deepEqual(bareCommitted.sections, []);
+  assert.deepEqual(bareCommitted.messages, []);
 });
 
 test('snapshot 0.2.3: a retired source leaves the committed set and keeps its notice', async () => {

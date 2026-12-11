@@ -784,6 +784,13 @@ snapshot's `needsRebuild`: it stays `false` there unless the session log can
 expose that event through this source. The assembly watch's own fold does consume
 `compaction/summary` and reports `record.committed.needsRebuild`.
 
+Event reads are capability-detected: the snapshot prefers `session.readonlyView()`
+(the read-only data view's `eventAt`, not deprecated) and falls back to
+`Session.eventAt()` on 0.2.3 alpha builds that predate the data view; when neither
+exists the fold sees an empty set instead of guessing. DSH 0.2.3-alpha.3 marks the
+synchronous `Session.eventAt` / `snapshotEvents` / `ownEvents` readers deprecated
+(g-103).
+
 - `sections[]` — the active committed instructions (`{name, order, text}`), sorted
   by `order` for display. A `retired` record removes the name; `source.reset`
   clears the set first; an empty non-reset delta leaves the state unchanged; a
@@ -1741,8 +1748,8 @@ replaced is described further down, under its own heading.
   "schema": "dsh-prompt-setting/export",
   "version": 2,
   "exportedAt": "2024-01-02T10:00:00.000Z",
-  "plugin": { "name": "dsh-prompt-setting", "version": "0.3.0" },
-  "pluginVersion": "0.3.0",
+  "plugin": { "name": "dsh-prompt-setting", "version": "0.3.1" },
+  "pluginVersion": "0.3.1",
   "layers": {
     "user":      { "layer": "user", "enabled": true,
                    "reason": null,
@@ -4382,7 +4389,7 @@ writes one down either.
   lives on the **root container** instead: `data-plugin-version` is present in
   **every** render state, so a probe reads one attribute and never has to know
   which state it got;
-- **the text** is `v` + the version (`v0.3.0`), or `stPluginVersionUnknown`
+- **the text** is `v` + the version (`v0.3.1`), or `stPluginVersionUnknown`
   (「版本未知」 / `Version unknown`) when the ping carried no usable one. The
   node's `title` is `stPluginVersion` (「插件版本」 / `Plugin version`);
 - **the link:** with a `repositoryUrl` the node is an `a` element whose `href` is
@@ -4659,7 +4666,7 @@ live probe would read a normal rebuild as a defect.
 {
   "ok": true,
   "plugin": "dsh-prompt-setting",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "repositoryUrl": "https://github.com/zangxx66/dsh-prompt-setting",
   "time": "2026-09-28T12:00:00.000Z",
   "clientRenderer": "fallback",
@@ -5972,14 +5979,14 @@ The body of an **npm** answer:
 {
   "ok": true,
   "enabled": true,
-  "current": "0.3.0",
-  "latest": "0.2.8",
-  "latestTag": "0.2.8",
+  "current": "0.3.1",
+  "latest": "0.3.2",
+  "latestTag": "0.3.2",
   "hasUpdate": true,
   "releaseUrl": null,
   "publishedAt": "2026-09-25T00:00:00.000Z",
   "source": "npm",
-  "tarball": "https://registry.npmjs.org/dsh-prompt-setting/-/dsh-prompt-setting-0.2.8.tgz",
+  "tarball": "https://registry.npmjs.org/dsh-prompt-setting/-/dsh-prompt-setting-0.3.2.tgz",
   "region": "default",
   "registry": "https://registry.npmjs.org/",
   "checkedAt": "2026-10-08T09:00:00.000Z",
@@ -6000,11 +6007,11 @@ The body of a **GitHub** answer (the pre-Revision-27 shape, plus `source`):
 {
   "ok": true,
   "enabled": true,
-  "current": "0.3.0",
-  "latest": "0.2.8",
-  "latestTag": "v0.2.8",
+  "current": "0.3.1",
+  "latest": "0.3.2",
+  "latestTag": "v0.3.2",
   "hasUpdate": true,
-  "releaseUrl": "https://github.com/zangxx66/dsh-prompt-setting/releases/tag/v0.2.8",
+  "releaseUrl": "https://github.com/zangxx66/dsh-prompt-setting/releases/tag/v0.3.2",
   "publishedAt": "2026-10-01T00:00:00Z",
   "source": "github",
   "tarball": null,
@@ -6621,8 +6628,8 @@ Otherwise, the answer:
     "status": "running",
     "known": true,
     "application": null,
-    "version": "0.2.8",
-    "tag": "v0.2.8",
+    "version": "0.3.2",
+    "tag": "v0.3.2",
     "startedAt": "2026-10-04T09:00:00.000Z",
     "finishedAt": null,
     "cancelRequested": false,
@@ -6643,8 +6650,8 @@ A refusal — nothing was started, so there is no request to track:
   "message": "this profile installs dsh-prompt-setting from a local path (link:../x), which is a development working copy: …",
   "launchKind": "cli",
   "manual": {
-    "releaseUrl": "https://github.com/zangxx66/dsh-prompt-setting/releases/tag/0.2.8",
-    "releaseLink": "open the 0.2.8 release page",
+    "releaseUrl": "https://github.com/zangxx66/dsh-prompt-setting/releases/tag/0.3.2",
+    "releaseLink": "open the 0.3.2 release page",
     "command": "dsh plugin add <tarball-or-path>",
     "current": "link:../x"
   }
@@ -8520,7 +8527,7 @@ there is **one** code path now — no 0.2.1/0.2.2 compatibility branch.
 | 5 | lastness | `{prepend:true}` keeper moved the section to the array end | keeper and `reservedSectionLast` removed; lastness is `order` alone (`1000000`) |
 | 6 | delivery verdict | any `system/message` in the step ⇒ delivered | committed fold of `source.sections[].contentIndex`; unchanged steps are `delivered` with `basis: "committed"`, never `unconfirmed` |
 | 7 | snapshot/panel | one `effective` view | `effective` + `committed` + `contexts`; the prompt-injection panel renders the cumulative `system/message` list (seq, source, replacement/retirement notices, body, committed active set) |
-| 8 | manifest | peer `>=0.2.1-0 <0.3.0-0`, `dsh-client-runtime` in `inject` | peer and `engines.dsh` `>=0.2.3-0 <0.3.0-0`; version 0.3.0; `dsh-client-runtime` removed, `dsh-client-ui-primitives` added |
+| 8 | manifest | peer `>=0.2.1-0 <0.3.0-0`, `dsh-client-runtime` in `inject` | peer and `engines.dsh` `>=0.2.3-0 <0.4.0-0` (g-104 moved the ceiling off the 0.3 line); version 0.3.0; `dsh-client-runtime` removed, `dsh-client-ui-primitives` added |
 
 ### 24.3 Delivery semantics (replaces §21.3's event-count rule)
 
@@ -8557,9 +8564,11 @@ history; the state is reported unknown until a message is observed.
 ### 24.5 Compatibility and packaging
 
 - Supported runtime: `engines.dsh` and `peerDependencies["@deepseek-ai/dsh"]`
-  are both `>=0.2.3-0 <0.3.0-0`; the platform's preflight reads `engines.dsh`
-  first, so 0.2.1/0.2.2 are refused before a line of this package is imported.
-- Plugin version: **0.3.0** (`index.js` `PLUGIN_VERSION`, `package.json`).
+  are both `>=0.2.3-0 <0.4.0-0` (g-104; §24.7); the platform's preflight reads
+  `engines.dsh` first, so 0.2.1/0.2.2 and the `0.4.x` line are refused before a
+  line of this package is imported. Every `0.2.3+`, `0.2.x` and `0.3.x` release
+  (prereleases included, `0.3.0-alpha.1` among them) is in range.
+- Plugin version: **0.3.1** (`index.js` `PLUGIN_VERSION`, `package.json`).
 - `dsh.client.inject`: `@deepseek-ai/dsh-client-ui-primitives`,
   `@deepseek-ai/dsh-client-connection`, `@deepseek-ai/dsh-client-locale`,
   `@deepseek-ai/dsh-client-ui-settings`.
@@ -8606,7 +8615,7 @@ rm -rf "$VERIFY_HOME" /tmp/prompt-setting.jar
 
 | Status | Meaning |
 | --- | --- |
-| `200` | Authenticated and the route served. `ping` returns `version: "0.3.0"`; `snapshot` returns the two views. |
+| `200` | Authenticated and the route served. `ping` returns `version: "0.3.1"`; `snapshot` returns the two views. |
 | `401` | Mounted and `auth: "required"` is in force — the correct unauthenticated answer. |
 | `404` | The route is not mounted: the bundle is absent from the profile's `dsh.profile.bundles`, or the plugin did not load. |
 | `400` **plus a terminal `warn`** | The handler threw after admission — the old `connection.requestRejection` fence is still being called somewhere. |
@@ -8617,3 +8626,33 @@ The migration deliberately does **not** edit any real profile: restoring the
 bundle row in `~/.dsh/profiles/web/package.json` is the owner's action, and the
 plugin's own docs state the copyable command instead of touching it.
 
+### 24.7 g-104 — the 0.3 line is declarable again
+
+`<0.3.0-0` was a *decision*, not a fact about the code, and on 0.3.0 it became
+the bug: the platform's preflight reads `engines.dsh` **alone**, so a 0.3 host
+skipped the entire bundle (`skipping profile bundle "dsh-prompt-setting"`)
+before importing one line — no route, no settings section, not even the
+plugin's own boot warning. g-104 re-declared the interval as
+`>=0.2.3-0 <0.4.0-0` (single source: `package.json`; `index.js`
+`DSH_PEER_RANGE_FALLBACK` is byte-equal and asserted by `test/boot.test.mjs`).
+
+The re-declaration was preceded by an audit against the installed
+`0.3.0-alpha.1` runtime (NOTES.md §183). Every Host/client face this plugin
+uses is unchanged or a superset: `webServer.register({kind,path,auth,handler})`
+still returns the route disposer; `connection` and `systemPrompt` are still the
+service names; `systemPrompt.section()` still returns the registration
+disposer and `PromptSection` gained fields only (`retirement` / `replacement` /
+`complete`); the `system-prompt/assemble` waterfall is still
+`(assembly, context, next)` with `AssembleContext.agent` and `.scope` intact
+(`.session` was added); `agent/pre-step` still carries the fused `agent` plus
+`turn`/`step`; `session/event` and `session/disposed` are unchanged;
+`sessions.get(id)` still yields the Session whose `readonlyView().eventAt()`
+and `surface.systemNodes` the committed fold reads (the g-103 dual-form reader
+is a no-op change here); the client's `settings.section`,
+`settings.section.icon`, `shell.overlay`, `conversation.input.left` and
+`conversation.input.dock` slots, the `locale` `bind`/`register`/`subscribe`/
+`getSnapshot` face, and every primitives export the page probes (`Button`,
+`Input`, `Tag`, `Toast`, `writeClipboard`, the three folder/triangle icons)
+still exist. No breaking difference was found, so **no behavioural code
+change** was needed beyond the range itself — the audit outcome and its
+real-machine evidence are in NOTES.md §183.

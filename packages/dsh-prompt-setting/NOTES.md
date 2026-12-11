@@ -11665,3 +11665,210 @@ scrim 与面板都显式 `pointerEvents: 'auto'`。**不**做 DOM 增强、**不
 `client-build --check` ok；全量 1155 pass / 0 fail；`verify` 6 步 0 失败（最终提交状态复跑）。
 真机见交付回报（临时 profile 下两个历史会话的 `not-in-store` 首读证据；resume 完成后的 UI 目视受
 无浏览器自动化限制，由 route 模拟 + 用户真机确认）。
+
+## 182. g-103：Session 同步读取接口弃用兼容（2026-12-05，基线 `cbc15ab`，dev 分支）
+
+### 一、背景
+
+DSH `0.2.3-alpha.3` 起把 `Session.eventAt()` / `snapshotEvents()` / `ownEvents()` 标记为弃用
+（新代码禁止调用；实现仍保留）。`committedViewFor()` 直接调用 `session.eventAt(seq)`，属弃用面。
+替代路径是 `session.readonlyView(): ReadonlySessionData`（其 `eventAt` 未弃用，属数据层 API）。
+
+### 二、修法
+
+`committedViewFor()` 做能力探测：优先 `session.readonlyView().eventAt(seq)`；没有该方法
+（0.2.3 早期 alpha / 旧版）时回退 `session.eventAt(seq)`；两者都缺时按空集合折叠，不抛错、
+不新增错误码。`surface.systemNodes` 与折叠逻辑不变。契约 §2.2a 补读取路径说明。
+
+### 三、测试
+
+`route.test.mjs`：`sessionsWith()` 双形态化（`directReader` / `dataView` 开关 + 调用计数），
+新增 1 条三路径用例：readonlyView 优先（eventAt 计数为 0）、回退 eventAt、两者皆无时
+`available:true` 且空集合；两条读取路径的 committed 折叠结果 deepEqual。
+
+### 四、验证
+
+`route.test.mjs` 119 pass / 0 fail；`node packages/dsh-prompt-setting/scripts/verify.mjs` 6 步 0 失败。
+
+## 183. g-104：DSH 0.3 线重新声明（`>=0.2.3-0 <0.4.0-0`）与 0.3.0-alpha.1 运行时审计（2026-12-12，基线 `dc88294`，隔离工作树 `g-104-att-01`）
+
+### 一、现象与根因
+
+负责人环境升到 DSH **0.3.0-alpha.1** 后，本插件**整体没有加载**：终端
+`skipping profile bundle "dsh-prompt-setting"`，设置页没有 Prompt 分区，路由 404。
+
+根因在**声明**，不在代码：平台启动门禁（`@deepseek-ai/dsh-app-boot@0.3.0-alpha.1`
+`src/plugin-compatibility.ts`）对每个 profile bundle 先读 manifest：**有 `engines.dsh` 就只看它**
+（`peerDependencies` 被忽略），用 `semver.satisfies(runtime, range, { includePrerelease: true })`
+判定；不满足就把整行 `disabled` 并打印上面那条，**插件一行代码都不会被 import**。本插件声明
+`>=0.2.3-0 <0.3.0-0`，而上界 `<0.3.0-0` 按 semver 排除整条 0.3 线（含全部 0.3.0 预发布），于是
+`0.3.0-alpha.1` 被判不兼容。同 profile 的 dsh-graph / dshmarket 靠 `~/.dsh/profiles/web/compatibility.json`
+的**逐版本豁免**才能加载；本插件没有、也不应该加豁免（豁免是运行时覆盖，不是声明），正确修法是重新声明
+并实测。
+
+**为什么下界保留 `0.2.3-0`**：审计（§三）证明 0.3.0 对本插件的全部调用面是**改动或超集（只增字段）**，
+没有任何一处旧路径被移除；插件自 g-100 起本来就是**单路径**（0.2.3 准入模型，无旧运行时分支），所以同一条
+代码路径同时覆盖 `0.2.3+`、`0.2.x` 与 `0.3.x`。若审计发现 0.2.x 需要独立代码路径，才会按实际支持面收紧
+下界——实际没有发生。
+
+### 二、新范围与单一真源
+
+| 文件 | 内容 |
+| --- | --- |
+| `package.json` | `engines.dsh` 与 `peerDependencies['@deepseek-ai/dsh']` 均为 `>=0.2.3-0 <0.4.0-0` |
+| `index.js` | `DSH_PEER_RANGE_FALLBACK` 逐字相等；注释重写（0.3 线为何放行、上界为何仍在、`-0` 为何必需） |
+| `core/compat.js` | 模块头注释同步为新范围与新上界语义 |
+| `test/boot.test.mjs` / `test/host.test.mjs` | 范围行为表与 manifest 正则同步（见 §五） |
+| `scripts/check-compat.mjs` | 上界外示例与文案改为 `0.4.0-0` / 「0.4.0 及以后」 |
+
+上界取 `0.4.0-0`（`0.4.0` 元组的**最小 prerelease**），与旧上界同一手法：放行整条 `0.2.x` / `0.3.x`，
+排除下一个 minor。**刻意不用两条 `||` 分支**（`>=0.2.3-0 <0.3.0-0 || >=0.3.0-0 <0.4.0-0`）：行为等价但
+形状断言会失去「恰两个 comparator」这条护栏，且两分支并存会掩盖「0.3 线是否真的被放行」。
+
+**门禁同款实测**（一次性只读脚本放 `/tmp`，不进仓库；用 dsh 依赖树里的 `semver@7.8.6`，逻辑与
+`plugin-compatibility.ts` 的 `satisfies()` 逐字一致）：
+
+| 版本 | 判定 | 期望 |
+| --- | --- | --- |
+| `0.3.0-alpha.1`（本机运行时） | true | true |
+| `0.2.3-alpha.2`（0.3.0 版适配运行时） | true | true |
+| `0.3.0-0` / `0.3.0` / `0.3.9` | true | true |
+| `0.4.0-0` / `0.4.0` | false | false |
+| `0.2.2` | false | false |
+
+单行证据：`evidence: gate=ok runtime=0.3.0-alpha.1 in=0.3.0-alpha.1/0.3.0-0/0.2.3-alpha.2 out=0.4.0-0/0.4.0/0.2.2`
+
+### 三、0.2.3 → 0.3.0-alpha.1 运行时审计（差异 → 影响 → 处置）
+
+对照已安装的 `0.3.0-alpha.1` 源码/类型逐项核对本插件**实际使用的**面：
+
+| # | 面 | 0.3.0-alpha.1 实测 | 影响 | 处置 |
+| --- | --- | --- | --- | --- |
+| 1 | 平台启动门禁 | `engines.dsh` 独占判定 + `includePrerelease`；不满足则整条跳过 | **破坏**：旧上界让插件在 0.3 上根本不加载 | 重声明范围（本轮唯一行为变更） |
+| 2 | `webServer.register({kind:'prefix',path,auth,handler})` | 同签名；仍返回移除路由的 disposer；`WebAuthPolicy` 仍 `anonymous/required/deny` | 无 | 不改 |
+| 3 | `connection` 服务 | 仍由 `dsh-client-connection` 的 host 半边 `super(ctx,'connection')` 提供 | 无 | 不改（缺失时仍 fail-closed 503） |
+| 4 | `systemPrompt` 服务与 `systemPrompt.section(section)` | 服务名不变；`section()` 仍返回 disposer；`PromptSection` 只**新增** `retirement`/`replacement`/`complete`，`name/order/text/interpolate` 不变 | 无 | 不改（保留段 `order:1000000`、`interpolate:false` 仍合法） |
+| 5 | `system-prompt/assemble` 瀑布 | 仍是 `(assembly, context, next)`；`PromptPresentation` 仍 `{sections,contexts,variables}`；`AssembleContext` 只**新增** `session`，`agent`/`scope` 仍在（`assembleContextFor()` 仍返回 `{agent, session, scope: agent}`） | 无：`sessionIdOf()` 读 `context.agent.id` 仍成立；工作区层解析路径不变 | 不改 |
+| 6 | `agent/pre-step` 瀑布 | 事件声明 payload 含 `agent`；实现里 `agentEvents().waterfall` 用 `fused()` 把 `agent` 注入 payload 再分发（源码核对，不是类型推断） | 无 | 不改 |
+| 7 | `session/event` / `session/disposed` | 事件名与参数 `(session, event)` / `(session)` 不变；`system/message` 的 `source.sections/complete/reset` 与 `request/header.reason` 取值不变 | 无 | 不改 |
+| 8 | `sessions.get(id)` + `readonlyView().eventAt()` + `surface.systemNodes` | 三者都在；`readonlyView()` 的数据视图 `eventAt` 仍未弃用（g-103 的双形态读取继续成立） | 无 | 不改 |
+| 9 | 可选服务 `agents` / `workspaceRegistry` / `profileContext` / `pluginManager` | 服务名与调用面不变：`agents.get(id)`、`registry.list()` + `workspace.sessionIds`、`pluginManager.installBundle(spec,{enabled,requestId})` / `cancelInstall(id)` | 无 | 不改 |
+| 10 | 客户端 inject 四包 | `dsh-client-ui-primitives` / `dsh-client-connection` / `dsh-client-locale` / `dsh-client-ui-settings` 均在；primitives 仍导出 `Button`/`Input`/`Tag`/`Toast`/`writeClipboard`/`IconFolderOpenRegular`/`IconFolderCloseRegular`/`IconTriangleRightFillRegular`（`icons/index.tsx` 的 `export *`） | 无 | 不改 |
+| 11 | 槽契约 | `settings.section`（`id`/`order`/`label` 支持惰性 thunk/`locale`/`inject` 都在）、`settings.section.icon`、`shell.overlay`、`conversation.input.dock`、`conversation.input.left` 都在 0.3.0 的 `SlotMap`；`slots.register(options, component)` 仍返回 disposer | 无 | 不改 |
+| 12 | locale 面 | `ctx.locale` 仍提供 `bind` / `register(ns, dicts)` / `register(ns, lang, dict)` / `subscribe` / `getSnapshot().revision` | 无 | 不改 |
+
+**结论：0.2.3 → 0.3.0-alpha.1 未发现与本插件相关的破坏性差异，无需行为适配**；唯一的「破坏」是声明本身。
+审计口径是「本插件调用到的面」，不是 DSH 0.3 的全部变更面——`subagents.getProvider` 等在 0.3 被改名/替换
+的接口与本插件无关（dsh-graph 自己的兼容问题）。
+
+### 四、真机验证（隔离 profile + 独立端口 + headless Chrome/CDP）
+
+配方沿用 §24.6 / §177 的做法，**不碰负责人真实的 `~/.dsh/profiles/web`**：
+
+```sh
+VERIFY_HOME=$(mktemp -d)                      # 只在这条命令的环境里用，不 export
+DSH_HOME="$VERIFY_HOME" dsh --profile g104 --from-default-profile web --dump-config >/dev/null
+DSH_HOME="$VERIFY_HOME" dsh plugin --profile g104 add /ABS/PATH/.../packages/dsh-prompt-setting
+DSH_HOME="$VERIFY_HOME" dsh --profile g104 --port 3199 --host 127.0.0.1 --no-open
+```
+
+- **启动终端只有一行** `dsh web: http://127.0.0.1:3199/?token=…`；
+  `grep -niE "skipping|error|fail|incompatible|pending|apply"` 对该日志**无命中** —— 没有 skip、没有
+  import/pending/apply 报错。
+- **路由**：裸 `curl /prompt-setting/ping` → `401`（载体在 handler 前拒绝，符合设计）；带 token cookie →
+  `200`，body `{"ok":true,"plugin":"dsh-prompt-setting","version":"0.3.0",…,"clientRenderer":"primitives","launchKind":"cli"}`。
+- **设置页**：导航里出现「Prompt 管理」并打开；标题行 `Prompt 管理 v0.3.0`，状态行
+  `覆盖引擎: 已挂载 / 所选会话未冻结 / 构建戳: 与宿主一致`。六个一级 tab（我的 Prompt / 我的预设 /
+  提示词总览 / 版本历史 / 备份与恢复 / 高级）逐个点击，`aria-selected` 与面板内容都随之切换。
+- **注入面板四 tab**（分段 / 已提交（committed）/ 运行时上下文（contexts）/ 累计 system/message）逐个点击
+  均切换，且各自渲染不同内容。
+- **客户端渲染分支 = `primitives`**：`[data-plugin="dsh-prompt-setting"][data-renderer]` 的
+  `data-renderer="primitives"`、`data-build="9a8342b3"`、`data-plugin-version="0.3.0"`；ping 的
+  `clientRenderer` 同为此值（说明 primitives 的静态导出在 0.3.0 上真的可用，不是静默降级）。
+- **写路径**：`PUT /prompt-setting/overrides`（user 层、保留名 `prompt-setting:custom-prompt`、
+  `action:"replace"`）→ 快照 `effective.sections` 中该段 `applied:true`、`origin:"registered"`、
+  `overrideLayer:"user"`；随后 `DELETE ?name=…&layer=user` 复原。
+- **清理**：临时 `dsh`（3199）与 headless Chrome（9223）已 kill，`lsof` 确认无残留监听；临时
+  `DSH_HOME` 在 `/tmp`，不在仓库、不在用户 profile。
+
+**UNVERIFIED（不伪造 PASS）**：
+
+1. **真实模型轮次**的 `committed` 折叠与 `agent/pre-step` 交付判定（需要一次真实 LLM 调用/凭据）；
+   本轮只核对了源码签名 + 未发轮次前的空态（`还没有 system/message`）。
+2. **8 语言**逐语言界面切换的视觉结果（仅中文界面实测；语言字典注册路径只有代码级核对）。
+3. 历史会话 resume 的 `not-in-store → available` 时序在 0.3.0-alpha.1 真机上的表现（g-103 已有
+   route 级模拟，本轮未重跑真机场景）。
+
+### 五、测试与文档同步
+
+- `test/boot.test.mjs` 范围行为表：`0.3.0-0`/`0.3.0-alpha.1`/`0.3.0-rc.1`/`0.3.0`/`0.3.9` 由 out 改判
+  **in**；`0.4.0-0`/`0.4.0-alpha.1`/`0.4.0` 判 **out**；形状断言改为恰两个 comparator
+  `['>=0.2.3-0','<0.4.0-0']`；真实探针夹具的「上界外」版本从 `0.3.0-0` 改为 `0.4.0-0`。
+- `test/host.test.mjs` manifest 正则与注释同步。
+- `scripts/check-compat.mjs` 文案：上界外示例改为 `0.4.0-0`，并说明「当前放行到 0.3 线（含已实测的
+  `0.3.0-alpha.1`）」。
+- 文档：仓库根 `README.md` / `README_zh.md`（徽章 + 前置条件）、包内 `README.md`、`CONTRACT.md`
+  （§24 表行 8、§24.5、新增 §24.7）、`CHANGELOG.md`（新增 Unreleased 段；0.3.0 段加一句「该上界已由
+  g-104 放宽」）。**历史小节（§165/§167/§177 等）保留原样**：它们记录的是当时的决定，不改写历史；
+  当前契约以本节与 §24.7 为准。
+- **行号坐标零漂移**：`index.js` / 包内 `README.md` / `test/host.test.mjs` 的编辑都保持**行数不变**
+  （`docs/check-refs.mjs` 的 `REFS` 与 `docs/refactor-plan.md` 的上百条 `文件:行` 因此无需重算），
+  `check-refs` 仍为 `unresolved=0`、`其它失败=0`。
+
+### 六、验证
+
+- `node --test test/*.test.mjs`：**1161 pass / 0 fail**。
+- `node scripts/verify.mjs`：6 步 / 0 失败（check-refs / client-build --check / locale-pack --check /
+  prepare / check-compat / 全量测试）。
+- `node scripts/check-compat.mjs`：`结论：兼容（在已测试范围内）`。
+- 单行证据（本次提交实测）：`evidence: suite=verify passed=1161 failed=0 exit=0 ms=112621`
+  （`passed` 为全量用例数；verify 自身只报 6 步）。commit 见交付回报。
+
+### 七、未做
+
+版本号（0.3.0 → 0.3.1）与 npm pack / 发布属另一个发布准备目标；profile 的 `compatibility.json` 豁免、
+dsh-graph 插件与负责人正在运行的 `dsh web` 均未改动。
+
+## 184. v0.3.1 发布准备：版本号 0.3.0 → 0.3.1、更新夹具上移 0.3.2、dev 合并 main 与分支清理（g-105，2026-12-12，基线 `1f5959c`，`v0.3.1-test` 工作树）
+
+### 一、发布范围
+
+v0.3.1 覆盖 g-103（Session 同步读取接口弃用兼容）与 g-104（DSH 0.3 线重新声明 + 0.3.0-alpha.1
+运行时审计）。`main` 停在 `cbc15ab`（`origin/main`），`dev` 为 `b7a1c3b`；`merge-base(main, dev)` =
+`cbc15ab`，属正常单 patch 升级。
+
+### 二、本包当前版本 0.3.0 → 0.3.1 的同步点（全部改为 0.3.1）
+
+| 文件 | 位置 |
+| --- | --- |
+| `package.json` | `version`（权威源①） |
+| `index.js` | `PLUGIN_VERSION`（权威源②，`host` / `client` 双 lockstep 断言） |
+| `README.md` / `README_zh.md` | 徽章 `version-0.3.1`、安装段「本仓库为 `0.3.1`」、文档表同一表述 |
+| 包内 `README.md` | 安装段中英「本仓库 / this repository is `0.3.1`」 |
+| `CONTRACT.md` | §10 export 示例 `plugin.version` / `pluginVersion`、§13.8 版本节点文案 `v0.3.1`、§14 ping 示例、§17 update-check 示例 `current`、§24.5 plugin version、§24.8 ping 200 示例 |
+| 测试 | `test/stage2.test.mjs`（`pluginVersion` / `plugin.version`）、`test/update.test.mjs`（`OLD_TARBALL_URL`、npm 文档的当前版本条目、ping `body.version`）、`test/install.test.mjs`（`OLD_TARBALL_URL`、`table.begin` 当前版本、npm 文档当前版本条目）、`test/route.test.mjs`（`hasUpdate` 注释） |
+
+### 三、更新夹具整体上移 0.3.1 → 0.3.2
+
+夹具必须**严格高于**本包版本（否则 `hasUpdate` 从真翻假）。`test/install.test.mjs`（36 处）、
+`test/update.test.mjs`（23 处）、`test/route.test.mjs`（13 处）与 `CONTRACT.md` §17/§18 示例
+（`latest` / `latestTag` / `tag` / `tarball` / `releaseUrl` / `releaseLink` / `versions` 键）统一上移到
+`0.3.2`；「本包已是的那版」条目（`OLD_TARBALL_URL`、`versions['0.3.1']`）保持 `0.3.1`。
+CONTRACT §17/§18 的示例原为陈旧的 `0.2.8`，本轮一并自洽为 `current: 0.3.1` / `latest: 0.3.2`。
+
+### 四、CHANGELOG
+
+`[Unreleased]` 定稿为 `## [0.3.1] - 2026-12-12`，补记 g-103，保留 g-104 的三条；0.3.0 段内
+「见 Unreleased」改为「见 `[0.3.1]`」。历史段一字不动。
+
+### 五、合并与分支清理
+
+- `v0.3.1-test` → `dev`（--no-ff）→ `main`（--no-ff）；`main` 与 `dev` 指向同一发布提交。
+- 移除 `.worktrees/v0.3.1-test`；删除已合入的本地分支 `v0.3.1-test` 与 `g-104-att-01`。
+- 未执行 `git push` / `git tag` / `npm publish`（发布副作用仍为人工 gate）。
+
+### 六、验证
+
+- `node scripts/verify.mjs`：6 步 / 0 失败（exit 0）；`client.js` 未重建，`client-build --check` 逐字节一致。
+- `grep -rn "0\.3\.0"`：仅剩历史叙述（CHANGELOG 旧段、NOTES 旧节、CONTRACT §24 历史章节）与 DSH 版本
+  （peer 范围 `0.3.x`、`0.3.0-alpha.1` 审计叙述）。
