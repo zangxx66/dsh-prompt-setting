@@ -10,7 +10,7 @@ write your own instructions into it, and roll back a bad edit — all **without 
 install**.
 
 ![license](https://img.shields.io/badge/license-MIT-blue)
-![version](https://img.shields.io/badge/version-0.3.0-blue)
+![version](https://img.shields.io/badge/version-0.3.1-blue)
 ![dsh](https://img.shields.io/badge/DSH-%3E%3D0.2.3--0%20%3C0.4.0--0-blueviolet)
 ![deps](https://img.shields.io/badge/dependencies-0-brightgreen)
 
@@ -124,7 +124,7 @@ after it** is out until the next minor is re-declared and audited. Node `>= 22` 
 > a bundle missing from that list is not loaded at all (the host route answers 404). The plugin's own
 > data files need no migration.
 
-**The registry is the primary way in** (this package is published; npm `latest` is `0.2.2` — this repository is `0.3.0`, and the two meet when it is published):
+**The registry is the primary way in** (this package is published; npm `latest` is `0.2.2` — this repository is `0.3.1`, and the two meet when it is published):
 
 ```sh
 dsh plugin --profile <name> add dsh-prompt-setting
@@ -358,7 +358,7 @@ README's "For maintainers" section; the detailed measurements are in
 | [`packages/dsh-prompt-setting/README.md`](./packages/dsh-prompt-setting/README.md) | users / developers | package summary and features (bilingual), install, maintainer notes, troubleshooting |
 | [`CONTRACT.md`](./packages/dsh-prompt-setting/CONTRACT.md) | developers | the frozen REST contract: every field, action enum, size limit and 4xx |
 | [`NOTES.md`](./packages/dsh-prompt-setting/NOTES.md) | developers | design trade-offs and measurements (including untested items and conclusions we had to retract) |
-| [`CHANGELOG.md`](./CHANGELOG.md) | users / developers | User-visible changes per release (bilingual; published — npm `latest` is 0.2.2, this repository is 0.3.0) |
+| [`CHANGELOG.md`](./CHANGELOG.md) | users / developers | User-visible changes per release (bilingual; published — npm `latest` is 0.2.2, this repository is 0.3.1) |
 
 ## 9. Status and roadmap
 

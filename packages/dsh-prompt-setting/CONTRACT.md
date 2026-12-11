@@ -1748,8 +1748,8 @@ replaced is described further down, under its own heading.
   "schema": "dsh-prompt-setting/export",
   "version": 2,
   "exportedAt": "2024-01-02T10:00:00.000Z",
-  "plugin": { "name": "dsh-prompt-setting", "version": "0.3.0" },
-  "pluginVersion": "0.3.0",
+  "plugin": { "name": "dsh-prompt-setting", "version": "0.3.1" },
+  "pluginVersion": "0.3.1",
   "layers": {
     "user":      { "layer": "user", "enabled": true,
                    "reason": null,
@@ -4389,7 +4389,7 @@ writes one down either.
   lives on the **root container** instead: `data-plugin-version` is present in
   **every** render state, so a probe reads one attribute and never has to know
   which state it got;
-- **the text** is `v` + the version (`v0.3.0`), or `stPluginVersionUnknown`
+- **the text** is `v` + the version (`v0.3.1`), or `stPluginVersionUnknown`
   (「版本未知」 / `Version unknown`) when the ping carried no usable one. The
   node's `title` is `stPluginVersion` (「插件版本」 / `Plugin version`);
 - **the link:** with a `repositoryUrl` the node is an `a` element whose `href` is
@@ -4666,7 +4666,7 @@ live probe would read a normal rebuild as a defect.
 {
   "ok": true,
   "plugin": "dsh-prompt-setting",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "repositoryUrl": "https://github.com/zangxx66/dsh-prompt-setting",
   "time": "2026-09-28T12:00:00.000Z",
   "clientRenderer": "fallback",
@@ -5979,14 +5979,14 @@ The body of an **npm** answer:
 {
   "ok": true,
   "enabled": true,
-  "current": "0.3.0",
-  "latest": "0.2.8",
-  "latestTag": "0.2.8",
+  "current": "0.3.1",
+  "latest": "0.3.2",
+  "latestTag": "0.3.2",
   "hasUpdate": true,
   "releaseUrl": null,
   "publishedAt": "2026-09-25T00:00:00.000Z",
   "source": "npm",
-  "tarball": "https://registry.npmjs.org/dsh-prompt-setting/-/dsh-prompt-setting-0.2.8.tgz",
+  "tarball": "https://registry.npmjs.org/dsh-prompt-setting/-/dsh-prompt-setting-0.3.2.tgz",
   "region": "default",
   "registry": "https://registry.npmjs.org/",
   "checkedAt": "2026-10-08T09:00:00.000Z",
@@ -6007,11 +6007,11 @@ The body of a **GitHub** answer (the pre-Revision-27 shape, plus `source`):
 {
   "ok": true,
   "enabled": true,
-  "current": "0.3.0",
-  "latest": "0.2.8",
-  "latestTag": "v0.2.8",
+  "current": "0.3.1",
+  "latest": "0.3.2",
+  "latestTag": "v0.3.2",
   "hasUpdate": true,
-  "releaseUrl": "https://github.com/zangxx66/dsh-prompt-setting/releases/tag/v0.2.8",
+  "releaseUrl": "https://github.com/zangxx66/dsh-prompt-setting/releases/tag/v0.3.2",
   "publishedAt": "2026-10-01T00:00:00Z",
   "source": "github",
   "tarball": null,
@@ -6628,8 +6628,8 @@ Otherwise, the answer:
     "status": "running",
     "known": true,
     "application": null,
-    "version": "0.2.8",
-    "tag": "v0.2.8",
+    "version": "0.3.2",
+    "tag": "v0.3.2",
     "startedAt": "2026-10-04T09:00:00.000Z",
     "finishedAt": null,
     "cancelRequested": false,
@@ -6650,8 +6650,8 @@ A refusal — nothing was started, so there is no request to track:
   "message": "this profile installs dsh-prompt-setting from a local path (link:../x), which is a development working copy: …",
   "launchKind": "cli",
   "manual": {
-    "releaseUrl": "https://github.com/zangxx66/dsh-prompt-setting/releases/tag/0.2.8",
-    "releaseLink": "open the 0.2.8 release page",
+    "releaseUrl": "https://github.com/zangxx66/dsh-prompt-setting/releases/tag/0.3.2",
+    "releaseLink": "open the 0.3.2 release page",
     "command": "dsh plugin add <tarball-or-path>",
     "current": "link:../x"
   }
@@ -8568,7 +8568,7 @@ history; the state is reported unknown until a message is observed.
   `engines.dsh` first, so 0.2.1/0.2.2 and the `0.4.x` line are refused before a
   line of this package is imported. Every `0.2.3+`, `0.2.x` and `0.3.x` release
   (prereleases included, `0.3.0-alpha.1` among them) is in range.
-- Plugin version: **0.3.0** (`index.js` `PLUGIN_VERSION`, `package.json`).
+- Plugin version: **0.3.1** (`index.js` `PLUGIN_VERSION`, `package.json`).
 - `dsh.client.inject`: `@deepseek-ai/dsh-client-ui-primitives`,
   `@deepseek-ai/dsh-client-connection`, `@deepseek-ai/dsh-client-locale`,
   `@deepseek-ai/dsh-client-ui-settings`.
@@ -8615,7 +8615,7 @@ rm -rf "$VERIFY_HOME" /tmp/prompt-setting.jar
 
 | Status | Meaning |
 | --- | --- |
-| `200` | Authenticated and the route served. `ping` returns `version: "0.3.0"`; `snapshot` returns the two views. |
+| `200` | Authenticated and the route served. `ping` returns `version: "0.3.1"`; `snapshot` returns the two views. |
 | `401` | Mounted and `auth: "required"` is in force — the correct unauthenticated answer. |
 | `404` | The route is not mounted: the bundle is absent from the profile's `dsh.profile.bundles`, or the plugin did not load. |
 | `400` **plus a terminal `warn`** | The handler threw after admission — the old `connection.requestRejection` fence is still being called somewhere. |
