@@ -444,11 +444,19 @@ test('prepare: the script fails an incomplete checkout with a non-zero exit code
     // committed — exactly the git-install failure mode the gate exists for.
     // g-045: the whole `core/` and `scripts/` trees are copied, because the
     // gate now also checks the chunk manifest and therefore imports both.
+    // g-106: `locale/` is copied too — `core/host-locale.js` imports its
+    // dictionaries, so a copy without it would fail at import time instead of
+    // reaching the ENTRY-MISSING verdict this case is about.
     mkdirSync(join(root, 'scripts'));
     mkdirSync(join(root, 'core'));
     for (const dir of ['core', 'scripts']) {
       cpSync(join(packageRoot, dir), join(root, dir), { recursive: true });
     }
+    // g-106: `core/host-locale.js` imports `locale/host/*.json`, so just those
+    // two runtime files are copied. The *client* dictionaries are deliberately
+    // left out: this fixture models an incomplete checkout, and the locale gate
+    // keeps its N/A path when neither the files nor the manifest entry exist.
+    cpSync(join(packageRoot, 'locale', 'host'), join(root, 'locale', 'host'), { recursive: true });
     writeFileSync(join(root, 'index.js'), 'export const name = "broken"\n');
     writeFileSync(join(root, 'cordis.patch.yml'), '- insert:\n    - id: broken\n      name: broken-plugin\n');
     writeFileSync(

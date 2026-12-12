@@ -4969,6 +4969,11 @@ The Host half registers **one** prompt section of its own during `apply`, throug
 { name: 'prompt-setting:custom-prompt', order: 1000000, text: '', interpolate: false }
 ```
 
+- **Transition notices.** On DSH 0.3.0+ the definition also carries
+  `replacement` and `retirement` (enumerable getters, resolved from the Host's
+  language when read). They are not part of the four frozen fields above and are
+  ignored by older hosts; §15.11 is the authority for their copy, their fallback
+  and the waterfall that picks replacement vs retraction.
 - **Reserved name.** `prompt-setting:custom-prompt` is simultaneously the name of
   the registered section and the name of the one override every write route
   accepts (§15.5). It is namespaced on purpose: the shipped section names are the
@@ -5287,6 +5292,119 @@ Historically (Revision 8 through 57) the keeper and `reservedSectionLast` were
 tested for identity preservation, outer-appender behaviour and rollback. Those
 tests were removed with the listener; the tests that remain assert the order
 value and the absence of any array-position promise.
+
+### 15.11 The transition notices: replacement / retraction / retirement (g-106, Revision 60)
+
+DSH 0.3.0 added per-source incremental admission to the system prompt: an
+admitted section whose **text changes** is followed by a *replacement notice*, an
+admitted section whose text becomes **empty** by a *retraction notice*, and a
+**disposed registration** (no visible registration left) by a *retirement notice*.
+`@deepseek-ai/dsh-system-prompt` writes those sentences itself when the section
+does not supply them — in English, naming the section:
+
+- `The following replaces the earlier instructions from <name>.`
+- `The earlier instructions from <name> no longer apply.`
+
+A Chinese user who edits, clears or uninstalls this plugin would therefore see an
+English system instruction in the conversation. Since g-106 the copy comes from
+this plugin's own dictionaries and follows the Host's language.
+
+#### Where the language comes from (measured on `0.3.0-rc.1`)
+
+1. **There is no host-side `locale` service.** Only the *browser* context provides
+   `locale` (`@deepseek-ai/dsh-client-locale/lib/client.js`,
+   `ctx.provide('locale', locale)`); `ctx.get('locale')` on the Host is
+   undefined. Claiming otherwise would be a fabricated answer.
+2. **The browser's `navigator.languages` never reaches the Host.** It seeds the
+   client runtime only.
+3. The Host *does* hold the persisted choice: the same package's Host half
+   (`lib/index.js`) owns a settings namespace named `locale` with one field,
+   `preference` (`LOCALE_SETTINGS_NAMESPACE` / `LOCALE_PREFERENCE_FIELD`), and the
+   browser writes the user's selection into it through `settings.update()`.
+
+The one host-observable source is therefore
+`ctx.get('settings').describe()` → the descriptor whose `ns` is `locale` → its
+`value.preference`. This is the same read other profile plugins use for their own
+settings rows; it is synchronous, and it is re-read on **every** notice read
+(never cached) so a language switch reaches a notice rendered afterwards —
+including a retirement notice read after the switch. A missing settings service,
+a `describe()` that throws, a profile without the `locale` entry, a non-string
+preference, a malformed tag and an unknown language all resolve to the declared
+fallback instead of throwing (`CONTRACT.md` §5.3's fail-open discipline, applied
+to copy).
+
+#### Dictionaries and the declared fallback
+
+- `locale/host/zh.json` and `locale/host/en.json` are the **only** human source
+  of this copy; keys are `replacement` / `retraction` / `retirement`, each a
+  string containing `{name}`, and each is substituted with the section name by
+  `core/host-locale.js`.
+- The `en` values are **byte-identical to the Host defaults** above, so an
+  English user sees exactly what a profile without this plugin would show.
+  `test/host-locale.test.mjs` retypes the defaults and pins that equality.
+- The six other interface languages the Host ships (`ja es fr de ru pt`) have
+  **no** host dictionary and fall back to **`en`**. That is deliberate: `en` is
+  the Host's own default for these notices and the browser locale runtime's last
+  resort (`FALLBACK_LOCALE`), whereas falling back to `zh` would put Chinese text
+  in front of a German or Russian user. One language list or one fallback written
+  anywhere else would be a second source of truth; `core/host-locale.js` is it.
+- The dictionaries are read by the **host half** at import time (`import … with
+  { type: 'json' }`, Node ≥22), which is why they are not generated into a
+  segment: §22.2's "JSON is not read at runtime" applies to the **browser**
+  bundle, whose bytes cannot carry ESM. `locale/host/*.json` is not part of the
+  client bundle and is not registered with `ctx.locale`.
+
+#### The two injection paths
+
+**1. The registration definition** (`customSection(hostNotices)`). The host reads
+`replacement` and `retirement` off the definition; `core/custom.js` exposes both
+as **getters**, so the value is resolved when the host reads it — once per
+assembly for `replacement`, and once when a disposed registration is compared for
+`retirement`. Two consequences worth stating explicitly:
+
+- `replacement` carries the **retraction** copy at registration. With no override
+  resolving, this section's body is always empty (the registered text is empty
+  and the flag is false), so a retraction is the only notice such an assembly can
+  need — and it is exactly the notice produced when the user deletes the override
+  (§15.5's `DELETE`). The waterfall chooses between both copies once the final
+  text is known.
+- a language switch followed by an unload/hot reload still writes the retirement
+  notice in the language that is current **when the disposal is admitted**, not
+  the one at registration time.
+
+**2. The `system-prompt/assemble` waterfall** (`attachSectionNotice`). The host
+uses one `replacement` string for both "the text changed" and "the text became
+empty" when the field is present (`src/admission.ts`: its `text.length === 0`
+branch runs only when the field is absent). Only the waterfall knows the
+post-override text, so it attaches the **retraction** copy for an empty (or
+whitespace-only) body and the **replacement** copy otherwise. The attachment
+changes only the reserved section's `replacement` field, and only when the value
+differs: an untouched assembly already carries the registration's retraction copy,
+so §5.3's "no override → the same object comes back by identity" still holds.
+
+Both paths are fail-open: a broken notice source, an empty dictionary string or
+any thrown error returns the assembly/definition unchanged, and the host then
+falls back to its own default sentence. Copy must never fail a turn.
+
+#### Compatibility and known limits
+
+- On a host **before** 0.3.0 the two extra fields are ignored (the old service
+  never reads them), so loading this version there behaves exactly as before.
+- The notices are not translated for messages already written into a session's
+  history; only admissions after the change are affected.
+- With no persisted `preference` (the user never picked a language; the browser
+  auto-detection answered), the Host cannot see that detection and the declared
+  fallback (`en`) applies. That is stated rather than guessed, and it is the one
+  case where a Chinese browser can still see an English notice.
+- **Measured on `0.3.0-rc.1`:** an empty body withdrawal keeps the source record
+  `active` with a canonical **empty** text block (the host README: "An active
+  entry requires `contentIndex` pointing to its canonical text block, even when
+  that text is empty; a retired entry omits it"). The committed *instructions*
+  are gone (`committedTextOf` is `''`) while the *name* remains in the projection
+  until the registration is disposed. A retirement — the branch above — is what
+  removes the name. `test/integration.test.mjs` asserts this against the real
+  admission kernel rather than a reimplementation.
+
 
 
 ---
@@ -8372,6 +8490,41 @@ guarded-locale discipline of §13 still applies to every locale call):
 `Object.assign(LOCALE_DICTS, { … });` ends each later one. `26-boot.js` therefore
 iterates a generated object — registration order is `LOCALES` order, and there is
 no second language list to drift.
+
+### 22.7 The host-side notice namespace (g-106, Revision 60)
+
+`locale/*.json` (the eight files of §22.1) carries the **browser** copy and is
+generated into the bundle. The **host** notices of §15.11 are a separate,
+deliberately smaller namespace inside the same directory:
+
+| Path | Role |
+| --- | --- |
+| `locale/host/zh.json` | The three transition-notice strings, Chinese. |
+| `locale/host/en.json` | The same three keys, English; byte-identical to the Host defaults. |
+
+Properties this namespace relies on:
+
+- **No generated block, no bundle bytes.** The host half runs in Node and imports
+  the JSON directly (`import en from '../locale/host/en.json' with { type: 'json'
+  }`), so `locale-pack.mjs`, `client-build.mjs` and the eight-language key-parity
+  gate are untouched — this namespace has three keys, not 623, and only two
+  languages. §22.2's "the JSON is not read at runtime" remains true of the
+  **browser** dictionaries.
+- **The Host's own discovery ignores it.** The plugin-page metadata reader scans
+  `locale/` one level deep for `*.json`; a subdirectory entry (`host`) is skipped,
+  so the two files cannot collide with the eight language ids.
+- **It ships.** `files: ['locale']` already includes subdirectories, so
+  `npm pack` carries `locale/host/*.json`; `prepare`'s locale gate still measures
+  only the eight client dictionaries and is unaffected.
+- **Adding a language** to this namespace means adding
+  `locale/host/<language>.json` and one entry to `HOST_NOTICE_DICTIONARIES`
+  (`core/host-locale.js`). Until then that language takes the declared `en`
+  fallback (§15.11), which is the intended default rather than a hole.
+
+`test/host-locale.test.mjs` pins the dictionaries, the fallback table, the
+settings read, the section getters and the waterfall attachment;
+`test/integration.test.mjs` pins the same copy against the real
+`@deepseek-ai/dsh-system-prompt` admission kernel.
 
 ---
 
