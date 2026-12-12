@@ -10,6 +10,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [Unreleased]
+
+**保留段通知文案本地化：替换 / 撤销 / 退休通知按宿主语言注入（g-106）。 /
+Localized transition notices for the owned prompt section (g-106).**
+
+- **0.3.0 的替换 / 撤销 / 退休通知跟随宿主语言**：文案真源在 `locale/host/{zh,en}.json`，
+  `index.js` / `core/*.js` 不再内联中英文通知句。语言取自宿主 settings 的
+  `locale.preference`（0.3.0-rc.1 **没有**宿主 `locale` 服务，浏览器的 `navigator.languages`
+  也到不了宿主）；preference 缺失、非法或未知语言（含宿主有界面语言但没有本插件宿主词典的
+  `ja/es/fr/de/ru/pt`）一律**显式回退英文** —— 英文与宿主默认逐字节相同，不会给非中文用户
+  塞中文；任何失败都不抛、不影响装配（fail-open）。
+  **/ The reserved section's replacement / retraction / retirement notices now follow the Host's
+  persisted `locale.preference`; `zh`/`en` ship in `locale/host/`, the other six Host languages
+  fall back to English explicitly, and a notice can never throw or affect assembly.**
+- 两条注入路径都覆盖：`customSection()` 的注册定义（getter 在宿主读取时解析语言，退休通知
+  因此按销毁时的语言）与 `system-prompt/assemble` 瀑布（按覆盖后的最终文本选择：空→撤销、
+  非空→替换）。
+- 测试：新增 8 个宿主词典 / 通知单测 + 4 个真实 `@deepseek-ai/dsh-system-prompt` admission
+  用例；既有全量测试全绿且未削弱。
+
 ## [0.3.1] - 2026-12-12
 
 **兼容性修复：放行 DSH 0.3 线（g-104）+ Session 同步读取接口弃用兼容（g-103）。 /

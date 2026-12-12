@@ -25,6 +25,15 @@
 
 import { CONFIG_VERSION, fail, withInterpolate } from './overrides.js';
 
+/*
+ * The reserved section's transition copy lives in its own module (one JSON
+ * dictionary per language, plus the Host preference reader); it is re-exported
+ * from here so the adapter imports everything about the reserved section from
+ * one place, and so `core/host-locale.js` never has to import this module back
+ * (no cycle: the section name is passed to it, never read from it).
+ */
+export { createHostNoticeSource } from './host-locale.js';
+
 /**
  * The one section name this plugin owns, and the one override name every write
  * route accepts.
@@ -85,15 +94,101 @@ export const CUSTOM_SECTION_TEXT = '';
  *
  * A fresh object per call: the service keeps the object it is given, and a
  * shared frozen one would be a trap for any future caller that mutates it.
- * @returns `{name, order, text, interpolate}`.
+ *
+ * DSH 0.3.0 accepts two optional transition notices on a prompt section
+ * (`replacement` / `retirement`). They are supplied here through `notices`,
+ * never as inline copy: `index.js` passes the mount's
+ * `createHostNoticeSource()` reader, and each field is a **getter** so the
+ * language is resolved when the host actually reads it — once per assembly for
+ * `replacement`, and once when a disposed registration is compared for
+ * `retirement`. A language switch therefore reaches a retirement notice that
+ * happens afterwards without re-registering anything (CONTRACT §15.11).
+ *
+ * The `replacement` field carries the **retraction** copy, not the replacement
+ * one: with no override resolving, this section's body is always empty (the
+ * registration text is empty and the flag is false), so a retraction is the only
+ * notice such an assembly can need — and it is the notice a deleted override
+ * produces. Once an override resolves, `attachSectionNotice` chooses between
+ * both copies from the final text. This keeps the zero-diff identity rule of
+ * `CONTRACT.md` §5.3 intact: an untouched assembly already carries the exact
+ * value the waterfall would attach, so the attachment returns it unchanged.
+ *
+ * `notices` is optional so the bare definition stays available to tests and to
+ * a future caller that does not want the host defaults replaced; omitting it
+ * changes nothing about the four frozen fields.
+ * @param notices - a `{notices(name)}` source (e.g. `createHostNoticeSource`'s
+ *   value), or undefined for the bare definition.
+ * @returns `{name, order, text, interpolate}`, plus enumerable
+ *   `replacement` / `retirement` getters when `notices` is supplied.
  */
-export function customSection() {
-  return {
+export function customSection(notices) {
+  const section = {
     name: CUSTOM_SECTION_NAME,
     order: CUSTOM_SECTION_ORDER,
     text: CUSTOM_SECTION_TEXT,
     interpolate: CUSTOM_SECTION_INTERPOLATE,
   };
+  if (notices === undefined || notices === null || typeof notices.notices !== 'function') return section;
+  Object.defineProperties(section, {
+    replacement: {
+      enumerable: true,
+      configurable: true,
+      get: () => notices.notices(CUSTOM_SECTION_NAME).retraction,
+    },
+    retirement: {
+      enumerable: true,
+      configurable: true,
+      get: () => notices.notices(CUSTOM_SECTION_NAME).retirement,
+    },
+  });
+  return section;
+}
+
+/**
+ * Attach the reserved section's transition notice to one finished assembly.
+ *
+ * The host decides *when* a notice is needed by comparing the committed text
+ * with this assembly's text, but a plugin can only supply one `replacement`
+ * string — and 0.3.0-rc.1 uses that same string for both "the instructions
+ * changed" and "the instructions became empty" (`src/admission.ts`: the
+ * `text.length === 0 ? retraction : replacement` branch runs only when the
+ * field is absent). Attaching the right one therefore has to happen here, in
+ * the waterfall, where the post-override text is known:
+ *
+ * - empty (or whitespace-only) text → the **retraction** copy;
+ * - non-empty text → the **replacement** copy.
+ *
+ * The host trims section text before admission, so the emptiness test trims too;
+ * a whitespace-only body is a retraction in the host's own comparison. A
+ * section that is not present (a `complete: true` collapse happens *after* the
+ * waterfall, so it is still present here), or an assembly that is not shaped
+ * like one, is returned untouched by identity. Every error path returns the
+ * input value: this is rendering copy and must never break an assembly.
+ * @param value - the assembly object a waterfall listener is about to return.
+ * @param notices - the mount's notice source (`{notices(name)}`).
+ * @returns `value` unchanged, or a copy whose reserved section carries the
+ *   notice for its own text.
+ */
+export function attachSectionNotice(value, notices) {
+  try {
+    if (value === null || typeof value !== 'object' || typeof notices?.notices !== 'function') return value;
+    const sections = Array.isArray(value.sections) ? value.sections : null;
+    if (sections === null) return value;
+    const at = sections.findIndex((section) => section !== null && typeof section === 'object' && section.name === CUSTOM_SECTION_NAME);
+    if (at < 0) return value;
+    const current = sections[at];
+    if (current.retire === true) return value;
+    const empty = typeof current.text !== 'string' || current.text.trim().length === 0;
+    const texts = notices.notices(CUSTOM_SECTION_NAME);
+    const replacement = empty ? texts.retraction : texts.replacement;
+    if (typeof replacement !== 'string' || replacement.length === 0) return value;
+    if (current.replacement === replacement) return value;
+    const next = sections.slice();
+    next[at] = { ...current, replacement };
+    return { ...value, sections: next };
+  } catch {
+    return value;
+  }
 }
 
 /**

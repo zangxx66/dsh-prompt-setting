@@ -12,7 +12,7 @@
  */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test, { afterEach, beforeEach } from 'node:test';
@@ -243,6 +243,11 @@ function mount(options = {}) {
           order: section.order,
           text: typeof section.text === 'function' ? section.text(context) : section.text,
           ...(section.interpolate === undefined ? {} : { interpolate: section.interpolate }),
+          // 0.3.0: the shipped assemble copies a registration's transition
+          // notices onto the assembled section too (`if (section.replacement
+          // !== void 0) assembled.replacement = section.replacement`); g-106
+          // relies on that copy, so the double has to carry it as well.
+          ...(section.replacement === undefined ? {} : { replacement: section.replacement }),
           ...(section.complete === true ? { complete: true } : {}),
         })),
         contexts: options.contexts ?? [],
@@ -510,9 +515,11 @@ test('host: the build stamp is re-read on every ping, and is null when the bundl
     for (const file of ['index.js', 'client.js', 'package.json']) {
       copyFileSync(join(PACKAGE_ROOT, file), join(copyRoot, file));
     }
-    mkdirSync(join(copyRoot, 'core'));
-    for (const file of readdirSync(join(PACKAGE_ROOT, 'core'))) {
-      copyFileSync(join(PACKAGE_ROOT, 'core', file), join(copyRoot, 'core', file));
+    // `core/` and `locale/` are part of the runtime module graph (g-106: the
+    // host notice dictionaries are imported from `locale/host/`), so the copy
+    // must carry them or the copied entry cannot even be imported.
+    for (const directory of ['core', 'locale']) {
+      cpSync(join(PACKAGE_ROOT, directory), join(copyRoot, directory), { recursive: true });
     }
     const copiedClient = join(copyRoot, 'client.js');
     const copiedHost = await import(pathToFileURL(join(copyRoot, 'index.js')).href);

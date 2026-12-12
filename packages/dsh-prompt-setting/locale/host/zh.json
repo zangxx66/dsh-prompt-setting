@@ -1,0 +1,5 @@
+{
+  "replacement": "以下内容将替换此前来自 {name} 的指令。",
+  "retraction": "此前来自 {name} 的指令不再生效。",
+  "retirement": "此前来自 {name} 的指令不再生效。"
+}

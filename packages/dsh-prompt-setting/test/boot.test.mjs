@@ -49,6 +49,7 @@ import {
   mountFailureMessage,
   satisfiesRange,
 } from '../core/compat.js';
+import { hostNoticesFor } from '../core/host-locale.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const packageRoot = join(here, '..');
@@ -606,12 +607,19 @@ test('boot: the reserved section is registered with the contract values, last', 
   const harness = mountContext();
   applyCapturingTerminal(harness.ctx);
   assert.equal(harness.logs.length, 0, 'a working host says nothing');
+  // g-106: with no settings service the notices resolve to the declared `en`
+  // fallback; the copy comes from the dictionary, never from a sentence inline
+  // in this repository's code. The registration's `replacement` is the
+  // retraction copy (the only notice a body-less registration can need).
+  const notices = hostNoticesFor('en', 'prompt-setting:custom-prompt');
   assert.deepEqual(harness.sections, [{
     name: 'prompt-setting:custom-prompt',
     order: 1000000,
     text: '',
     interpolate: false,
-  }], 'registered empty, never interpolating, past every shipped order');
+    replacement: notices.retraction,
+    retirement: notices.retirement,
+  }], 'registered empty, never interpolating, past every shipped order, with the transition copy');
 });
 
 test('boot: a host with no systemPrompt.section is one readable line and nothing half-mounted', () => {

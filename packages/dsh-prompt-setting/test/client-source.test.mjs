@@ -116,7 +116,9 @@ const clientLines = clientBody.split('\n');
 /** 一个一次性包目录：只放 `client-build.mjs` 读得到的东西。 */
 function throwawayPackage(without = []) {
   const root = mkdtempSync(join(tmpdir(), 'dsh-client-build-'));
-  for (const dir of ['core', 'scripts', CLIENT_SRC_DIR]) {
+  // `locale/` is part of the runtime module graph since g-106: `core/host-locale.js`
+  // imports `locale/host/*.json`, and the client-build gate imports `core/`.
+  for (const dir of ['core', 'scripts', 'locale', CLIENT_SRC_DIR]) {
     cpSync(join(packageDir, dir), join(root, dir), { recursive: true });
   }
   for (const name of readdirSync(packageDir)) {

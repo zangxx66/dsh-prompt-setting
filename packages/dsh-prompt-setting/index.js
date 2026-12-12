@@ -71,7 +71,7 @@ import {
   CUSTOM_SECTION_ORDER,
   assertDeletableName,
   assertWritableSection,
-  customSection,
+  customSection, attachSectionNotice, createHostNoticeSource,
   exportScope,
   legacyPlan,
 } from './core/custom.js';
@@ -1880,7 +1880,7 @@ function mount(ctx, config, cleanups) {
     // (`observeUserAssembly` swallows its own errors), so no observation can
     // break a turn and no observation can change the returned sections.
     observeUserAssembly({ probe, context, resolved, sections: result?.sections, at: Date.now() });
-    return result;
+    return attachSectionNotice(result, hostNotices);
   }
 
   /**
@@ -5234,6 +5234,12 @@ function mount(ctx, config, cleanups) {
     `prompt-setting: ${ROUTE_PREFIX} routes (${ACTIONS.join('/')} overrides)`,
   );
 
+  // g-106: the reserved section's transition copy. One source per mount, like
+  // every other piece of state; the Host's `locale` preference is re-read per
+  // read (no cache), so a language switch reaches a retirement that happens
+  // after it, and any missing/unusable settings service degrades to `en`.
+  const hostNotices = createHostNoticeSource(() => ctx.get('settings'));
+
   registerEffect(
     ctx,
     cleanups,
@@ -5309,36 +5315,30 @@ function mount(ctx, config, cleanups) {
     'prompt-setting: assembly-status session cleanup',
   );
 
-  // Revision 7's deliverable: this plugin's own prompt section.
+  // Revision 7's deliverable: this plugin's own prompt section, registered
+  // **empty**. The user's text reaches it through the override engine (a
+  // `replace` whose name is reserved, applied by `assembleHandler`), so the
+  // assembly path gains no configuration read, no IO and no new branch.
   //
-  // Registered **empty**. The user's text is never read here — it reaches the
-  // section through the existing override engine (a `replace` whose name is the
-  // reserved one, applied by `assembleHandler` above), so the assembly path
-  // gains no configuration read, no IO and no new branch. Until a user writes
-  // something, the section renders to nothing and the final prompt is
-  // byte-identical to the prompt this plugin does not exist for.
+  // `interpolate: false` is a safety requirement: the shipped renderer throws
+  // on an unknown, undefined or malformed `{{...}}` reference, and user text
+  // is arbitrary. The flag never flips at run time, so the strict
+  // interpolator can never reach this section; the「变量替换」switch instead
+  // makes `assembleHandler` expand the text itself (CONTRACT §16.9).
   //
-  // `interpolate: false` is a safety requirement, not a preference, and
-  // Revision 15 (design A) makes it permanent: the shipped renderer throws on an
-  // unknown, undefined or malformed `{{...}}` reference, and a user's text is
-  // arbitrary. Because this field is **never** flipped at run time, DSH's strict
-  // interpolator can never reach the reserved section — the failure mode is
-  // structurally impossible, not merely prevented. The switch means something
-  // else now: with it ON, `assembleHandler` expands the text itself, leniently
-  // (CONTRACT §16.9).
+  // `order` places the section after every DSH-defined section (the table's
+  // maximum is 10200); a third party may still place itself after ours.
   //
-  // `order` places the section after every section the DSH repository defines
-  // (its table's maximum is 10200); another plugin may still place itself
-  // after this one, which is the documented limit of what `order` promises.
-  //
-  // The disposer is accounted for exactly like the other two: it is the
-  // `systemPrompt.section()` effect's own disposer, so unloading the plugin —
-  // or a later step of this mount failing — removes the registration instead of
-  // leaving a name in the global layer that a remount would collide with.
+  // g-106: `hostNotices` supplies the 0.3.0 transition copy (replacement /
+  // retirement) in the Host's language; `customSection()` exposes both as
+  // getters, so a language switch reaches a later retirement without
+  // re-registering (CONTRACT §15.11). The disposer is accounted for like the
+  // other effects: unloading removes the registration, no name is left behind.
+  // The waterfall above picks the retraction variant when the final text is empty.
   registerEffect(
     ctx,
     cleanups,
-    () => disposerOf(ctx.systemPrompt.section(customSection())),
+    () => disposerOf(ctx.systemPrompt.section(customSection(hostNotices))),
     `prompt-setting: reserved section ${CUSTOM_SECTION_NAME} (order ${CUSTOM_SECTION_ORDER}, switchable)`,
   );
 }

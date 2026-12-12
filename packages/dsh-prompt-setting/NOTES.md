@@ -11872,3 +11872,107 @@ CONTRACT §17/§18 的示例原为陈旧的 `0.2.8`，本轮一并自洽为 `cur
 - `node scripts/verify.mjs`：6 步 / 0 失败（exit 0）；`client.js` 未重建，`client-build --check` 逐字节一致。
 - `grep -rn "0\.3\.0"`：仅剩历史叙述（CHANGELOG 旧段、NOTES 旧节、CONTRACT §24 历史章节）与 DSH 版本
   （peer 范围 `0.3.x`、`0.3.0-alpha.1` 审计叙述）。
+
+## 185. g-106：保留段通知文案本地化（替换 / 撤销 / 退休按宿主语言注入）（2026-12-13，基线 `6900121`，隔离工作树 `g-106-att-01`）
+
+### 一、现象与根因
+
+DSH 0.3.0 起系统提示词按来源增量准入（`@deepseek-ai/dsh-system-prompt` 的
+`sectionAdmissions`）：已接纳段文本变化追加「替换通知」、文本变空追加「撤销通知」、
+注册销毁且无可见注册追加「退休通知」。宿主默认文案是英文并点名段名
+（`The following replaces the earlier instructions from <name>.` /
+`The earlier instructions from <name> no longer apply.`）。本插件此前只注册
+`{name, order, text, interpolate}`，于是中文用户改「我的 Prompt」、清空或卸载插件时，
+会话里会混进英文系统指令。这不是注入 bug，是**没有提供 `replacement` / `retirement`**。
+
+### 二、宿主侧语言来源（先调研、后落定；结论均按 0.3.0-rc.1 源码实测）
+
+| 候选来源 | 结论 | 依据 |
+| --- | --- | --- |
+| `ctx.get('locale')` 服务 | **宿主侧不存在** | `locale` 只在浏览器上下文 `provide`（`@deepseek-ai/dsh-client-locale/lib/client.js`）；宿主 `lib/index.js` 只注册 settings 命名空间 |
+| 服务注册表里的 locale 服务 | 不存在 | 全量 grep `provide('locale'` 只命中 client bundle；宿主包无此服务 |
+| profile 的 locale 偏好 | **可用，选它** | 同上包宿主半 `lib/index.js`：`LOCALE_SETTINGS_NAMESPACE='locale'`、`LOCALE_PREFERENCE_FIELD='preference'`；浏览器经 `settings.update()` 写入；profile 里为 `- id: locale / config: { preference: zh }` |
+| 客户端已解析语言（`navigator.languages`） | **到不了宿主** | 只喂浏览器 `LocaleRuntime`；宿主无该值的任何通道 |
+| 客户端 locale 词典（`locale.register`） | 宿主不可见 | 那是浏览器命名空间；宿主无对应注册面 |
+
+**落定方案**：`ctx.get('settings').describe()` 里 `ns === 'locale'` 那一行的
+`value.preference`。这是宿主唯一可观察到、非猜测的语言事实；读取方式是同步的，且与本
+profile 里其它插件读自己的 settings 行完全一致。**不缓存**（每次取文案都重读）：这样
+用户在会话中途切语言后，稍后发生的退休通知也是新语言；代价是每轮装配 1–2 次
+`describe()`（同步、无 IO），相对模型步进可忽略。
+
+**回退规则（显式）**：`preference` 缺失 / 非字符串 / 不是 BCP 47 形状 / 未知语言
+（含 ja/es/fr/de/ru/pt 六种「宿主有界面语言、本插件没有宿主词典」的情况）/ settings
+服务缺失 / `describe()` 抛错 → 一律 **`en`**。理由：`en` 是宿主自己的默认文案、也是浏览器
+locale 运行时的最后兜底（`FALLBACK_LOCALE`），英文用户因此与「没有本插件」逐字节等效；
+回退 `zh` 会把中文塞给德语/俄语用户，正是本轮要消除的错配。`en` 与 zh 之外**不补译文**，
+避免以机器翻译冒充本地化。全链路 fail-open：取文案的任何失败都不抛、不影响装配。
+
+### 三、修法（两条路径，一个真源）
+
+- **文案真源**：`locale/host/{zh,en}.json`，三键 `replacement` / `retraction` /
+  `retirement`，`{name}` 占位。`en` 三句与宿主默认**逐字节相同**（英文用户零变化，
+  单测把宿主默认原文重打一遍来钉）。宿主半是 Node，直接
+  `import … with { type: 'json' }` 读文件 —— 与 §22.2「JSON 不进浏览器 bundle」不冲突：
+  这条只约束浏览器；宿主词典不进 `locale-pack` 生成链、不注册 `ctx.locale`、不改变
+  八语言键对齐门禁。宿主插件页元数据扫描只看 `locale/` 一层 `*.json`，子目录 `host/` 被跳过。
+- **路径 1：注册定义 `customSection(hostNotices)`**。`replacement` / `retirement` 是
+  **getter**，宿主读时才解析语言。注册时 `replacement` 放**撤销**文案：无覆盖时本段文本
+  永远为空（注册文本空 + `interpolate:false`），这类装配唯一可能需要的通知就是撤销，
+  而「删除覆盖（面板的恢复默认）」恰好产生它；`retirement` 放退休文案，因而卸载/热重载
+  发生在切语言之后时，退休通知按**销毁被准入那一刻**的语言。
+- **路径 2：`system-prompt/assemble` 瀑布 `attachSectionNotice`**。宿主的单字段限制是
+  关键事实：提供 `replacement` 后，`admission.ts` 的 `text.length === 0 ? 撤销 : 替换`
+  分支**只在该字段缺省时**才走 —— 一个字段无法同时表达两种语义。因此由瀑布按
+  **覆盖后的最终文本**选择：`trim()` 后为空 → 撤销文案，否则 → 替换文案；只改保留段的
+  `replacement`，且**值相同就原样返回**。于是 §5.3「无覆盖 → 同一对象按身份返回」仍然成立
+  （注册定义的撤销文案已就位，未触动的装配无需改动）。
+- **被否方案**：① 让注册 `replacement` 恒返回替换文案 —— 删除覆盖时会输出「以下内容将替换…」
+  却没有下文；② 瀑布无差别复制对象 —— 破坏 §5.3 身份契约与 route 既有断言；
+  ③ 在 `index.js`/`core/*.js` 内联中英句子 —— 直接违反「文案真源进词典」；
+  ④ 读会话日志判断 committed 文本以决定文案 —— 给装配路径引入 IO，且 §5.5 明确禁止；
+  ⑤ 只做注册路径、不做瀑布 —— 清空分支无法拿到撤销文案。
+
+### 四、实测：0.3.0-rc.1 的 committed 语义（与 g-107 目标描述的一处出入）
+
+用真实 `@deepseek-ai/dsh-system-prompt@0.3.0-rc.1` + 真实 Cordis 跑探针，结论：
+
+- 空体撤销（`hide` / 文本置空）后，宿主写入的 `source.sections` 记录是 **`active`**，
+  `contentIndex` 指向一个**空文本块**；committed 投影因此**保留段名**、文本为 `''`
+  （`committedTextOf(...) === ''`，指令确实撤销），而不是把该段从 `sections` 里移除。
+  宿主 README 原文：`An active entry requires contentIndex pointing to its canonical text
+  block, even when that text is empty; a retired entry omits it.`
+- **只有退休**（注册销毁）才写 `state: 'retired'`，此时 committed 视图才真不含该段。
+- g-107 目标描述里「清空后 committed 视图 sections 不再含保留段」把撤销与退休混为一谈；
+  本目标按实测断言（integration 里显式记录两种分支），g-107 真机回归应以本节为准。
+
+### 五、测试与文档同步
+
+- 新增 `test/host-locale.test.mjs`（8 例）：词典三键/中英覆盖/en 与宿主默认逐字节相等/
+  六语言缺词典、语言归一（`zh-CN`→`zh`）、settings 读取与全部失败形态、文案替换、
+  `customSection` 的 getter 随语言切换、`attachSectionNotice` 四分支（替换/撤销/退休/
+  回退）与身份保持、退役语言取销毁时刻。
+- `test/integration.test.mjs` 新增 4 例（真实宿主 + 真实 admission）：zh 替换通知、en 替换
+  通知（与词典键一致）、清空撤销通知、销毁退休通知（切语言后按新语言）+ 无
+  settings/未知语言回退 en；断言读的是宿主 `systemUpdates()` 产出的 `system/message`
+  内容块与 `source.sections` 记录，不是自写复刻。为此给测试侧 `systemPrompt` 桩补上
+  0.3.0 会把注册定义的 `replacement` 复制进装配段这一事实（真实服务行为）。
+- 既有测试：`boot`/`host` 的注册断言按新契约补上两条通知（值取自词典，不内联句子）；
+  `route` 的 build-stamp 副本补拷 `locale/`；`client-source`/`prepare` 的临时包补上
+  `core/host-locale.js` 依赖的 `locale/host`（prepare 的最小 fixture 只拷这两份，保持
+  `LOCALE-SYNC-N/A` 路径）。**没有删除或削弱任何既有断言**；`docs/check-refs.mjs` 与
+  `docs/refactor-plan.md` 的行号坐标随测试文件行数变化同步更新（`index.js:999-5344`
+  改为真实 mount 结束行，顺带修掉一条原本靠同行 `}` 偶然通过的旧坐标）。
+- 文档：CONTRACT §15.1 补一条指向 §15.11、§15.11 为完整契约、§22.7 为宿主词典命名空间；
+  包 README 的「界面文案跟随 8 种语言」补一句 0.3.0 通知；CHANGELOG 新增 `[Unreleased]`。
+
+### 六、验证
+
+- `node --test test/*.test.mjs`：**1173 pass / 0 fail**（基线 1161；新增 8 单测 + 4 真机用例）。
+- `node scripts/verify.mjs`：6 步 / 0 失败（check-refs / client-build --check /
+  locale-pack --check / prepare / check-compat / 全量测试）。
+- 负向对照（实测，均已回滚）：把 `attachSectionNotice` 的选择反过来（空体用替换文案）→ 1 个单测 +
+  3 个真机用例红；把 `createHostNoticeSource` 的语言解析写死成 `en`（getter 因此恒定）→ 切语言 /
+  退休三个断言红。
+- 未验证项：真机隔离 profile 的端到端（设置页写入 → 会话通知）留给 g-107；本目标只做到
+  真实宿主 admission 内核级验证。
