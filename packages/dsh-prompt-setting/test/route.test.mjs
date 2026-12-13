@@ -3971,6 +3971,30 @@ test('snapshot 0.2.3: a retired source leaves the committed set and keeps its no
   assert.deepEqual(payload.committed.messages[1].sections[0].notices, ['The earlier instructions no longer apply.']);
 });
 
+test('snapshot 0.2.3 g-108: an active-but-blank section projects as revoked, and the request still answers 200', async () => {
+  const sessions = sessionsWith([
+    {
+      seq: 3,
+      event: committedEvent(
+        3,
+        [{ name: CUSTOM_SECTION_NAME, state: 'active', order: 1000000, contentIndex: 0 }],
+        ['\u3000 \n'],
+      ),
+    },
+  ]);
+  const { route } = mount({ agents: [{ id: 's1' }], sessions });
+  const res = await call(route, { url: `${SNAPSHOT_PATH}?session=s1` });
+  assert.equal(res.statusCode, 200, 'a revoked projection is a normal view, never a 500');
+  const payload = json(res);
+  assert.deepEqual(payload.committed.sections, [
+    { name: CUSTOM_SECTION_NAME, order: 1000000, text: '', state: 'revoked' },
+  ]);
+  // The per-message record carries the same third state; only retirement removes
+  // a name, so the revoked one is still there under its own name.
+  assert.equal(payload.committed.messages[0].sections[0].state, 'revoked');
+  assert.equal(payload.committed.messages[0].sections[0].text, '');
+});
+
 test('snapshot 0.2.3: more than one effective complete section is an independent error state', async () => {
   const { ctx, route } = mount({ agents: [{ id: 's1' }] });
   ctx.on('system-prompt/assemble', (assembly, context, next) => next().then((downstream) => ({

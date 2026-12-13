@@ -238,7 +238,7 @@
           key: `${prefix}${position}:${typeof row.name === 'string' ? row.name : ''}`,
           name: typeof row.name === 'string' ? row.name : '',
           order: Number.isFinite(row.order) ? row.order : null,
-          state: row.state === 'retired' ? 'retired' : 'active',
+          state: row.state === 'retired' ? 'retired' : row.state === 'revoked' ? 'revoked' : 'active',
           chars: text.length,
           text,
         };
@@ -290,7 +290,7 @@
             return {
               key: `${at}:${typeof entry.name === 'string' ? entry.name : ''}`,
               name: typeof entry.name === 'string' ? entry.name : '',
-              state: entry.state === 'retired' ? 'retired' : 'active',
+              state: entry.state === 'retired' ? 'retired' : entry.state === 'revoked' ? 'revoked' : 'active',
               order: Number.isFinite(entry.order) ? entry.order : null,
               contentIndex: Number.isInteger(entry.contentIndex) ? entry.contentIndex : null,
               chars: text.length,
@@ -872,7 +872,7 @@
             key: row.key,
             'data-committed-section': row.name,
             'data-committed-order': row.order === null ? '' : String(row.order),
-            'data-committed-chars': String(row.chars),
+            'data-committed-chars': String(row.chars), 'data-committed-state': row.state,
             style: PROMPT_INSPECTOR_STYLE.row,
           },
           h(
@@ -880,10 +880,10 @@
             { style: PROMPT_INSPECTOR_STYLE.rowTop },
             h('span', { style: { fontWeight: 600, color: token.labelPrimary, wordBreak: 'break-word' } }, row.name),
             h('span', { style: { flex: 'none', color: token.labelTertiary } },
-              `${row.order === null ? '' : `${t('inspOrder').replace('{order}', String(row.order))} · `}`
+              `${row.state === 'revoked' ? `${t('inspSectionRevoked')} · ` : ''}${row.order === null ? '' : `${t('inspOrder').replace('{order}', String(row.order))} · `}`
                 + fmt(t('colChars'), { n: String(row.chars) })),
           ),
-          h('pre', { style: PROMPT_INSPECTOR_STYLE.pre }, row.text === '' ? t('stNone') : row.text),
+          row.state === 'revoked' ? null : h('pre', { style: PROMPT_INSPECTOR_STYLE.pre }, row.text === '' ? t('stNone') : row.text),
         );
       const contextRow = (row) =>
         h(
@@ -916,7 +916,7 @@
             style: { display: 'flex', flexDirection: 'column', gap: 2 },
           },
           h('span', { style: { fontSize: 11, color: token.labelPrimary, wordBreak: 'break-word' } },
-            `${section.name}${section.state === 'retired' ? ` · ${t('inspSectionRetired')}` : ''}`
+            `${section.name}${section.state === 'retired' ? ` · ${t('inspSectionRetired')}` : section.state === 'revoked' ? ` · ${t('inspSectionRevoked')}` : ''}`
               + `${section.order === null ? '' : ` · ${t('inspOrder').replace('{order}', String(section.order))}`}`),
           section.state === 'retired' || section.text === ''
             ? null

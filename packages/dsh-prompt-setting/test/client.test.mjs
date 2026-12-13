@@ -19552,6 +19552,9 @@ test('client: committed and context rows are projected without filtering (g-100)
     ['harness:identity', -1000, 'identity base'.length],
     ['project:alpha', 1000, 'alpha overridden'.length],
   ]);
+  // Backward compatibility (g-108): a pre-`state` payload (no `state` field)
+  // keeps reading as active — the new value is additive only.
+  assert.deepEqual(committed.map((row) => row.state), ['active', 'active']);
   const contexts = inspector.contextRows(payload);
   assert.deepEqual(contexts.map((row) => [row.name, row.order, row.text]), [
     ['runtime:model', 10, 'deepseek-flash'],
@@ -19563,6 +19566,55 @@ test('client: committed and context rows are projected without filtering (g-100)
   assert.equal(inspector.contextRows({ contexts: null }).length, 0);
   const partial = inspector.committedRows({ committed: { sections: [null, { name: 'x' }] } });
   assert.deepEqual(partial.map((row) => [row.name, row.order, row.chars]), [['', null, 0], ['x', null, 0]]);
+});
+
+test('client: a revoked committed section renders as destroyed, never as an empty body (g-108)', async () => {
+  const page = makePage({ primitives: 'throw', responses: defaultResponses() });
+  const inspector = page.loaded.module.__internals.promptInspector;
+  const payload = snapshotFixture({
+    committed: {
+      available: true,
+      reason: null,
+      sections: [
+        { name: 'harness:identity', order: -1000, text: 'identity base', state: 'active' },
+        { name: 'project:alpha', order: 1000, text: '', state: 'revoked' },
+      ],
+      complete: false,
+      needsRebuild: false,
+      messages: [{
+        seq: 8,
+        turn: 2,
+        step: 1,
+        surfaceOp: 'append',
+        reset: false,
+        complete: false,
+        sections: [
+          { name: 'project:alpha', state: 'revoked', order: 1000, contentIndex: 0, noticeIndex: [], text: '', notices: [] },
+        ],
+        text: '',
+      }],
+    },
+  });
+  const rows = inspector.committedRows(payload);
+  assert.deepEqual(rows.map((row) => [row.name, row.state, row.chars]), [
+    ['harness:identity', 'active', 'identity base'.length],
+    ['project:alpha', 'revoked', 0],
+  ]);
+  assert.equal(inspector.messageRows(payload)[0].sections[0].state, 'revoked');
+  // Render through the real read path so the panel's committed branch is exercised.
+  page.router.set(PATHS.snapshot, { payload });
+  inspector.open({ sessionId: 's1' });
+  const panelEntry = makeInspectorPanel(page);
+  await panelEntry.flush();
+  const tree = clickInspectorTab(panelEntry, 'committed');
+  const block = collect(tree, (node) => node.props && node.props['data-inspector-block'] === 'committed')[0];
+  const revokedRow = collect(block, (node) => node.props && node.props['data-committed-state'] === 'revoked')[0];
+  assert.notEqual(revokedRow, undefined, 'the destroyed section keeps its named row');
+  assert.equal(revokedRow.props['data-committed-section'], 'project:alpha');
+  assert.match(strings(revokedRow).join(' '), new RegExp(page.zh.inspSectionRevoked), 'the locale label says 已销毁');
+  assert.equal(collect(revokedRow, (node) => node.type === 'pre').length, 0, 'no empty text body is drawn');
+  const activeRow = collect(block, (node) => node.props && node.props['data-committed-state'] === 'active')[0];
+  assert.equal(collect(activeRow, (node) => node.type === 'pre').length, 1, 'an active row still shows its text');
 });
 
 test('client: the cumulative system/message view keeps every source, text and notice (g-100)', () => {

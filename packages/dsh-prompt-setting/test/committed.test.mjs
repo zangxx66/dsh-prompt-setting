@@ -67,7 +67,7 @@ test('committed: an empty fold has no sections and no pending rebuild', () => {
 
 test('committed: the first admission records the section and its message', () => {
   const folded = foldSystemMessages([messageEvent({ texts: ['MINE'], sections: [active(NAME)] })]);
-  assert.deepEqual(folded.sections, [{ name: NAME, order: 1000000, text: 'MINE' }]);
+  assert.deepEqual(folded.sections, [{ name: NAME, order: 1000000, text: 'MINE', state: 'active' }]);
   assert.equal(committedTextOf(folded, NAME), 'MINE');
   assert.equal(folded.messages.length, 1);
   assert.equal(folded.messages[0].sections[0].state, 'active');
@@ -108,6 +108,60 @@ test('committed: a retirement removes the section and records its notice', () =>
   assert.deepEqual(retired.notices, ['The earlier instructions no longer apply.']);
 });
 
+test('committed: a blank admitted text is revoked, not an active empty body (g-108)', () => {
+  // The Host admits `text.trim()` and keeps the record with an empty text block;
+  // the fold must present that as a third state, never as `active` + empty body.
+  // `String.prototype.trim()` is the Host's own rule, so a full-width space
+  // (`\u3000`) is emptiness exactly as it is there.
+  assert.equal('\u3000'.trim(), '', 'the fixture is testing the same trim the Host applies');
+  const blanks = ['', ' ', '\t', '\r\n', ' \t\r\n ', '\u3000', '\u3000 \n'];
+  for (const blank of blanks) {
+    const folded = foldSystemMessages([messageEvent({ texts: [blank], sections: [active(NAME)] })]);
+    assert.deepEqual(
+      folded.sections,
+      [{ name: NAME, order: 1000000, text: '', state: 'revoked' }],
+      `blank=${JSON.stringify(blank)}`,
+    );
+    assert.equal(
+      committedTextOf(folded, NAME),
+      '',
+      'the delivery comparison still sees an empty committed text (no verdict change)',
+    );
+    assert.equal(folded.messages[0].sections[0].state, 'revoked', `record state for ${JSON.stringify(blank)}`);
+    assert.equal(folded.messages[0].sections[0].text, '');
+  }
+});
+
+test('committed: any visible character keeps a section active (g-108 negative control)', () => {
+  for (const text of ['x', ' x ', '\u3000x\u3000', '0', '.']) {
+    const folded = foldSystemMessages([messageEvent({ texts: [text], sections: [active(NAME)] })]);
+    assert.deepEqual(
+      folded.sections,
+      [{ name: NAME, order: 1000000, text, state: 'active' }],
+      `visible=${JSON.stringify(text)}`,
+    );
+    assert.equal(folded.messages[0].sections[0].state, 'active');
+  }
+});
+
+test('committed: revoked and retired stay different states (g-108)', () => {
+  const folded = foldSystemMessages([
+    messageEvent({ seq: 1, texts: ['MINE', 'OTHER'], sections: [active(NAME), active(OTHER, 0, 1)] }),
+    messageEvent({ seq: 2, texts: ['   '], sections: [active(NAME)] }),
+    messageEvent({
+      seq: 3,
+      texts: [undefined, 'The earlier instructions no longer apply.'],
+      sections: [{ name: OTHER, state: 'retired', noticeIndex: [1] }],
+    }),
+  ]);
+  // Clearing keeps the name and marks it destroyed; retirement removes the name.
+  assert.deepEqual(folded.sections, [{ name: NAME, order: 1000000, text: '', state: 'revoked' }]);
+  assert.equal(folded.messages[1].sections[0].state, 'revoked');
+  assert.equal(folded.messages[2].sections[0].state, 'retired');
+  assert.equal(folded.messages[2].sections[0].text, null, 'a retired record carries no text');
+  assert.equal(committedTextOf(folded, OTHER), null);
+});
+
 test('committed: a reset drops the previous set, and a rebuild ends with complete', () => {
   const folded = foldSystemMessages([
     messageEvent({ seq: 1, texts: ['IDENTITY', 'MINE'], sections: [active(OTHER, 0, 0), active(NAME, 1000000, 1)] }),
@@ -119,7 +173,7 @@ test('committed: a reset drops the previous set, and a rebuild ends with complet
       sections: [active(NAME, 1000000)],
     }),
   ]);
-  assert.deepEqual(folded.sections, [{ name: NAME, order: 1000000, text: 'COMPLETE' }]);
+  assert.deepEqual(folded.sections, [{ name: NAME, order: 1000000, text: 'COMPLETE', state: 'active' }]);
   assert.equal(folded.complete, true);
   assert.equal(folded.needsRebuild, false);
   assert.equal(folded.messages[1].reset, true);
@@ -197,7 +251,7 @@ test('committed: an empty non-reset delta leaves the committed state unchanged',
   const first = messageEvent({ seq: 1, complete: true, texts: ['MINE'], sections: [active(NAME)] });
   const empty = messageEvent({ seq: 2, texts: [], sections: [] });
   const folded = foldSystemMessages([first, empty]);
-  assert.deepEqual(folded.sections, [{ name: NAME, order: 1000000, text: 'MINE' }]);
+  assert.deepEqual(folded.sections, [{ name: NAME, order: 1000000, text: 'MINE', state: 'active' }]);
   assert.equal(folded.complete, true, 'complete is a state, not a property of the empty delta');
   assert.equal(folded.needsRebuild, false);
   assert.equal(folded.messages.length, 2, 'the empty event still appears in the panel history');

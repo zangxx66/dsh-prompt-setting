@@ -1668,6 +1668,11 @@ test('integration g-106: clearing the section → the REAL admission emits the C
   ]);
   assert.equal(committedTextOf(folded, CUSTOM_SECTION_NAME), '');
   assert.equal(folded.sections.some((section) => section.name === CUSTOM_SECTION_NAME), true);
+  assert.equal(
+    folded.sections.find((section) => section.name === CUSTOM_SECTION_NAME).state,
+    'revoked',
+    'g-108: the real admitted empty body projects as revoked, not as an active empty body',
+  );
 });
 
 test('integration g-106: disposing the registration → the retirement notice in the CURRENT language', suite, async () => {

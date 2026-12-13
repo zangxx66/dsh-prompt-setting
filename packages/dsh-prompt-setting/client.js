@@ -1635,6 +1635,7 @@ window.__ModuleLoader__.load({
       inspMessageMeta: '#{seq} · turn {turn} · step {step} · {op}',
       inspMessageSections: '{n} 条来源',
       inspSectionRetired: '已退役',
+      inspSectionRevoked: '已销毁',
       inspNotice: '通知',
       inspNoMessages: '还没有 system/message',
       inspOrder: 'order {order}',
@@ -14988,7 +14989,7 @@ window.__ModuleLoader__.load({
           key: `${prefix}${position}:${typeof row.name === 'string' ? row.name : ''}`,
           name: typeof row.name === 'string' ? row.name : '',
           order: Number.isFinite(row.order) ? row.order : null,
-          state: row.state === 'retired' ? 'retired' : 'active',
+          state: row.state === 'retired' ? 'retired' : row.state === 'revoked' ? 'revoked' : 'active',
           chars: text.length,
           text,
         };
@@ -15040,7 +15041,7 @@ window.__ModuleLoader__.load({
             return {
               key: `${at}:${typeof entry.name === 'string' ? entry.name : ''}`,
               name: typeof entry.name === 'string' ? entry.name : '',
-              state: entry.state === 'retired' ? 'retired' : 'active',
+              state: entry.state === 'retired' ? 'retired' : entry.state === 'revoked' ? 'revoked' : 'active',
               order: Number.isFinite(entry.order) ? entry.order : null,
               contentIndex: Number.isInteger(entry.contentIndex) ? entry.contentIndex : null,
               chars: text.length,
@@ -15622,7 +15623,7 @@ window.__ModuleLoader__.load({
             key: row.key,
             'data-committed-section': row.name,
             'data-committed-order': row.order === null ? '' : String(row.order),
-            'data-committed-chars': String(row.chars),
+            'data-committed-chars': String(row.chars), 'data-committed-state': row.state,
             style: PROMPT_INSPECTOR_STYLE.row,
           },
           h(
@@ -15630,10 +15631,10 @@ window.__ModuleLoader__.load({
             { style: PROMPT_INSPECTOR_STYLE.rowTop },
             h('span', { style: { fontWeight: 600, color: token.labelPrimary, wordBreak: 'break-word' } }, row.name),
             h('span', { style: { flex: 'none', color: token.labelTertiary } },
-              `${row.order === null ? '' : `${t('inspOrder').replace('{order}', String(row.order))} · `}`
+              `${row.state === 'revoked' ? `${t('inspSectionRevoked')} · ` : ''}${row.order === null ? '' : `${t('inspOrder').replace('{order}', String(row.order))} · `}`
                 + fmt(t('colChars'), { n: String(row.chars) })),
           ),
-          h('pre', { style: PROMPT_INSPECTOR_STYLE.pre }, row.text === '' ? t('stNone') : row.text),
+          row.state === 'revoked' ? null : h('pre', { style: PROMPT_INSPECTOR_STYLE.pre }, row.text === '' ? t('stNone') : row.text),
         );
       const contextRow = (row) =>
         h(
@@ -15666,7 +15667,7 @@ window.__ModuleLoader__.load({
             style: { display: 'flex', flexDirection: 'column', gap: 2 },
           },
           h('span', { style: { fontSize: 11, color: token.labelPrimary, wordBreak: 'break-word' } },
-            `${section.name}${section.state === 'retired' ? ` · ${t('inspSectionRetired')}` : ''}`
+            `${section.name}${section.state === 'retired' ? ` · ${t('inspSectionRetired')}` : section.state === 'revoked' ? ` · ${t('inspSectionRevoked')}` : ''}`
               + `${section.order === null ? '' : ` · ${t('inspOrder').replace('{order}', String(section.order))}`}`),
           section.state === 'retired' || section.text === ''
             ? null
@@ -16569,6 +16570,7 @@ window.__ModuleLoader__.load({
       inspMessageMeta: '#{seq} · turn {turn} · step {step} · {op}',
       inspMessageSections: '{n} sources',
       inspSectionRetired: 'retired',
+      inspSectionRevoked: 'destroyed',
       inspNotice: 'notice',
       inspNoMessages: 'No system/message yet',
       inspOrder: 'order {order}',
@@ -17196,6 +17198,7 @@ window.__ModuleLoader__.load({
       inspMessageMeta: '#{seq} · turn {turn} · step {step} · {op}',
       inspMessageSections: '{n} 件のソース',
       inspSectionRetired: '退役済み',
+      inspSectionRevoked: '破棄済み',
       inspNotice: 'お知らせ',
       inspNoMessages: 'system/message はまだありません',
       inspOrder: 'order {order}',
@@ -17823,6 +17826,7 @@ window.__ModuleLoader__.load({
       inspMessageMeta: '#{seq} · turn {turn} · step {step} · {op}',
       inspMessageSections: '{n} fuentes',
       inspSectionRetired: 'retirado',
+      inspSectionRevoked: 'destruido',
       inspNotice: 'aviso',
       inspNoMessages: 'Aún no hay system/message',
       inspOrder: 'order {order}',
@@ -18450,6 +18454,7 @@ window.__ModuleLoader__.load({
       inspMessageMeta: '#{seq} · turn {turn} · step {step} · {op}',
       inspMessageSections: '{n} sources',
       inspSectionRetired: 'retiré',
+      inspSectionRevoked: 'détruit',
       inspNotice: 'avis',
       inspNoMessages: 'Aucun system/message pour l’instant',
       inspOrder: 'order {order}',
@@ -19077,6 +19082,7 @@ window.__ModuleLoader__.load({
       inspMessageMeta: '#{seq} · turn {turn} · step {step} · {op}',
       inspMessageSections: '{n} Quellen',
       inspSectionRetired: 'zurückgezogen',
+      inspSectionRevoked: 'zerstört',
       inspNotice: 'Hinweis',
       inspNoMessages: 'Noch keine system/message',
       inspOrder: 'order {order}',
@@ -19704,6 +19710,7 @@ window.__ModuleLoader__.load({
       inspMessageMeta: '#{seq} · turn {turn} · step {step} · {op}',
       inspMessageSections: 'источников: {n}',
       inspSectionRetired: 'отозвано',
+      inspSectionRevoked: 'уничтожено',
       inspNotice: 'уведомление',
       inspNoMessages: 'Пока нет system/message',
       inspOrder: 'order {order}',
@@ -20331,6 +20338,7 @@ window.__ModuleLoader__.load({
       inspMessageMeta: '#{seq} · turn {turn} · step {step} · {op}',
       inspMessageSections: '{n} fontes',
       inspSectionRetired: 'retirado',
+      inspSectionRevoked: 'destruído',
       inspNotice: 'aviso',
       inspNoMessages: 'Ainda não há system/message',
       inspOrder: 'order {order}',

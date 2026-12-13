@@ -704,7 +704,7 @@ is inactive and the verdict describes the global assembly.
   "committed": {
     "available": true,
     "reason": null,
-    "sections": [ { "name": "harness:identity", "order": -1000, "text": "…" } ],
+    "sections": [ { "name": "harness:identity", "order": -1000, "text": "…", "state": "active" } ],
     "complete": false,
     "needsRebuild": false,
     "messages": [ { "seq": 7, "turn": 1, "step": 1, "surfaceOp": "append", "reset": false, "complete": false,
@@ -791,16 +791,30 @@ exists the fold sees an empty set instead of guessing. DSH 0.2.3-alpha.3 marks t
 synchronous `Session.eventAt` / `snapshotEvents` / `ownEvents` readers deprecated
 (g-103).
 
-- `sections[]` — the active committed instructions (`{name, order, text}`), sorted
-  by `order` for display. A `retired` record removes the name; `source.reset`
-  clears the set first; an empty non-reset delta leaves the state unchanged; a
-  message without `source.sections` (legacy whole prompt) drops the set and sets
-  `needsRebuild: true`;
+A section record is admitted with the Host's own `text.trim()`. When that trimmed
+text is empty the Host still writes a non-retired record whose content block is
+`''` and whose name is kept; the fold reports it as `state: "revoked"` — a third
+state beside `active` / `retired` — instead of an active body with no text, so
+「清空=撤销」stays readable and is never confused with `retired`「注册销毁」
+(g-108). The blank test is exactly the Host's `String.prototype.trim()`: `""`,
+spaces, tabs, CR/LF, mixed whitespace and full-width spaces (`\u3000`) are all
+emptiness, while any visible character keeps the section `active`. `text` stays
+`""` for a revoked entry, so the delivery comparison (`committedTextOf`) still
+sees an empty committed text and no verdict changes. `retired` is untouched: it
+removes the name from `sections[]` entirely.
+
+- `sections[]` — `{name, order, text, state}`, sorted by `order` for display;
+  `state` is `"active"` or `"revoked"`. A `retired` record removes the name
+  from `sections[]` entirely.
+  `source.reset` clears the set first; an empty non-reset delta leaves the state
+  unchanged; a message without `source.sections` (legacy whole prompt) drops the
+  set and sets `needsRebuild: true`;
 - `complete` — the last message's `source.complete`;
 - `messages[]` — one entry per system message, newest last: `seq`, `turn`, `step`,
   `surfaceOp` (`append` \| `replace` \| `null`), `reset`, `complete`, its
-  `sections[]` records (with `contentIndex`, `noticeIndex`, the instruction text
-  and the notice texts) and the concatenated `text`;
+  `sections[]` records (with `state` `"active"` \| `"revoked"` \| `"retired"`,
+  `contentIndex`, `noticeIndex`, the instruction text and the notice texts) and
+  the concatenated `text`;
 - `available` / `reason` / `code` — `false` when the profile exposes no
   `sessions` service or the session is not in the store; the view never guesses.
   `code` is the machine-readable half of `reason` and is **appended after
@@ -8374,12 +8388,13 @@ session selected), `no-service` (the profile exposes no `sessions` service),
 
 ## 22. The locale dictionaries (g-066, Revision 49)
 
-Every user-visible string this plugin renders — **623** keys per language in
+Every user-visible string this plugin renders — **624** keys per language in
 0.3.0 (g-102 added `inspTabsLabel`, the inspector tablist's own label; Revision 59 added the 7 latest-round/historical-session keys, **the B1
 rework added 3 terminal delivery-state keys** — `assemblyDeliveryNotApplicable`,
 `assemblyDeliveryUnknown`, `barSummaryUnknown` — **and the resume rework added 2
 more** — `assemblyHistoryUnavailable`, `barHistoryUnavailable`; Revision 58 added
-13 inspector/committed/delivery-basis keys; 597 since g-084) — used to
+13 inspector/committed/delivery-basis keys; g-108 added `inspSectionRevoked`, the
+「已销毁」marker the committed view draws; 597 since g-084) — used to
 be hardcoded inside `client.js`: a 513-key `zh` object, a 513-key `en` object,
 and an `ERROR_TEXT` table of 51 `code → [zh, en]` rows that a loop expanded into
 `error.<code>` entries. The copy now lives in JSON files, and the inlined
@@ -8389,7 +8404,7 @@ Since **g-092** the same copy ships in the **eight interface languages the Host
 itself carries** (`@deepseek-ai/dsh-client-locale` 0.2.2: `zh`, `en`, `ja`, `es`,
 `fr`, `de`, `ru`, `pt`; the last six fall back to `en` in the Host). The six new
 dictionaries are real translations, key-for-key and line-count-for-line-count
-with `en`: only values differ, never keys, never the 627-line block shape. The
+with `en`: only values differ, never keys, never the 628-line block shape. The
 translation gate keeps `en` as the baseline: every `{placeholder}` set must match
 `en` verbatim, no non-`zh` file may carry CJK, and `ja` values must carry
 Japanese script (or be an untranslated technical skeleton).
@@ -8397,7 +8412,7 @@ Japanese script (or be an untranslated technical skeleton).
 ### 22.1 Source of truth
 
 - `locale/<language>.json` — eight files, one per Host language — are the
-  **only** human source. Each holds exactly 623 string values: the 572 main keys
+  **only** human source. Each holds exactly 624 string values: the 573 main keys
   plus 51 `error.<code>` keys. Keys are identical across all eight files, **in
   the same order** (the order is what the generated block follows, so a
   reordered file is a 546-line diff rather than a copy change).
@@ -8407,7 +8422,7 @@ Japanese script (or be an untranslated technical skeleton).
   From it the script derives (a) the JSON files it reads, (b) the generated
   segment groups — **one language per segment** since Revision 58: 610 keys × 2
   languages + two headers used to be 1220 lines, over the 1200-line segment
-  budget, so each dictionary now owns its slice (627 lines) — and (c) the boot
+  budget, so each dictionary now owns its slice (628 lines) — and (c) the boot
   segment's index (`19 + segments - 1`; slot 18 is the plugin's
   prompt-inspector slice, so 0.3.0's boot is `26-boot.js`). Adding a ninth
   language therefore means one entry in `LOCALES` + one JSON; a test pins that
@@ -8707,7 +8722,10 @@ history; the state is reported unknown until a message is observed.
   `probeCrossCheck: "survived" | "removed" | "not-probed"` — §2.4.
 - `contexts: { sections: [{name, order, text, required}] }` — §2.2b.
 - `committed: {available, reason, sections[], complete, needsRebuild, messages[]}`
-  — §2.2a; `messages[]` is what the panel's cumulative list renders.
+  — §2.2a; `messages[]` is what the panel's cumulative list renders. g-108 adds
+  `state: "active" | "revoked"` to each `sections[]` entry (additive: a payload
+  without the field keeps reading as active, and `retired` still removes the
+  name) and the panel draws a revoked row as「已销毁」without a text body.
 - `assembly-status` adds the same `committed` fold and changes `basis.delivery`
   to `"committed-sections"`, adds `postWaterfallResort: true` (§21.1).
 - The prompt-injection panel keeps its effective-section list byte-identically
@@ -8725,7 +8743,7 @@ history; the state is reported unknown until a message is observed.
 - `dsh.client.inject`: `@deepseek-ai/dsh-client-ui-primitives`,
   `@deepseek-ai/dsh-client-connection`, `@deepseek-ai/dsh-client-locale`,
   `@deepseek-ai/dsh-client-ui-settings`.
-- Locale layout: one dictionary per generated segment (623 keys each), segments
+- Locale layout: one dictionary per generated segment (624 keys each), segments
   `02-locale.js` + `19`–`25`; boot is `26-boot.js` (§22).
 
 ### 24.6 Real-machine verification recipe
