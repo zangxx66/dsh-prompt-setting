@@ -11976,3 +11976,88 @@ locale 运行时的最后兜底（`FALLBACK_LOCALE`），英文用户因此与�
   退休三个断言红。
 - 未验证项：真机隔离 profile 的端到端（设置页写入 → 会话通知）留给 g-107；本目标只做到
   真实宿主 admission 内核级验证。
+
+## 186. g-108：committed 视图把「清空=已销毁」折叠成第三态 `revoked`（2026-12-13，基线 `a99b4ce`，隔离工作树 `g-108-att-01`）
+
+### 一、事实：宿主把「清空」写成 active + 空文本块
+
+`@deepseek-ai/dsh-system-prompt@0.3.0-rc.1` 的 admission（`src/index.ts` 的
+`renderPrompt` / `systemUpdates`）对每个段做 `text.trim()`，trim 后为空的段**不会**
+变成 `retired`：宿主仍写一条 `state: 'active'`、`contentIndex` 指向空文本块的记录，
+committed 投影因此保留段名、文本为 `''`（README 原文：*An active entry requires
+contentIndex pointing to its canonical text block, even when that text is empty; a
+retired entry omits it.*）。插件 `core/committed.js` 原先照抄这个口径，于是快照的
+`committed.sections[]` 出现 `{name, order, text: ""}`——面板「已提交」tab 分不清
+「用户清空了它」与「它还有内容只是没渲染出来」，而 `retired`（注册销毁）才真正移除段名。
+
+### 二、口径：第三态 `revoked`，不是 `retired`
+
+按负责人 2026-12-13 的最终口径，空白文本一律视为「已销毁」：
+
+- **判定就是宿主的 trim**：`String.prototype.trim()`（与宿主同一个函数、同一个语义）——
+  空串 `''`、纯空格、tab、CR/LF、混合空白、全角空格 `\u3000` 全部判销毁；**含任一可见字符**
+  仍是 `active`。用 `trim()` 而不是自写字符表，是避免「宿主认为撤销、插件仍当 active」的
+  错位来源。
+- **`revoked` ≠ `retired`**：`revoked` = 段还注册着、名字保留、指令被清空（投影层呈现）；
+  `retired` = 注册销毁、段名从 `sections[]` 删除。两者混同会让面板把「清空」读成「卸载」。
+- **`text` 保持 `""`（不是 `null`）**：`committedTextOf()` 仍返回 `''`，`assembly-watch`
+  的交付判定（`digest('') === digest('')`、空段 `not-applicable` 分支）逐字不变。若置
+  `null`，`committedTextOf` 会答「没有该段」，把「已清空」误读成「未提交」。
+- **只改投影层**：宿主原始记录、段名、通知与触发时机都不动（`retired`、`source.reset`、
+  legacy whole-prompt 的既有分支逐字保留）。
+
+### 三、实现
+
+- `core/committed.js`：`describeSection()` 对非 retired 记录先读文本，`isBlankSectionText()`
+  用 `text.trim().length === 0` 分类；`state` 输出 `'retired' | 'revoked' | 'active'`，
+  `revoked` 的 `text` 归一为 `''`。`foldSystemMessages()` 写回 `sections` 时把 `state`
+  一起带上（`{name, order, text, state}`，新增字段、不删旧字段）；`retired` 仍 `delete`。
+  `messages[].sections[]` 同步带状态（`active|revoked|retired`）。
+- `src/18-prompt-inspector.js`：行数中性改造（该段恰好 1200 行预算）。`promptInspectorListRows`
+  与 `messageRows` 把未知状态收敛为 `active`（旧快照无 `state` 时向后兼容），并识别
+  `revoked`；「已提交」行新增 `data-committed-state`，销毁段在元信息里显示
+  `t("inspSectionRevoked")`、**不渲染空 `<pre>`**；累计消息行同样显示「已销毁」标注。
+- `locale/*.json`（8 语言）新增 `inspSectionRevoked`（zh 已销毁 / en destroyed /
+  ja 破棄済み / es destruido / fr détruit / de zerstört / ru уничтожено / pt destruído），
+  由 `locale-pack.mjs --write` 生成段并重建 `client.js`；无内联文案。
+- 快照 API 向后兼容：`state` 是新增字段、`revoked` 是新增值；既有只读 `state:
+  active|retired` 的消费方（本插件的 `committedTextOf`、面板旧路径）不受影响，快照请求
+  不因新状态报 500（route 用例显式断言 200 与 `state: "revoked"`）。
+
+### 四、被否方案
+
+- **只在面板加标注、不动投影层**：快照 API 仍输出 active+空体，任何 API 消费者都要各自
+  重建口径；目标要求「投影层可读」。
+- **复用 `retired`**：会让「清空」在面板上等同于「注册销毁」，且 `sections[]` 会删名，
+  违背「不删除段名」。
+- **`text: null`**：交付判定会把已清空读成不可见（`committedTextOf` 返回 null）。
+- **在 `client.js` 手写中英文句子**：违反文案真源进词典；已用 `inspSectionRevoked` 走生成链。
+
+### 五、测试与文档
+
+- `test/committed.test.mjs`：新增 3 例——空串 / 空格 / tab / CRLF / 混合 / 全角 `\u3000`
+  全部 `revoked` 且 `committedTextOf === ''`；可见字符（`x`、`\u3000x\u3000`、`0`、`.`）
+  保持 `active`（不误标的负向对照）；`revoked` 与 `retired` 同场时前者留名、后者删名。
+  既有断言补 `state: 'active'`，未削弱。
+- `test/client.test.mjs`：投影 + 面板两路——旧快照（无 `state`）仍读作 active；销毁段行带
+  `data-committed-state="revoked"`、含 locale 文案、无空 `<pre>`；active 行仍有文本。
+- `test/route.test.mjs`：全角空格 + 换行的 active 记录 → `200` + `sections[]` 的
+  `state: "revoked"`；`messages[].sections[0]` 同状态。
+- `test/integration.test.mjs`：真实宿主 `hide` → 真实 admission 的空文本块 → fold 出
+  `state: "revoked"`（此前只断言「名字还在、文本为 ''」）。
+- `test/locale.test.mjs`：键数 573 主 / 624 总、+80 键用例 704；`test/client-source.test.mjs`
+  的 `SEGMENTS` 表按 8 个 locale 段各 +1 行重算；`docs/refactor-plan.md` §1.1/§1.2/§1.3/§5.1、
+  `docs/architecture-map.md` 的 27 段表与入口函数行号、`docs/check-refs.mjs` 的 REFS 同步平移。
+- 文档：`CONTRACT.md` §2.2a 写清第三态、trim 口径与 `retired` 区分；§22/§24.4/§24.5 的
+  键数与段行数同步为 624 / 628。
+
+### 六、验证
+
+- `node --test test/*.test.mjs`：**1178 pass / 0 fail**（g-106 基线 1173，本轮新增 5 例：
+  committed 3 + client 1 + route 1；integration 的既有用例补一条 state 断言）。
+- `node scripts/verify.mjs`：**6 步 / 0 失败**（check-refs / client-build --check /
+  locale-pack --check / prepare / check-compat / 全量测试）。
+- 负向对照（临时副本，未改工作树）：把 `describeSection` 的状态分类改回「非 retired 一律
+  active」→ `committed.test.mjs` **14 pass / 2 fail**（空白边界用例 + revoked/retired 区分用例红）、
+  `route.test.mjs` 的 g-108 新用例红；还原后 16/16 与 route 全绿。可见字符不误标的用例在
+  改坏时仍绿，说明它测的是另一个方向。

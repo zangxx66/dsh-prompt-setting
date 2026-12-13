@@ -619,6 +619,7 @@
       inspMessageMeta: '#{seq} · turn {turn} · step {step} · {op}',
       inspMessageSections: '{n} 件のソース',
       inspSectionRetired: '退役済み',
+      inspSectionRevoked: '破棄済み',
       inspNotice: 'お知らせ',
       inspNoMessages: 'system/message はまだありません',
       inspOrder: 'order {order}',

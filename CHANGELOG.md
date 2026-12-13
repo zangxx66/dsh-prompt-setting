@@ -30,6 +30,21 @@ Localized transition notices for the owned prompt section (g-106).**
 - 测试：新增 8 个宿主词典 / 通知单测 + 4 个真实 `@deepseek-ai/dsh-system-prompt` admission
   用例；既有全量测试全绿且未削弱。
 
+**committed 视图把「清空=已销毁」作为第三态呈现（g-108）。 /
+The committed view reports a cleared section as `revoked` (g-108).**
+
+- 宿主 admission 用 `text.trim()`；trim 后为空时它仍写一条 `active` + 空文本块并保留段名。插件
+  `core/committed.js` 现在把这种记录折叠为 `state: "revoked"`（与 `retired`「注册销毁」区分），
+  `sections[]` 与 `messages[].sections[]` 都带该状态；`text` 保持 `""`，`committedTextOf` 与交付
+  判定口径不变。**/ A blank admitted text now folds to `state: "revoked"` (distinct from
+  `retired`), with `text` still `""` so the delivery comparison is unchanged.**
+- 空白判定就是宿主的 `String.prototype.trim()`：空串、空格、tab、CR/LF、混合空白与全角空格
+  `\u3000` 均判销毁；含任一可见字符仍 `active`。
+- 面板「已提交」tab 对销毁段显示「已销毁」标注（`inspSectionRevoked`，8 语言词典）且不画空文本块；
+  旧快照（无 `state` 字段）继续按 active 读取。
+- 测试：状态机/契约档（空串 / 空格 / tab / CRLF / 混合 / 全角 / 不误标 / `retired` 不变 / 负向对照），
+  同步 `CONTRACT.md` §2.2a 与 `NOTES.md` §186。
+
 ## [0.3.1] - 2026-12-12
 
 **兼容性修复：放行 DSH 0.3 线（g-104）+ Session 同步读取接口弃用兼容（g-103）。 /

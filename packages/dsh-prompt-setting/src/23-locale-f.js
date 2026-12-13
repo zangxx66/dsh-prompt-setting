@@ -619,6 +619,7 @@
       inspMessageMeta: '#{seq} · turn {turn} · step {step} · {op}',
       inspMessageSections: '{n} Quellen',
       inspSectionRetired: 'zurückgezogen',
+      inspSectionRevoked: 'zerstört',
       inspNotice: 'Hinweis',
       inspNoMessages: 'Noch keine system/message',
       inspOrder: 'order {order}',
