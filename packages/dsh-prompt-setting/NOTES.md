@@ -12131,3 +12131,85 @@ retired entry omits it.*）。插件 `core/committed.js` 原先照抄这个口�
 - 未验证项：未在实体手机上验证（浏览器设备仿真，非实体触屏）；其余 7 种语言的词条只经
   locale 键位门禁与单测（移动端文案复用既有键），未逐语言截图；宿主自身的 composer 移动端
   布局不在本目标内。
+
+## 188. g-109 R2 返工：装配状态栏移动端改为「单行摘要 + 点开看详情」（2026-12-16，基线 `920d389`，隔离工作树 `g-109-att-02`）
+
+**目标**：att-001（`116d8aa`，已合入 `920d389`）的 <480px 移动端把四个数据区纵向堆叠，320×568 下
+状态栏约 222px；负责人打回「这样也太肥了，不应该是简化吗」，并选择形态「单行摘要 + 点开看
+详情」。本轮只改客户端展示层，在 `920d389` 上替换移动端形态；阈值（<480 mobile、480–639
+compact、≥640 full）与数据层/轮询/开关语义不动。
+
+**决策**：
+- **默认折叠单行摘要**：mobile surface 改为两列 CSS grid（`minmax(0, 1fr) auto`，`gap: 6px 4px`，
+  `padding: 4px 6px`，`border-radius: 16`，`min-height: 44`）；第 1 行第 1 列是
+  `data-composer-bar-summary`（与桌面 `bar-assembly` 同一 `assemblyValue.text`，按 tone 着色、
+  `min-width: 0 / white-space: normal / overflow-wrap: anywhere`，不用 ellipsis）；第 1 行第 2 列是
+  `bar-settings`（展开按钮 + 设置按钮）。一行 44px + 上下 4px padding + 上下 1px 边框 = **54px ≤ 56px**
+  （不含 root 的 6px 底 margin）；折叠态不渲染四个 `data-region` 明细区、不渲染刷新按钮。
+- **展开/收起**：新增原生 `<button type="button" data-action="composer-bar-toggle">`，16px chevron
+  （`COMPOSER_BAR_ICONS` 新增 `chevronDown`/`chevronUp`）；`aria-expanded` 随状态、`aria-controls`
+  指向明细容器 id（`React.useId` 派生，去除非 id 字符）；`aria-label`/`title` 复用既有 8 语言
+  `expand`/`collapse` 键（未新增 locale 键，避免键数/生成段行数与文档锚点连锁改动）。展开后
+  surface 第 2 行整行是明细容器（`data-composer-bar-details="expanded"`）：复用 att-001 的四区
+  mobile grid（label 可见、值 `grid-column: 1 / -1` 完整换行）并显示明细区内的刷新按钮；设置按钮
+  留在摘要行。收起时明细容器 `display: none` 且 children 为 null（不渲染、无隐藏焦点）。
+  mobile 的 `bar-settings` 额外 `grid-column: 2 / grid-row: 1 / align-self: center`；展开态
+  `barRegions` 顺序仍是四区后 `bar-settings`。
+- **状态**：组件内 `{ sessionId, open }` state；挂载默认 `open:false`；`sessionId` 改变时（含切回
+  旧会话）在渲染期同步重置为折叠；不持久化。展开态只属于当前会话。
+- **触控**：展开/收起、刷新、设置都是 `padding: 14px; min-width/min-height: 44px;
+  box-sizing: border-box`（16px 图标 + 2×14 = 44×44）；设置/刷新 aria-label 仍为 `nav`/`refresh`。
+  `role=status`、`aria-live=polite`、`data-tone`/`data-bar-hue` 与四区色调/色相不回归。
+- **React 样式收缩的坑（真机发现）**：mobile 若同时写 `columnGap`/`rowGap` 长写，从 mobile 切回
+  full/compact 时 React style diff 清长写会顺带把 desktop 的 `gap: 12px` 丢掉（真机 compact 的
+  computed gap 变成 normal）；改用 `gap: '6px 4px'` 简写后，真机 320→600→1440→320 切换 gap 恢复
+  12px/12px/6px 4px，单测也加了对 `style.gap` 的断言。这是本轮唯一被真机抓到的样式回归。
+- **被否方案**：① 保留 att-001 的多行堆叠（负责人已否）；② 新增 locale 键（会改 8 个 locale
+  生成段各 +2 行，SEGMENTS/architecture-map/键数文档连锁；既有 expand/collapse 已 8 语言对齐）；
+  ③ 持久化展开态（违反挂载/切换会话默认折叠）；④ 折叠态也渲染刷新/四项（违反简化与高度）。
+- **行预算与改动面**：`16-composer-bar.js` 仍 1161 行（含声明行，body 1160，≤1200），
+  architecture-map 锚点 `composerBarIconOf` 12476 / `composerBarDispatchSettingsShortcut` 12769 /
+  `ComposerAssemblyBar` 13150 与 `SEGMENTS` 行区间逐字不变；只改 `src/16-composer-bar.js`、
+  `test/client.test.mjs`、`CONTRACT.md` §25、`NOTES.md` §188、`CHANGELOG.md`；未改 `17-composer-bar-live.js`、
+  locale JSON、依赖或 host/REST。
+
+**测试**：
+- `test/client.test.mjs` 的 g-109 区改为 7 例：阈值边界（1/320/360/375/390/414/430/479 → mobile，
+  480/481/560/639 → compact，640/900 → full，null/undefined/0/-1/NaN/'390' → full）；ResizeObserver
+  390→640→480 切换（mobile 断言 display grid + summary，full/compact 断言 display flex）；
+  320/360/375/390/414/430 折叠默认态（仅 `bar-settings`、无 label/brand、surface grid + gap 6px 4px +
+  padding 4px 6px + radius 16 + minHeight 44 → 54px 预算、summary 与桌面 assembly 值逐字一致、
+  不截断样式、toggle 原生 button/aria-expanded=false/aria-label=expand/aria-controls 指向 hidden
+  明细、折叠明细无子节点且无刷新、设置 aria-label）；六宽度展开/收起往返（aria-expanded/aria-label/
+  aria-controls 同步、四区原顺序 + label/值完整/白空间/overflowWrap/gridColumn、tone/hue 与 full
+  相同、刷新在明细内、收起后子节点与刷新消失）；toggle/refresh/settings 44×44 与图标 16/aria；
+  挂载/切换会话/切回旧会话默认折叠；full(640/900)/compact(480/560/639) 的 g-086 样式与按钮 16px
+  回归。
+- `node --test test/*.test.mjs`：**1185 pass / 0 fail**（g-108 基线 1183 → 本轮 7 例替代旧 5 例）；
+  `node scripts/verify.mjs`：**6 步 / 0 失败**（check-refs / client-build --check / locale-pack --check /
+  prepare / check-compat / 全量 test）；`client-build --check` 通过。
+- 负向对照（临时副本，未改工作树）：`/tmp/g109-r2-neg` 把 `const expanded = mobile && !sessionChanged
+  && mobileOpen.open === true` 改成 `const expanded = mobile;` → g-109 **4 fail / 3 pass**；`/tmp/g109-r2-neg2`
+  把移动端按钮 `padding:14;minWidth:44;minHeight:44` 改成 `0/16/16` → g-109 **1 fail / 6 pass**。还原后全绿。
+- 真实浏览器（隔离，未动 3080/profile）：`DSH_HOME=/tmp/g109home`，3214 端口，
+  `dsh --profile probe --no-open --host 127.0.0.1 --port 3214`，headless Chrome（`--no-sandbox`）CDP 9225
+  加载本 worktree 的 `client.js`；每个视口 `Page.reload` 后关掉宿主「Get started」弹窗再测。
+  `Emulation.setDeviceMetricsOverride` 测 320×568、360×640、375×667、390×844、414×896、430×932：
+  每宽度 **25/25 PASS**（390 另有键盘 Space → **26/26**）；折叠 surface 高 **54px**、summary 单行
+  `None yet`（与 full `bar-assembly` 值逐字一致；本会话暂无装配轮次）、root/surface/doc 无横向溢出、
+  折叠无四区、展开四区 label 可见/值完整换行/tone-hue 同 full、展开高 264px、无 composer 重叠；
+  toggle/settings/refresh rect 均 44×44 且 `elementFromPoint` 命中自身；390 聚焦原生 toggle 后
+  Space 展开（aria-expanded=true，四区出现）。证据 `/tmp/g109-r2-evidence/{320x568,…,430x932}-collapsed.png`
+  / `-expanded.png`、`measure.json`、脚本 `/tmp/g109-r2-measure.mjs`。
+  真实鼠标点击（320×568 与 390×844）：点击展开 → 明细出现 → 点击刷新 → 3 条 GET
+  `/prompt-setting/{snapshot,overrides,assembly-status}?session=…` 且 state 仍 ready → 点击设置 →
+  settings 对话框打开 → Esc 关闭后 bar 仍在 → 点击收起恢复单行；每项 **6/6 PASS**，证据
+  `{320x568,390x844}-clicks.json`、`clicks.json`、脚本 `/tmp/g109-r2-clicktest.mjs`。
+  桌面 1440×900（barWidth≈758）full：display flex / nowrap / gap 12px / padding 5px 12px / radius 999 /
+  高 42px / labels 4 / brand 1 / 无 toggle / 两按钮 16px（9/9）；600×900（barWidth≈545）compact：
+  labels 0 / brand 0 / 其余同上（9/9）。同页 320→600→1440→320 不 reload 的实时切换：grid
+  6px 4px/54px → flex 12px/42px → flex 12px/42px → grid 6px 4px/54px，4/4 PASS（锁住 gap 回归）。
+- 未验证项：未上实体手机（浏览器设备仿真）；其余 7 语言未逐语言截图，只经 locale 键位门禁与单测
+  （复用既有 expand/collapse 键）；真机当前会话无装配轮次，摘要显示 `None yet`（等于 full 的
+  `bar-assembly`，有轮次时为「已装配 · 已送达」等）；宿主自身 composer 的移动端布局不在本目标内。
+

@@ -80,7 +80,7 @@
         'M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z',
         { tag: 'circle', attrs: { cx: 12, cy: 12, r: 3 } },
       ],
-      refresh: ['M20 12a8 8 0 1 1-2.3-5.7', 'M20 4v4h-4'],
+      refresh: ['M20 12a8 8 0 1 1-2.3-5.7', 'M20 4v4h-4'], chevronDown: ['M6 9l6 6 6-6'], chevronUp: ['M6 15l6-6 6 6'],
     });
 
     /**
@@ -690,7 +690,7 @@
             minWidth: 0,
             // R4: the hue lives on the glyph and the small label — no 3px strip.
             ...(options.region === 'bar-settings' ? { marginLeft: 'auto', gap: 8 } : {}),
-            ...(options.mobile === true ? (options.region === 'bar-settings' ? { justifyContent: 'flex-end' } : { display: 'grid', gridTemplateColumns: '16px minmax(0, 1fr)', columnGap: 5, rowGap: 2, alignItems: 'center' }) : {}),
+            ...(options.mobile === true ? (options.region === 'bar-settings' ? { justifyContent: 'flex-end', gridColumn: '2', gridRow: '1', alignSelf: 'center' } : { display: 'grid', gridTemplateColumns: '16px minmax(0, 1fr)', columnGap: 5, rowGap: 2, alignItems: 'center' }) : {}),
           },
         },
         options.icon === undefined ? null : composerBarIconOf(options.icon, hue),
@@ -779,6 +779,11 @@
       const read = live.read;
       const refresh = live.refresh;
       const [hint, setHint] = React.useState(false);
+      // g-109 R2: the expanded state is component-local and belongs to one Session.
+      // A new mount starts collapsed and a Session switch collapses it again.
+      // The open flag is only meaningful for the Session it was opened on.
+      const [mobileOpen, setMobileOpen] = React.useState({ sessionId: null, open: false });
+      const detailsId = 'composer-bar-details-' + String(React.useId()).replace(/[^A-Za-z0-9_-]/g, '');
       // g-086 R3 / g-109: measure the root's own width (ResizeObserver) — it drives
       // full/compact/mobile via composerBarDensityOf; `props.barWidth` substitutes in cases.
       const [barWidth, setBarWidth] = React.useState(typeof props.barWidth === 'number' ? props.barWidth : null);
@@ -824,6 +829,9 @@
       }
       const density = composerBarDensityOf(barWidth);
       const compact = density === 'compact', mobile = density === 'mobile';
+      const sessionChanged = mobileOpen.sessionId !== sessionId;
+      if (sessionChanged) setMobileOpen({ sessionId, open: false });
+      const expanded = mobile && !sessionChanged && mobileOpen.open === true;
       // One pending "find the settings panel" attempt at a time: kept in a ref so
       // the component can stop it before starting another and on unmount.
       const aimRef = React.useRef(null);
@@ -1004,6 +1012,26 @@
         composerBarIconOf('settings', token.labelSecondary),
       );
 
+      // Reuse the shipped 8-language expand/collapse keys (no new key, no key-count churn).
+      const toggleLabel = t(expanded ? 'collapse' : 'expand');
+      const toggleButton = h('button', {
+        type: 'button', 'data-action': 'composer-bar-toggle', 'aria-label': toggleLabel, 'aria-expanded': expanded,
+        'aria-controls': detailsId, title: toggleLabel, onClick: () => setMobileOpen({ sessionId, open: !expanded }),
+        style: { font: 'inherit', padding: 14, minWidth: 44, minHeight: 44, boxSizing: 'border-box', border: 'none', borderRadius: 0, background: 'transparent', color: token.labelSecondary, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' },
+      }, composerBarIconOf(expanded ? 'chevronUp' : 'chevronDown', token.labelSecondary));
+      // g-109 R2: the four data regions are the expanded detail body only.
+      const dataRegions = (isMobile) => [
+        composerBarRegionOf({ region: 'bar-sections', mobile: isMobile, icon: 'sections', label: compact ? '' : t('viewSections'), value: sectionsValue.text, tone: sectionsValue.tone }),
+        composerBarRegionOf({ region: 'bar-user-layer', mobile: isMobile, icon: 'user', label: compact ? '' : t('barUserLabel'), value: userLine.text, tone: userLine.tone, title: userLine.title }),
+        composerBarRegionOf({ region: 'bar-workspace-layer', mobile: isMobile, icon: 'workspace', label: compact ? '' : t('barWorkspaceLabel'), value: workspaceLine.text, tone: workspaceLine.tone, title: workspaceLine.title }),
+        composerBarRegionOf({ region: 'bar-assembly', mobile: isMobile, icon: 'assembly', label: compact ? '' : t('barAssemblyLabel'), value: assemblyValue.text, tone: assemblyValue.tone, title: assemblyValue.title }),
+      ];
+      const mobileSummary = h('span', { 'data-composer-bar-summary': '', style: { gridColumn: '1', gridRow: '1', alignSelf: 'center', minWidth: 0, fontSize: 12, lineHeight: '16px', fontWeight: 500, color: composerBarToneColor(assemblyValue.tone), whiteSpace: 'normal', overflowWrap: 'anywhere' } }, assemblyValue.text);
+      const mobileDetails = h('div', { id: detailsId, 'data-composer-bar-details': expanded ? 'expanded' : 'collapsed', style: { display: expanded ? 'flex' : 'none', flexDirection: 'column', gap: 6, minWidth: 0, gridColumn: '1 / -1', gridRow: '2' } },
+        expanded ? [...dataRegions(true), h('div', { 'data-composer-bar-details-actions': '', style: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8 } }, refreshButton)] : null,
+      );
+      const mobileSettings = composerBarRegionOf({ region: 'bar-settings', mobile, label: '', value: '', tone: 'unknown', flex: '0 0 auto', extra: h('span', { 'data-bar-actions': '', style: { display: 'flex', alignItems: 'center', gap: 0 } }, toggleButton, settingsButton) });
+
       // g-086 R2: two boxes, exactly like the Host's own dock entries
       // (`QueueDock` / `TodoPanel`). The outer box owns the composer's width
       // rule — `100%` minus the side clearance and the dock inset, capped by the
@@ -1030,7 +1058,7 @@
               'calc(var(--dsh-composer-card-max-width, 920px) - var(--dsh-composer-dock-inset, 8px)'
               + ' - var(--dsh-composer-dock-inset, 8px))',
             margin: '0 auto 6px',
-            padding: '0 var(--dsh-composer-dock-inset, 8px)',
+            padding: mobile ? '0 4px' : '0 var(--dsh-composer-dock-inset, 8px)',
             flex: 'none',
           },
         },
@@ -1058,9 +1086,10 @@
               font: 'inherit',
               fontSize: 12,
               lineHeight: '16px',
-              ...(mobile ? { flexDirection: 'column', alignItems: 'stretch', gap: 6, padding: '8px 10px', borderRadius: 16 } : {}),
+              ...(mobile ? { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', alignItems: 'center', gap: '6px 4px', minHeight: 44, padding: '4px 6px', borderRadius: 16 } : {}),
             },
           },
+          ...(mobile ? [mobileSummary, mobileDetails, mobileSettings] : [
           // R4: the brand seat. A coloured glyph plus the plugin's name in the
           // primary label weight — the settings entry itself is a bare gear, so
           // this is the only visible place the bar names itself.
@@ -1088,37 +1117,7 @@
                   t('nav'),
                 ),
           ),
-          composerBarRegionOf({
-          region: 'bar-sections', mobile,
-          icon: 'sections',
-          label: compact ? '' : t('viewSections'),
-          value: sectionsValue.text,
-          tone: sectionsValue.tone,
-        }),
-        composerBarRegionOf({
-          region: 'bar-user-layer', mobile,
-          icon: 'user',
-          label: compact ? '' : t('barUserLabel'),
-          value: userLine.text,
-          tone: userLine.tone,
-          title: userLine.title,
-        }),
-        composerBarRegionOf({
-          region: 'bar-workspace-layer', mobile,
-          icon: 'workspace',
-          label: compact ? '' : t('barWorkspaceLabel'),
-          value: workspaceLine.text,
-          tone: workspaceLine.tone,
-          title: workspaceLine.title,
-        }),
-        composerBarRegionOf({
-          region: 'bar-assembly', mobile,
-          icon: 'assembly',
-          label: compact ? '' : t('barAssemblyLabel'),
-          value: assemblyValue.text,
-          tone: assemblyValue.tone,
-          title: assemblyValue.title,
-        }),
+          ...dataRegions(false),
         composerBarRegionOf({
           region: 'bar-settings', mobile,
           label: '',
@@ -1137,6 +1136,7 @@
             settingsButton,
           ),
         }),
+          ]),
         hint === true
           ? h(
               'p',

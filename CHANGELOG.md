@@ -12,24 +12,33 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-**装配状态栏移动端适配：容器宽度 <480px 时改为多行网格、完整值与 44px 触控（g-109）。 /
-Mobile layout for the composer assembly bar: below a 480px container width it stacks
-into labelled rows, shows full values, and gives refresh/settings 44px touch targets (g-109).**
+**装配状态栏移动端改为「单行摘要 + 点开看详情」（g-109 返工）。 /
+Mobile composer assembly bar: a single-line summary with expandable details (g-109 rework).**
 
-- **按容器宽度触发第三档 `mobile`**：仍是状态栏根节点 `ResizeObserver` 的 `barWidth`
-  （与 g-086 compact 同源），阈值 `<480`；`480–639` 的 compact 与 `>=640` 的 full 保持不变。
-  **/ A third `mobile` tier is keyed off the same measured container width; the existing
-  compact (480–639) and full (>=640) shapes are unchanged.**
-- **窄屏可读、可点**：四个数据分区改为「图标 + label」一行、当前值整行换行显示（无省略号、
-  关键含义不再依赖 hover title）；label 复用既有 8 语言 locale 键，无新增文案。刷新/设置
-  按钮在移动端命中区 44×44 CSS px，`aria-label`、`role=status`/`aria-live`、
-  `data-tone`/`data-bar-hue` 与数据读取/轮询/开关行为全部不变。
-  **/ On narrow screens every value is shown in full with a visible label, and the two action
-  buttons get 44×44 hit boxes while all semantics and data behaviour stay the same.**
-- **测试与文档**：`test/client.test.mjs` 新增 5 例（阈值边界、ResizeObserver 切换、六种
-  移动宽度结构/可读断言、触控尺寸、full/compact 回归）；`CONTRACT.md` §25 与
-  `NOTES.md` §187 记录阈值与布局决策；真实浏览器 320×568、390×844 等六视口与桌面
-  1440×900/compact 600×900 验证，证据见 NOTES §187。
+- **按容器宽度触发第三档 `mobile`（<480px）**：仍取状态栏根节点 `ResizeObserver`
+  的 `barWidth`（与 g-086 compact 同源），`480–639` 的 compact 与 `>=640` 的 full
+  保持不变。移动端默认折叠为单行摘要：装配/送达结论 + 展开按钮 + 设置入口，surface
+  高度 54px（≤56px），默认不渲染四个明细区；320–430 无横向溢出。 **/ A third
+  `mobile` tier is keyed off the same measured container width; below 480px it
+  collapses to a single summary row (verdict + toggle + settings) with no detail
+  regions rendered, while compact and full are untouched.**
+- **展开/收起**：原生 `button` 同步 `aria-expanded` / `aria-controls`，可键盘操作，
+  `aria-label` 复用现有 8 语言 `expand` / `collapse` 键；展开显示四个 `data-region`
+  数据区（label 可见、值完整换行可读）与刷新入口，收起后明细不再渲染（无隐藏焦点）；
+  每次挂载 / 切换会话默认折叠。 **/ The toggle is a native button with synced
+  `aria-expanded` / `aria-controls` and the shipped localized expand/collapse
+  labels; expanding shows the four labelled regions and refresh, collapsing
+  unmounts them, and every mount or session switch starts collapsed.**
+- **触控与语义**：展开/收起、刷新、设置命中区 44×44 CSS px 且 `aria-label` 保留；
+  `role=status`/`aria-live`、`data-tone`/`data-bar-hue` 与数据读取/轮询/开关关闭
+  零请求、设置入口降级行为全部不变；480–639 compact 与 ≥640 full 零回归，无新增
+  依赖、无 host/REST 改动。 **/ All three buttons get 44×44 hit boxes; semantics
+  and data behaviour are unchanged, and compact/full keep their g-086 DOM/styles.**
+- **测试与文档**：`test/client.test.mjs` 的 g-109 用例更新为 7 例（阈值边界、
+  ResizeObserver 切换、折叠默认态与摘要、展开/收起往返与 aria、六宽度可读性、
+  44px 触控、挂载/会话切换默认折叠、full/compact 回归）；`CONTRACT.md` §25 与
+  `NOTES.md` §188 记录简化后的移动端形态与阈值；真实浏览器 320×568、390×844 与
+  桌面 1440×900 / compact 600×900 验证，证据见 NOTES §188。
 
 **保留段通知文案本地化：替换 / 撤销 / 退休通知按宿主语言注入（g-106）。 /
 Localized transition notices for the owned prompt section (g-106).**
