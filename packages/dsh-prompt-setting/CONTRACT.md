@@ -8836,44 +8836,101 @@ density tier. The tier is decided from the **bar root's own measured width**
 `compact`; `props.barWidth` substitutes in tests), never from the viewport or
 the user agent. Thresholds, with the g-086 values unchanged:
 
-| `barWidth` (CSS px) | density | labels | surface | action buttons |
+| `barWidth` (CSS px) | density | default | surface | action buttons |
 |---|---|---|---|---|
-| `< 480` | `mobile` | four data labels shown | column stack (multi-row), full values wrap | 44 × 44 hit box |
-| `480–639` | `compact` (g-086) | hidden | single row, `nowrap`, ellipsis | 16 × 16 glyph only |
-| `>= 640` | `full` (g-086) | shown (labels + brand) | single row, `nowrap` | 16 × 16 glyph only |
+| `< 480` | `mobile` | collapsed single-line summary | one summary row (toggle + settings); details on demand | 44 × 44 hit box |
+| `480–639` | `compact` (g-086) | — | single row, `nowrap`, ellipsis, labels hidden | 16 × 16 glyph only |
+| `>= 640` | `full` (g-086) | — | single row, `nowrap`, labels + brand shown | 16 × 16 glyph only |
 
-- **Why 480**: the phone-class composers this goal covers are 320–430 wide;
-  480 leaves one step of headroom and keeps the g-086 compact band
-  (`480–639`) exactly as it was — `barWidth === 480` is still `compact`, only
-  measured widths *below* 480 are `mobile`. An unmeasured width (`null`/0)
-  stays `full`, like before.
-- **Layout** (`composerBarRegionOf` when `mobile`): the surface is a column
-  flex stack (`gap: 6`, `padding: 8px 10px`, `border-radius: 16`). Each of the
-  four data regions is a full-width CSS grid row: icon + label on the first
-  line, the value across both columns below (`grid-column: 1 / -1`), with
-  `white-space: normal`, `overflow: visible`, `text-overflow: clip` and
-  `overflow-wrap: anywhere` so the current value is shown in full and no
-  meaning relies on the `title` tooltip. The brand seat is hidden while
-  mobile; the four labels reuse their existing locale keys
-  (`viewSections`, `barUserLabel`, `barWorkspaceLabel`, `barAssemblyLabel`) —
-  no new locale key. Region order is unchanged.
-- **Touch targets**: only the two action buttons grow — `padding: 14px`,
+- **Why 480 / stable measurement (R3)**: unchanged from the first g-109
+  design; the phone-class composers this goal covers are 320–430 wide,
+  `barWidth === 480` is still `compact` (`480–639`) and only measured widths
+  *below* 480 are `mobile`. `barWidth` is the root's `contentRect` width, and
+  the root's horizontal padding is **density-independent** for every tier:
+  `0 var(--dsh-composer-dock-inset, 8px)` (8px per side by default). The R2
+  `mobile ? '0 4px' : …` difference fed the content-box width back into the
+  density: root border-box widths 488–495px oscillated forever (compact → pad
+  8×2 → content 472–479 → mobile → pad 4×2 → content 480–487 → compact). With
+  the fixed padding, border-box 488–495px has content 472–479 → stable
+  `mobile`, and 496px has content 480 → stable `compact`. An unmeasured width
+  (`null`/0) stays `full`.
+- **Collapsed default (R2)**: the mobile surface is a two-column CSS grid
+  (`grid-template-columns: minmax(0, 1fr) auto`, `gap: 6px 4px`,
+  `padding: 4px 6px`, `border-radius: 16`, `min-height: 44`). The gap uses the
+  shorthand on purpose: setting `columnGap`/`rowGap` longhands made React's
+  style diff drop the base `gap: 12px` when resizing back from `mobile` to
+  `full`/`compact`; the shorthand keeps the g-086 gap. Row 1, column 1 is the
+  `data-composer-bar-summary` span (tone-coloured, `min-width: 0`,
+  `white-space: normal`, `overflow-wrap: anywhere`, **no ellipsis**). It uses
+  `assemblyValue.short` when present — the bare `barSummaryDelivered` /
+  `Unconfirmed` / `Unknown` / `NotAssembled` verdict derived for
+  `record.lastAssembly` by `composerBarAsideValue` (`04-helpers-a.js`, which
+  also keeps the full `text = barLastSummary` for the expanded region and
+  desktop) — or the short failure verdict `t('errTitle')` added to the
+  `read.assembly === null` (`loadFailed`) branch — and falls back to
+  `assemblyValue.text` otherwise. R4 completes the collapsed-state budget:
+  every collapsed-reachable state now renders a locale short summary; the
+  full `loadFailed` sentence stays in `assemblyValue.text` for the expanded
+  `bar-assembly` region and desktop (not changed). At 320px the summary box is
+  143px and may wrap to at most two 16px lines inside the 44px row (surface
+  stays 54px): German `Zusammengestellt · zugestellt` (29 chars) wraps to two
+  lines, and German `errTitle` (`Anfrage fehlgeschlagen`, 22 chars) is one
+  line (the old `loadFailed` was three lines / surface 58px). The
+  `Letzte Runde · …` prefix and the full failure sentence remain in
+  expanded/desktop. Row 1, column 2 is the `bar-settings` cell holding the
+  expand toggle and the settings button. The collapsed surface is 44px row +
+  2×4px padding + 2×1px border = **54px** (≤56px; the root's 6px bottom margin
+  is excluded). The four data regions (`bar-sections`, `bar-user-layer`,
+  `bar-workspace-layer`, `bar-assembly`) and the refresh entry are **not
+  rendered** while collapsed.
+- **Expand/collapse**: a visible native `<button type="button"
+  data-action="composer-bar-toggle">` carrying a 16px chevron; 44×44 hit box;
+  `aria-expanded` true/false; `aria-controls` = the details wrapper's id
+  (`data-composer-bar-details="collapsed" | "expanded"`). Its `aria-label` and
+  `title` reuse the existing 8-language `expand` / `collapse` keys (switched on
+  state) — no new locale key and no key-count change. Expanded, the details
+  wrapper (`display: flex`; row 2 of the grid, spanning both columns) renders
+  the four data regions as the g-109 mobile grid rows (existing labels,
+  `white-space: normal`, `overflow: visible`, `text-overflow: clip`,
+  `overflow-wrap: anywhere`, value `grid-column: 1 / -1`) plus the refresh
+  entry; the settings button stays in the summary row. Collapsing hides the
+  wrapper and unmounts its children (no hidden focusable refresh entry).
+- **State**: component-local `{sessionId, open}` state. A fresh mount starts
+  collapsed; a Session change (including switching back to the old Session)
+  resets to collapsed. Not persisted.
+- **Touch targets**: toggle, refresh and settings all have `padding: 14px`,
   `min-width/min-height: 44px`, `box-sizing: border-box` (16px glyph + 2×14 =
-  44×44); the settings cell is right-aligned. `aria-label` / `title` /
-  `data-action` and the click handlers are unchanged; no other part of the bar
-  is made clickable.
+  44×44); refresh and settings keep their localized `aria-label`s
+  (`refresh` / `nav`). No other part of the bar is made clickable.
 - **Semantics preserved**: `role="status"`, `aria-live="polite"`, the five
-  `data-region` keys, `data-tone`, `data-bar-hue` and the hue tokens are
-  untouched. The data layer (`17-composer-bar-live.js`) is not modified: no
-  change to read triggers, coalescing/throttling, the 20 s fallback poll, the
-  off ⇒ zero requests rule, or the settings-entry fallback hint.
-- **No regression**: every mobile-only style is a conditional spread only when
-  `density === 'mobile'`; for `full` and `compact` the generated DOM/styles are
-  those of g-086. The change fits inside the existing `16-composer-bar.js`
-  budget with its line count (1160) and the architecture-map anchors unchanged,
-  so no segment table moved.
-- **Tests**: the g-109 region in `test/client.test.mjs` covers density
+  `data-region` keys (expanded order unchanged: four data regions then
+  `bar-settings`), `data-tone`, `data-bar-hue` and the hue tokens are intact.
+  The data layer (`17-composer-bar-live.js`) is not modified: read triggers,
+  coalescing/throttling, the 20 s fallback poll, the off ⇒ zero requests rule
+  and the settings-entry fallback hint are unchanged.
+- **No regression**: every mobile-only rule is a conditional branch on
+  `density === 'mobile'`; `full` (≥640) and `compact` (480–639) render the same
+  DOM and styles as g-086. `16-composer-bar.js` stays at 1161 lines (1160 body
+  lines) and the architecture-map anchors are unchanged, so no segment table
+  moved.
+- **Tests**: the g-109 region in `test/client.test.mjs` has 11 cases: density
   boundaries (479/480/639/640 and unknown width), a ResizeObserver-driven
-  width switch, the mobile structure/labels/full values at 320, 360, 375, 390,
-  414 and 430, the ≥44px hit boxes and aria-labels, and the unchanged
-  full/compact styles.
+  width switch, the collapsed default at 320, 360, 375, 390, 414 and 430 (no
+  four detail regions, summary equals the desktop verdict, 54px height budget,
+  no ellipsis styling), the expand/collapse round-trip (aria-sync, four
+  labelled full-value regions in order, refresh entry, collapse unmounts the
+  details), the ≥44px hit boxes and localized aria-labels for toggle, refresh
+  and settings, default-collapsed on mount and on Session switch, a
+  content-box feedback simulation over root border-box 488–496px (root padding
+  must be density-independent and the observed content width must reach a
+  fixed point), the German `lastAssembly` short summary (delivered and
+  unconfirmed; expanded keeps the full `barLastSummary`; desktop unchanged),
+  the 320px German `loadFailed` state (collapsed summary is the short
+  `errTitle`, expanded detail and desktop keep the full `loadFailed`), a
+  data-driven assertion over all 8 locale JSONs (every collapsed-reachable
+  summary — `barNoSession`, `loading`, `errTitle`, the four `barSummary*`
+  keys, `barHistoryUnavailable`, `barHistoryCommitted` with a 4-digit section
+  count — fits the 143px/two-line budget in the conservative width model),
+  and the unchanged full/compact styles. `composerBarAsideValue` gained the
+  `short` field on its existing return line (both `04-helpers-a.js` and
+  `16-composer-bar.js` keep their line counts, 952 and 1161).

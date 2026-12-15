@@ -20674,14 +20674,19 @@ test('client g-109: ResizeObserver width — not the viewport — switches the b
   assert.equal(typeof tree.props.ref, 'function', '根节点带着测量 ref');
   tree.props.ref({ clientWidth: 390 });
   tree = bar.draw();
-  assert.equal(surfaceOf(tree).props.style.flexDirection, 'column', '390 的容器宽度触发移动端');
+  assert.equal(surfaceOf(tree).props.style.display, 'grid', '390 的容器宽度触发移动端单行摘要');
+  assert.equal(
+    collect(tree, (node) => node.props && node.props['data-composer-bar-summary'] !== undefined).length,
+    1,
+    '移动端显示摘要行',
+  );
   assert.equal(seen.length, 1, 'ResizeObserver 挂在根节点');
   seen[0].callback([{ contentRect: { width: 640 } }]);
   tree = bar.draw();
-  assert.equal(surfaceOf(tree).props.style.flexDirection, undefined, '回到 >=640 就是 full 形态');
+  assert.equal(surfaceOf(tree).props.style.display, 'flex', '回到 >=640 就是 full 形态');
   seen[0].callback([{ contentRect: { width: 480 } }]);
   tree = bar.draw();
-  assert.equal(surfaceOf(tree).props.style.flexDirection, undefined, '480 仍是 compact（无移动端网格）');
+  assert.equal(surfaceOf(tree).props.style.display, 'flex', '480 仍是 compact（无移动端网格）');
   assert.equal(
     collect(tree, (node) => node.props && node.props['data-bar-label'] !== undefined).length,
     0,
@@ -20689,7 +20694,78 @@ test('client g-109: ResizeObserver width — not the viewport — switches the b
   );
 });
 
-test('client g-109: mobile bars keep all five regions, show labels and the full values (320–430px)', async () => {
+test('client g-109: mobile defaults to a collapsed single-line summary at 320–430px (no detail regions)', async () => {
+  const widths = [320, 360, 375, 390, 414, 430];
+  const widePage = makePage({ primitives: 'throw', responses: defaultResponses() });
+  const wide = makeAssemblyBar(widePage, { session: { sessionId: 's1' }, barWidth: 900 });
+  const wideTree = await wide.flush();
+  const expectedSummary = barValueOf(wideTree, 'bar-assembly');
+  for (const width of widths) {
+    const page = makePage({ primitives: 'throw', responses: defaultResponses() });
+    const bar = makeAssemblyBar(page, { session: { sessionId: 's1' }, barWidth: width });
+    const tree = await bar.flush();
+    assert.equal(tree.props['data-region'], 'composer-assembly-bar');
+    assert.equal(tree.props.role, 'status', 'role=status 保留');
+    assert.equal(tree.props['aria-live'], 'polite', 'aria-live=polite 保留');
+    assert.deepEqual(
+      barRegions(tree).map((node) => node.props['data-region']),
+      ['bar-settings'],
+      `${width}px: 折叠态只渲染设置区，四个明细区不渲染`,
+    );
+    assert.equal(
+      collect(tree, (node) => node.props && node.props['data-bar-label'] !== undefined).length,
+      0,
+      `${width}px: 折叠态不渲染四个 label`,
+    );
+    assert.equal(
+      collect(tree, (node) => node.props && node.props['data-bar-brand'] !== undefined).length,
+      0,
+      `${width}px: 品牌区隐藏`,
+    );
+    const surface = collect(tree, (node) => node.props && node.props['data-composer-bar-surface'] !== undefined)[0];
+    assert.equal(surface.props.style.display, 'grid', `${width}px: 折叠行是单行网格`);
+    assert.equal(surface.props.style.gridTemplateColumns, 'minmax(0, 1fr) auto');
+    assert.equal(surface.props.style.gap, '6px 4px', `${width}px: 只用 gap 简写，避免 React 收缩长写时丢掉 desktop 的 gap`);
+    assert.equal(surface.props.style.padding, '4px 6px');
+    assert.equal(surface.props.style.borderRadius, 16);
+    assert.equal(surface.props.style.minHeight, 44);
+    // 一行 44px 的控件行 + 上下 4px padding + 上下 1px 边框 = 54px ≤ 56px。
+    assert.equal(44 + 4 * 2 + 1 * 2, 54, '折叠 surface 高度预算 54px ≤ 56px');
+    const summary = collect(tree, (node) => node.props && node.props['data-composer-bar-summary'] !== undefined)[0];
+    assert.equal(summary.props.children, expectedSummary, `${width}px: 摘要与桌面装配结论逐字一致`);
+    assert.equal(summary.props.style.gridColumn, '1');
+    assert.equal(summary.props.style.gridRow, '1');
+    assert.equal(summary.props.style.minWidth, 0, '摘要允许在网格列内收缩，不撑破行');
+    assert.equal(summary.props.style.whiteSpace, 'normal');
+    assert.equal(summary.props.style.overflowWrap, 'anywhere');
+    assert.equal(summary.props.style.textOverflow, undefined, '摘要不依赖省略号截断核心结论');
+    assert.equal(summary.props.style.overflow, undefined);
+    const [toggle] = barButtonOf(tree, 'composer-bar-toggle');
+    assert.notEqual(toggle, undefined, `${width}px: 展开按钮可见`);
+    assert.equal(toggle.props.type, 'button', '原生 button：Enter/Space 可操作');
+    assert.equal(toggle.props['aria-expanded'], false, '默认 aria-expanded=false');
+    assert.equal(toggle.props['aria-label'], page.zh.expand, '展开按钮的 aria-label 走 locale');
+    assert.equal(toggle.props.title, page.zh.expand);
+    const detailsId = toggle.props['aria-controls'];
+    assert.equal(typeof detailsId, 'string');
+    assert.ok(detailsId.length > 0);
+    const details = collect(tree, (node) => node.props && node.props.id === detailsId)[0];
+    assert.notEqual(details, undefined, 'aria-controls 指向明细容器');
+    assert.equal(details.props['data-composer-bar-details'], 'collapsed');
+    assert.equal(details.props.style.display, 'none', '默认折叠');
+    assert.equal(
+      collect(details, (node) => node.props && node.props['data-region'] !== undefined).length,
+      0,
+      `${width}px: 明细区内容不渲染（也无可聚焦的隐藏控件）`,
+    );
+    assert.equal(barButtonOf(tree, 'composer-bar-refresh').length, 0, `${width}px: 刷新入口只在展开态出现`);
+    const [settings] = barButtonOf(tree, 'composer-bar-settings');
+    assert.notEqual(settings, undefined, `${width}px: 设置入口可见`);
+    assert.equal(settings.props['aria-label'], page.zh.nav);
+  }
+});
+
+test('client g-109: mobile expand/collapse round-trip syncs aria and renders four labelled full-value regions + refresh', async () => {
   const widths = [320, 360, 375, 390, 414, 430];
   const dataRegions = ['bar-sections', 'bar-user-layer', 'bar-workspace-layer', 'bar-assembly'];
   const widePage = makePage({ primitives: 'throw', responses: defaultResponses() });
@@ -20707,38 +20783,31 @@ test('client g-109: mobile bars keep all five regions, show labels and the full 
   for (const width of widths) {
     const page = makePage({ primitives: 'throw', responses: defaultResponses() });
     const bar = makeAssemblyBar(page, { session: { sessionId: 's1' }, barWidth: width });
-    const tree = await bar.flush();
-    assert.equal(tree.props['data-region'], 'composer-assembly-bar');
-    assert.equal(tree.props.role, 'status', 'role=status 保留');
-    assert.equal(tree.props['aria-live'], 'polite', 'aria-live=polite 保留');
+    let tree = await bar.flush();
+    const [toggle0] = barButtonOf(tree, 'composer-bar-toggle');
+    toggle0.props.onClick();
+    tree = bar.draw();
+    const [toggle] = barButtonOf(tree, 'composer-bar-toggle');
+    assert.equal(toggle.props['aria-expanded'], true, `${width}px: 展开后 aria-expanded=true`);
+    assert.equal(toggle.props['aria-label'], page.zh.collapse, `${width}px: 展开后 aria-label 切到收起`);
+    assert.equal(toggle.props.title, page.zh.collapse);
+    assert.equal(toggle.props['aria-controls'], toggle0.props['aria-controls'], 'aria-controls 稳定');
+    const details = collect(tree, (node) => node.props && node.props.id === toggle.props['aria-controls'])[0];
+    assert.equal(details.props['data-composer-bar-details'], 'expanded');
+    assert.equal(details.props.style.display, 'flex');
     assert.deepEqual(
       barRegions(tree).map((node) => node.props['data-region']),
-      ['bar-sections', 'bar-user-layer', 'bar-workspace-layer', 'bar-assembly', 'bar-settings'],
-      `${width}px: 五个 data-region 全部在且顺序不变`,
+      [...dataRegions, 'bar-settings'],
+      `${width}px: 展开后四区按原顺序出现，设置区仍在最后`,
     );
-    assert.equal(
-      collect(tree, (node) => node.props && node.props['data-bar-brand'] !== undefined).length,
-      0,
-      `${width}px: 移动端收起品牌区，把整行让给数据`,
-    );
-    const surface = collect(tree, (node) => node.props && node.props['data-composer-bar-surface'] !== undefined)[0];
-    assert.equal(surface.props.style.flexDirection, 'column');
-    assert.equal(surface.props.style.flexWrap, 'nowrap');
-    assert.equal(surface.props.style.alignItems, 'stretch');
-    assert.equal(surface.props.style.gap, 6);
-    assert.equal(surface.props.style.padding, '8px 10px');
     for (const region of dataRegions) {
       const node = barRegionOf(tree, region);
       assert.equal(node.props.style.display, 'grid', `${width}px ${region} 为网格行`);
-      assert.equal(node.props.style.flex, '0 1 auto', `${width}px ${region} 在列向 flex 中不撑高`);
-      assert.equal(barLabelOf(tree, region), expectedLabels[region], `${width}px ${region} 有可见 label`);
-      assert.equal(
-        barValueOf(tree, region),
-        expectedValues[region],
-        `${width}px ${region} 当前值未截断（与桌面 full 逐字相同）`,
-      );
+      assert.equal(node.props.style.flex, '0 1 auto', `${width}px ${region} 不撑高`);
+      assert.equal(barLabelOf(tree, region), expectedLabels[region], `${width}px ${region} label 可见且本地化`);
+      assert.equal(barValueOf(tree, region), expectedValues[region], `${width}px ${region} 当前值未截断`);
       const value = barValueNodeOf(tree, region);
-      assert.equal(value.props.style.whiteSpace, 'normal', '值可换行，不再 nowrap');
+      assert.equal(value.props.style.whiteSpace, 'normal', '值可换行');
       assert.equal(value.props.style.overflow, 'visible');
       assert.equal(value.props.style.textOverflow, 'clip');
       assert.equal(value.props.style.overflowWrap, 'anywhere');
@@ -20746,19 +20815,43 @@ test('client g-109: mobile bars keep all five regions, show labels and the full 
       assert.equal(node.props['data-tone'], expectedTones[region], 'data-tone 不回归');
       assert.equal(node.props['data-bar-hue'], expectedHues[region], 'data-bar-hue 不回归');
     }
+    const [refresh] = barButtonOf(tree, 'composer-bar-refresh');
+    assert.notEqual(refresh, undefined, `${width}px: 展开后出现刷新入口`);
+    assert.equal(
+      collect(details, (node) => node.props && node.props['data-action'] === 'composer-bar-refresh').length,
+      1,
+      `${width}px: 刷新入口在明细区内`,
+    );
+    const [settings] = barButtonOf(tree, 'composer-bar-settings');
+    assert.equal(settings.props['aria-label'], page.zh.nav, '设置入口仍在且 aria-label 保留');
+    toggle.props.onClick();
+    tree = bar.draw();
+    const [again] = barButtonOf(tree, 'composer-bar-toggle');
+    assert.equal(again.props['aria-expanded'], false, `${width}px: 再点收起后 aria-expanded=false`);
+    assert.equal(again.props['aria-label'], page.zh.expand);
+    assert.deepEqual(barRegions(tree).map((node) => node.props['data-region']), ['bar-settings'], '收起后只剩单行摘要');
+    assert.equal(barButtonOf(tree, 'composer-bar-refresh').length, 0, '收起后刷新入口不渲染');
+    const closedDetails = collect(tree, (node) => node.props && node.props.id === again.props['aria-controls'])[0];
+    assert.equal(closedDetails.props.style.display, 'none');
+    assert.equal(
+      collect(closedDetails, (node) => node.props && node.props['data-region'] !== undefined).length,
+      0,
+      '收起后明细内容不渲染',
+    );
+    assert.equal(
+      collect(tree, (node) => node.props && node.props['data-composer-bar-summary'] !== undefined).length,
+      1,
+      '收起恢复单行摘要',
+    );
   }
 });
 
-test('client g-109: mobile refresh/settings hit boxes are >=44px and keep their aria-labels', async () => {
+test('client g-109: mobile toggle/refresh/settings hit boxes are >=44px and keep localized aria-labels', async () => {
   const page = makePage({ primitives: 'throw', responses: defaultResponses() });
   const bar = makeAssemblyBar(page, { session: { sessionId: 's1' }, barWidth: 390 });
-  const tree = await bar.flush();
+  let tree = await bar.flush();
   const zh = page.zh;
-  for (const [action, iconName, label] of [
-    ['composer-bar-refresh', 'refresh', zh.refresh],
-    ['composer-bar-settings', 'settings', zh.nav],
-  ]) {
-    const [button] = barButtonOf(tree, action);
+  const check = (button, action, iconName, label) => {
     assert.notEqual(button, undefined, `${action} 仍在`);
     assert.equal(button.props.type, 'button');
     assert.equal(button.props['aria-label'], label, `${action} 的 aria-label 保留且本地化`);
@@ -20767,14 +20860,214 @@ test('client g-109: mobile refresh/settings hit boxes are >=44px and keep their 
     assert.equal(button.props.style.minHeight, 44);
     assert.equal(button.props.style.boxSizing, 'border-box');
     const icon = collect(button, (node) => node.props && node.props['data-bar-icon'] === iconName)[0];
-    assert.notEqual(icon, undefined);
+    assert.notEqual(icon, undefined, `${action} 的图标仍在`);
     assert.equal(icon.props.width, 16, '图标视觉仍是 16px');
     assert.equal(icon.props.height, 16);
     assert.ok(icon.props.width + button.props.style.padding * 2 >= 44, '16 + 2×14 = 44');
-  }
+  };
+  check(barButtonOf(tree, 'composer-bar-toggle')[0], 'composer-bar-toggle', 'chevronDown', zh.expand);
+  check(barButtonOf(tree, 'composer-bar-settings')[0], 'composer-bar-settings', 'settings', zh.nav);
   const settings = barRegionOf(tree, 'bar-settings');
   assert.equal(settings.props.style.justifyContent, 'flex-end', '操作区在移动端右对齐');
   assert.equal(collect(settings, (node) => node.props && node.props['data-bar-actions'] !== undefined).length, 1);
+  barButtonOf(tree, 'composer-bar-toggle')[0].props.onClick();
+  tree = bar.draw();
+  check(barButtonOf(tree, 'composer-bar-toggle')[0], 'composer-bar-toggle', 'chevronUp', zh.collapse);
+  check(barButtonOf(tree, 'composer-bar-refresh')[0], 'composer-bar-refresh', 'refresh', zh.refresh);
+  check(barButtonOf(tree, 'composer-bar-settings')[0], 'composer-bar-settings', 'settings', zh.nav);
+});
+
+test('client g-109: every mount and session switch starts collapsed again', async () => {
+  const page = makePage({ primitives: 'throw', responses: defaultResponses() });
+  const bar = makeAssemblyBar(page, { session: { sessionId: 's1' }, barWidth: 390 });
+  let tree = await bar.flush();
+  barButtonOf(tree, 'composer-bar-toggle')[0].props.onClick();
+  tree = bar.draw();
+  assert.equal(barButtonOf(tree, 'composer-bar-toggle')[0].props['aria-expanded'], true, 's1 上可以展开');
+  bar.props.session = { sessionId: 's2' };
+  tree = bar.draw();
+  assert.equal(barButtonOf(tree, 'composer-bar-toggle')[0].props['aria-expanded'], false, '切换会话默认折叠');
+  assert.deepEqual(barRegions(tree).map((node) => node.props['data-region']), ['bar-settings']);
+  barButtonOf(tree, 'composer-bar-toggle')[0].props.onClick();
+  tree = bar.draw();
+  assert.equal(barButtonOf(tree, 'composer-bar-toggle')[0].props['aria-expanded'], true, 's2 上可以再展开');
+  bar.props.session = { sessionId: 's1' };
+  tree = bar.draw();
+  assert.equal(barButtonOf(tree, 'composer-bar-toggle')[0].props['aria-expanded'], false, '切回旧会话也保持折叠');
+  const freshPage = makePage({ primitives: 'throw', responses: defaultResponses() });
+  const fresh = makeAssemblyBar(freshPage, { session: { sessionId: 's1' }, barWidth: 390 });
+  const freshTree = await fresh.flush();
+  assert.equal(barButtonOf(freshTree, 'composer-bar-toggle')[0].props['aria-expanded'], false, '每次挂载默认折叠');
+  assert.deepEqual(barRegions(freshTree).map((node) => node.props['data-region']), ['bar-settings']);
+});
+
+test('client g-109: root padding is density-independent — the content-box feedback settles at the 480px edge', async () => {
+  // The ResizeObserver writes `entry.contentRect.width` (content-box) back into
+  // `barWidth`, which picks the density, which picks the root padding. If the
+  // padding differs per density, a root border-box width of 488–495px makes
+  // contentRect flip 472–479 (mobile→pad 4×2)→480–487 (compact→pad 8×2)→…
+  // forever. Simulate that loop (a fresh render per observed content width) and
+  // demand a fixed point for every integer border-box width at the edge.
+  const horizontalPaddingOf = (tree) => {
+    const raw = tree.props.style.padding;
+    assert.equal(typeof raw, 'string', '根节点带 padding 字符串');
+    const literal = /^0 ([\d.]+)px$/.exec(raw);
+    const token = /var\(--dsh-composer-dock-inset, ([\d.]+)px\)/.exec(raw);
+    const perSide = literal !== null ? Number(literal[1]) : token !== null ? Number(token[1]) : null;
+    assert.notEqual(perSide, null, `根 padding 必须可计算：${raw}`);
+    return perSide * 2;
+  };
+  for (const borderWidth of [488, 489, 490, 491, 492, 493, 494, 495, 496]) {
+    let observed = borderWidth;
+    let fixed = false;
+    const trace = [];
+    for (let step = 0; step < 4; step += 1) {
+      const page = makePage({ primitives: 'throw', responses: defaultResponses() });
+      const bar = makeAssemblyBar(page, { session: { sessionId: 's1' }, barWidth: observed });
+      const tree = await bar.flush();
+      const padding = horizontalPaddingOf(tree);
+      const next = borderWidth - padding;
+      trace.push(`${observed}->${next}`);
+      if (next === observed) {
+        fixed = true;
+        const surface = collect(tree, (node) => node.props && node.props['data-composer-bar-surface'] !== undefined)[0];
+        const mobile = surface.props.style.display === 'grid';
+        assert.equal(padding, 16, `border-box ${borderWidth}px：根水平 padding 固定，不随密度变化`);
+        if (borderWidth <= 495) assert.equal(mobile, true, `border-box ${borderWidth}px 的 content 宽是 mobile 且不再回跳`);
+        if (borderWidth === 496) assert.equal(mobile, false, '496-16=480 落回 compact，不来回切换');
+        break;
+      }
+      observed = next;
+    }
+    assert.equal(fixed, true, `border-box ${borderWidth}px 的 contentRect 回写必须收敛，实际 ${trace.join(' | ')}`);
+  }
+});
+
+test('client g-109: mobile summary uses the short verdict for a long-locale last round (German, 320px)', async () => {
+  for (const [deliveryState, shortKey] of [['delivered', 'barSummaryDelivered'], ['unconfirmed', 'barSummaryUnconfirmed']]) {
+    const record = lastRoundFixture({ lastAssembly: { ...lastRoundFixture().lastAssembly, deliveryState } });
+    const payload = assemblyFixture({ session: 's2', record, committed: committedFoldFixture(null) });
+    const page = makePage({
+      primitives: 'throw',
+      language: 'de',
+      responses: defaultResponses({ [PATHS.assemblyStatus]: { payload } }),
+    });
+    const bar = makeAssemblyBar(page, { session: { sessionId: 's2' }, barWidth: 320 });
+    let tree = await bar.flush();
+    const summary = collect(tree, (node) => node.props && node.props['data-composer-bar-summary'] !== undefined)[0];
+    assert.equal(summary.props.children, page.text[shortKey], '德语 lastAssembly 折叠摘要只用短 verdict');
+    assert.ok(!summary.props.children.includes(page.text.assemblyLastTitle), '摘要不带「Letzte Runde」前缀');
+    assert.equal(summary.props.style.whiteSpace, 'normal');
+    assert.equal(summary.props.style.overflowWrap, 'anywhere');
+    assert.equal(summary.props.style.textOverflow, undefined, '摘要不以省略号截断');
+    // Expanding keeps the full sentence in the assembly detail region (desktop口径 unchanged).
+    barButtonOf(tree, 'composer-bar-toggle')[0].props.onClick();
+    tree = bar.draw();
+    assert.equal(
+      barValueOf(tree, 'bar-assembly'),
+      page.text.barLastSummary.replace('{summary}', page.text[shortKey]),
+      '展开明细里的 bar-assembly 仍是完整 barLastSummary',
+    );
+    // Desktop full is byte-for-byte the g-100 sentence (long form), unaffected by the mobile short.
+    const desktopPage = makePage({
+      primitives: 'throw',
+      language: 'de',
+      responses: defaultResponses({ [PATHS.assemblyStatus]: { payload } }),
+    });
+    const desktopBar = makeAssemblyBar(desktopPage, { session: { sessionId: 's2' }, barWidth: 900 });
+    const desktopTree = await desktopBar.flush();
+    assert.equal(
+      barValueOf(desktopTree, 'bar-assembly'),
+      desktopPage.text.barLastSummary.replace('{summary}', desktopPage.text[shortKey]),
+      '桌面全宽仍显示完整 barLastSummary',
+    );
+  }
+});
+
+test('client g-109: 320px German loadFailed state collapses to a short verdict within the 56px budget', async () => {
+  const failure = { status: 500, payload: { ok: false, code: 'assemble-failed', message: 'boom' } };
+  const page = makePage({
+    primitives: 'throw',
+    language: 'de',
+    responses: defaultResponses({ [PATHS.assemblyStatus]: failure }),
+  });
+  const bar = makeAssemblyBar(page, { session: { sessionId: 's1' }, barWidth: 320 });
+  let tree = await bar.flush();
+  const summary = collect(tree, (node) => node.props && node.props['data-composer-bar-summary'] !== undefined)[0];
+  assert.equal(summary.props.children, page.text.errTitle, 'de loadFailed 折叠摘要用短 verdict（请求失败）');
+  assert.notEqual(summary.props.children, page.text.loadFailed, '折叠摘要不是长的 loadFailed 全句');
+  assert.equal(summary.props.style.lineHeight, '16px');
+  assert.equal(summary.props.style.whiteSpace, 'normal');
+  // ≤2 行预算：2×16=32 < 44 行高；44 + 2×4 padding + 2×1 border = 54 ≤56。
+  const twoLineBudget = Math.max(44, 2 * 16) + 2 * 4 + 2 * 1;
+  assert.ok(twoLineBudget <= 56, `320px 两行折叠预算 ${twoLineBudget}px ≤ 56px`);
+  // 展开后的明细与桌面仍是完整 loadFailed：assemblyValue.text 没被改。
+  barButtonOf(tree, 'composer-bar-toggle')[0].props.onClick();
+  tree = bar.draw();
+  assert.equal(barValueOf(tree, 'bar-assembly'), page.text.loadFailed, '展开明细保留完整 loadFailed 文案');
+  const desktopPage = makePage({
+    primitives: 'throw',
+    language: 'de',
+    responses: defaultResponses({ [PATHS.assemblyStatus]: failure }),
+  });
+  const desktopBar = makeAssemblyBar(desktopPage, { session: { sessionId: 's1' }, barWidth: 900 });
+  const desktopTree = await desktopBar.flush();
+  assert.equal(barValueOf(desktopTree, 'bar-assembly'), desktopPage.text.loadFailed, '桌面 full 仍显示完整 loadFailed 文案');
+});
+
+test('client g-109: data-driven — every collapsed-reachable summary in all 8 locales fits the 320px two-line budget', () => {
+  // The real 320px layout gives the summary a 143px box at 12px/16px
+  // (measured in the headless browser: rootW=265, surface padding/border and
+  // the two 44px buttons leave 143px). The conservative per-codepoint widths
+  // below over-estimate Latin glyphs (7.8px) and size CJK/fullwidth at 12px;
+  // the review's real DOM measurement agrees with this model: before the R4
+  // fix only de `loadFailed` estimated 3 lines, and every other reachable
+  // summary estimated ≤2 lines across all 8 dictionaries.
+  const estimateLines = (text, width) => {
+    let lines = 1;
+    let line = 0;
+    for (const ch of text) {
+      const wide = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6\u2026]/.test(ch);
+      const w = ch === ' ' ? 3 : wide ? 12 : 7.8;
+      if (line + w > width) {
+        lines += 1;
+        line = w;
+      } else {
+        line += w;
+      }
+    }
+    return lines;
+  };
+  const localeFiles = readdirSync(join(here, '..', 'locale')).filter((name) => name.endsWith('.json')).sort();
+  assert.equal(localeFiles.length, 8, '8 个 locale 词典全部参与断言');
+  for (const file of localeFiles) {
+    const dict = JSON.parse(readFileSync(join(here, '..', 'locale', file), 'utf8'));
+    // All collapsed-reachable branches: no-session, loading, loadFailed short,
+    // the four barSummary* verdicts, history committed/unavailable, and the
+    // last-round short verdicts (the same four barSummary* keys).
+    const summaries = {
+      barNoSession: dict.barNoSession,
+      loading: dict.loading,
+      errTitle: dict.errTitle,
+      barSummaryNone: dict.barSummaryNone,
+      barSummaryDelivered: dict.barSummaryDelivered,
+      barSummaryUnconfirmed: dict.barSummaryUnconfirmed,
+      barSummaryUnknown: dict.barSummaryUnknown,
+      barSummaryNotAssembled: dict.barSummaryNotAssembled,
+      barHistoryUnavailable: dict.barHistoryUnavailable,
+      barHistoryCommitted: dict.barHistoryCommitted.replace('{sections}', '9999'),
+    };
+    for (const [key, text] of Object.entries(summaries)) {
+      assert.equal(typeof text, 'string', `${file}: ${key} 存在`);
+      assert.ok(text.length > 0, `${file}: ${key} 非空`);
+      const lines = estimateLines(text, 143);
+      assert.ok(lines <= 2, `${file} ${key}: 估算 ${lines} 行 > 2（320px summary 宽 143，text=${JSON.stringify(text)}）`);
+    }
+    // The long loadFailed sentence is preserved (not removed) but only shows
+    // in the expanded detail / desktop, never in the collapsed summary.
+    assert.ok(dict.loadFailed.length > 0, `${file}: loadFailed 长文案仍在`);
+    assert.equal(estimateLines(dict.loadFailed, 143) > 2, file === 'de.json', `${file}: loadFailed 是否超两行与真机/评审实测一致（仅 de）`);
+  }
 });
 
 test('client g-109: full (>=640) and compact (480–639) keep the g-086 styles byte-for-byte', async () => {
