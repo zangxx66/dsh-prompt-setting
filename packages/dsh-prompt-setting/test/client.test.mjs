@@ -20901,6 +20901,89 @@ test('client g-109: every mount and session switch starts collapsed again', asyn
   assert.deepEqual(barRegions(freshTree).map((node) => node.props['data-region']), ['bar-settings']);
 });
 
+test('client g-109: root padding is density-independent — the content-box feedback settles at the 480px edge', async () => {
+  // The ResizeObserver writes `entry.contentRect.width` (content-box) back into
+  // `barWidth`, which picks the density, which picks the root padding. If the
+  // padding differs per density, a root border-box width of 488–495px makes
+  // contentRect flip 472–479 (mobile→pad 4×2)→480–487 (compact→pad 8×2)→…
+  // forever. Simulate that loop (a fresh render per observed content width) and
+  // demand a fixed point for every integer border-box width at the edge.
+  const horizontalPaddingOf = (tree) => {
+    const raw = tree.props.style.padding;
+    assert.equal(typeof raw, 'string', '根节点带 padding 字符串');
+    const literal = /^0 ([\d.]+)px$/.exec(raw);
+    const token = /var\(--dsh-composer-dock-inset, ([\d.]+)px\)/.exec(raw);
+    const perSide = literal !== null ? Number(literal[1]) : token !== null ? Number(token[1]) : null;
+    assert.notEqual(perSide, null, `根 padding 必须可计算：${raw}`);
+    return perSide * 2;
+  };
+  for (const borderWidth of [488, 489, 490, 491, 492, 493, 494, 495, 496]) {
+    let observed = borderWidth;
+    let fixed = false;
+    const trace = [];
+    for (let step = 0; step < 4; step += 1) {
+      const page = makePage({ primitives: 'throw', responses: defaultResponses() });
+      const bar = makeAssemblyBar(page, { session: { sessionId: 's1' }, barWidth: observed });
+      const tree = await bar.flush();
+      const padding = horizontalPaddingOf(tree);
+      const next = borderWidth - padding;
+      trace.push(`${observed}->${next}`);
+      if (next === observed) {
+        fixed = true;
+        const surface = collect(tree, (node) => node.props && node.props['data-composer-bar-surface'] !== undefined)[0];
+        const mobile = surface.props.style.display === 'grid';
+        assert.equal(padding, 16, `border-box ${borderWidth}px：根水平 padding 固定，不随密度变化`);
+        if (borderWidth <= 495) assert.equal(mobile, true, `border-box ${borderWidth}px 的 content 宽是 mobile 且不再回跳`);
+        if (borderWidth === 496) assert.equal(mobile, false, '496-16=480 落回 compact，不来回切换');
+        break;
+      }
+      observed = next;
+    }
+    assert.equal(fixed, true, `border-box ${borderWidth}px 的 contentRect 回写必须收敛，实际 ${trace.join(' | ')}`);
+  }
+});
+
+test('client g-109: mobile summary uses the short verdict for a long-locale last round (German, 320px)', async () => {
+  for (const [deliveryState, shortKey] of [['delivered', 'barSummaryDelivered'], ['unconfirmed', 'barSummaryUnconfirmed']]) {
+    const record = lastRoundFixture({ lastAssembly: { ...lastRoundFixture().lastAssembly, deliveryState } });
+    const payload = assemblyFixture({ session: 's2', record, committed: committedFoldFixture(null) });
+    const page = makePage({
+      primitives: 'throw',
+      language: 'de',
+      responses: defaultResponses({ [PATHS.assemblyStatus]: { payload } }),
+    });
+    const bar = makeAssemblyBar(page, { session: { sessionId: 's2' }, barWidth: 320 });
+    let tree = await bar.flush();
+    const summary = collect(tree, (node) => node.props && node.props['data-composer-bar-summary'] !== undefined)[0];
+    assert.equal(summary.props.children, page.text[shortKey], '德语 lastAssembly 折叠摘要只用短 verdict');
+    assert.ok(!summary.props.children.includes(page.text.assemblyLastTitle), '摘要不带「Letzte Runde」前缀');
+    assert.equal(summary.props.style.whiteSpace, 'normal');
+    assert.equal(summary.props.style.overflowWrap, 'anywhere');
+    assert.equal(summary.props.style.textOverflow, undefined, '摘要不以省略号截断');
+    // Expanding keeps the full sentence in the assembly detail region (desktop口径 unchanged).
+    barButtonOf(tree, 'composer-bar-toggle')[0].props.onClick();
+    tree = bar.draw();
+    assert.equal(
+      barValueOf(tree, 'bar-assembly'),
+      page.text.barLastSummary.replace('{summary}', page.text[shortKey]),
+      '展开明细里的 bar-assembly 仍是完整 barLastSummary',
+    );
+    // Desktop full is byte-for-byte the g-100 sentence (long form), unaffected by the mobile short.
+    const desktopPage = makePage({
+      primitives: 'throw',
+      language: 'de',
+      responses: defaultResponses({ [PATHS.assemblyStatus]: { payload } }),
+    });
+    const desktopBar = makeAssemblyBar(desktopPage, { session: { sessionId: 's2' }, barWidth: 900 });
+    const desktopTree = await desktopBar.flush();
+    assert.equal(
+      barValueOf(desktopTree, 'bar-assembly'),
+      desktopPage.text.barLastSummary.replace('{summary}', desktopPage.text[shortKey]),
+      '桌面全宽仍显示完整 barLastSummary',
+    );
+  }
+});
+
 test('client g-109: full (>=640) and compact (480–639) keep the g-086 styles byte-for-byte', async () => {
   const dataRegions = ['bar-sections', 'bar-user-layer', 'bar-workspace-layer', 'bar-assembly'];
   for (const [width, density] of [

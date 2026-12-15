@@ -3008,7 +3008,7 @@ window.__ModuleLoader__.load({
           : t('barSummaryNotAssembled');
         const basis = typeof last.deliveryBasis === 'string' ? fmt(t('assemblyLastBasis'), { basis: last.deliveryBasis }) : '';
         return {
-          text: fmt(t('barLastSummary'), { summary }),
+          text: fmt(t('barLastSummary'), { summary }), short: summary,
           tone: assembled && delivered ? 'normal' : 'warn',
           title: [
             t('assemblyLastTitle'),
@@ -13419,7 +13419,7 @@ window.__ModuleLoader__.load({
         composerBarRegionOf({ region: 'bar-workspace-layer', mobile: isMobile, icon: 'workspace', label: compact ? '' : t('barWorkspaceLabel'), value: workspaceLine.text, tone: workspaceLine.tone, title: workspaceLine.title }),
         composerBarRegionOf({ region: 'bar-assembly', mobile: isMobile, icon: 'assembly', label: compact ? '' : t('barAssemblyLabel'), value: assemblyValue.text, tone: assemblyValue.tone, title: assemblyValue.title }),
       ];
-      const mobileSummary = h('span', { 'data-composer-bar-summary': '', style: { gridColumn: '1', gridRow: '1', alignSelf: 'center', minWidth: 0, fontSize: 12, lineHeight: '16px', fontWeight: 500, color: composerBarToneColor(assemblyValue.tone), whiteSpace: 'normal', overflowWrap: 'anywhere' } }, assemblyValue.text);
+      const mobileSummary = h('span', { 'data-composer-bar-summary': '', style: { gridColumn: '1', gridRow: '1', alignSelf: 'center', minWidth: 0, fontSize: 12, lineHeight: '16px', fontWeight: 500, color: composerBarToneColor(assemblyValue.tone), whiteSpace: 'normal', overflowWrap: 'anywhere' } }, assemblyValue.short === undefined ? assemblyValue.text : assemblyValue.short);
       const mobileDetails = h('div', { id: detailsId, 'data-composer-bar-details': expanded ? 'expanded' : 'collapsed', style: { display: expanded ? 'flex' : 'none', flexDirection: 'column', gap: 6, minWidth: 0, gridColumn: '1 / -1', gridRow: '2' } },
         expanded ? [...dataRegions(true), h('div', { 'data-composer-bar-details-actions': '', style: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8 } }, refreshButton)] : null,
       );
@@ -13451,7 +13451,7 @@ window.__ModuleLoader__.load({
               'calc(var(--dsh-composer-card-max-width, 920px) - var(--dsh-composer-dock-inset, 8px)'
               + ' - var(--dsh-composer-dock-inset, 8px))',
             margin: '0 auto 6px',
-            padding: mobile ? '0 4px' : '0 var(--dsh-composer-dock-inset, 8px)',
+            padding: '0 var(--dsh-composer-dock-inset, 8px)',
             flex: 'none',
           },
         },

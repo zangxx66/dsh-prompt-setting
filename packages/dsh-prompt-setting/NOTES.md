@@ -12064,6 +12064,8 @@ retired entry omits it.*）。插件 `core/committed.js` 原先照抄这个口�
 
 ## 187. g-109：装配状态栏移动端适配（容器宽度 <480px 的多行网格 + 完整值 + 44px 触控）（2026-12-15，基线 `9eeb52e`，隔离工作树 `g-109-att-01`）
 
+> 状态：本节的移动端「多行网格」形态已被 §188 的 R2/R3「单行摘要 + 点开看详情」取代；阈值与数据层/轮询结论仍适用。
+
 **目标**：`conversation.input.dock` 的只读装配状态栏此前只有 g-086 的 <640 compact
 （隐藏标签/品牌名、单行 nowrap、值省略号、16px 图标按钮）。在 320–430 的手机宽度下
 四个数据值被挤成 `…`，按钮只有 16px 命中区。本次仅改客户端展示层，给状态栏加第三档
@@ -12212,4 +12214,70 @@ compact、≥640 full）与数据层/轮询/开关语义不动。
 - 未验证项：未上实体手机（浏览器设备仿真）；其余 7 语言未逐语言截图，只经 locale 键位门禁与单测
   （复用既有 expand/collapse 键）；真机当前会话无装配轮次，摘要显示 `None yet`（等于 full 的
   `bar-assembly`，有轮次时为「已装配 · 已送达」等）；宿主自身 composer 的移动端布局不在本目标内。
+
+### §188 R3 返工（评审 BLOCK-1/BLOCK-2，2026-12-16，同一工作树 `g-109-att-02`，基线 `920d389`）
+
+> 最终数字以本小节为准：g-109 单测 **9 例**、全量 **1187 pass / 0 fail**、`verify.mjs` **6 步 / 0 失败**。
+> 上文 R2 段的 7 例 / 1185 是返工前快照；旧多行形态见 §187（已注明被 §188 取代）。
+
+**BLOCK-1 · 密度—padding 自反馈环（已修）**：
+- 根因：R2 的根 `padding` 写成 `mobile ? '0 4px' : '0 var(--dsh-composer-dock-inset, 8px)'`；ResizeObserver
+  回写 `entry.contentRect.width`（content-box）。根 border-box 488–495px 时 content 在
+  472–479（mobile）与 480–487（compact）之间来回，每轮 padding 8×2 ↔ 4×2 使内容宽度反复跨过
+  480 阈值——真机在视口 543–550px 采样可见 grid/flex 无限交替。
+- 修法（选方案①）：根 padding 与密度解耦，所有档位统一 `'0 var(--dsh-composer-dock-inset, 8px)'`；
+  不再有 `mobile ? '0 4px'`。验证在 `488–495`（内容 472–479）稳定 mobile，`496`（内容 480）稳定
+  compact；`16-composer-bar.js` 行数仍 1161，锚点/SEGMENTS 不变。`client.js` 只经
+  `client-build --write` 重建。
+- 单测：新增 1 例「root padding is density-independent — the content-box feedback settles at
+  the 480px edge」：以真实 root border-box 488–496px 为边界，把每次渲染的 root padding 从
+  `tree.props.style.padding` 算出并模拟 `contentRect` 回写（fresh render / 每次观测宽度），要求
+  4 步内收敛、padding 恒为 16（8×2）、488–495 mobile、496 compact。修前（负向对照 `/tmp/g109-r2b-neg1`
+  把 padding 改回 `mobile ? '0 4px' : …`）该例 **1 fail / 8 pass**，其余 8 例仍绿；还原全绿。
+- 真机：`/tmp/g109-r2b-evidence/boundary.json`（脚本 `/tmp/g109-r2b-boundary.mjs`）。542–551 每个
+  整数视口各 reload 后采样 **100 次 × 30ms**：543–550（rootW 488–495）100 次全部
+  `display=grid / gap=6px 4px / height=54 / toggle=true`，`transitions=0`；542(rootW487) 同 mobile
+  稳定；551(rootW496) 稳定 `display=flex / gap=12px / height=42 / toggle=false`。`allStable /
+  allExpectedShape / edgeRootWidths` 全 true。
+
+**BLOCK-2 · 320px 德语长摘要超 56px（已修）**：
+- 根因：移动摘要直接用 `assemblyValue.text`；当 `record.lastAssembly` 存在时 `composerBarAsideValue`
+  返回 `barLastSummary`（`barLastSummary` 德语 `Letzte Runde · Zusammenstell…`），在 320px
+  DOM 实测排 3 行 48px → surface 58px > 56px。
+- 修法：`04-helpers-a.js` 的 `composerBarAsideValue` 在 lastAssembly 的既有返回行上追加
+  `short: summary`（仅同行的 `barSummary*` 短 verdict，德语 `Zusammengestellt · zugestellt` 等）；
+  `16-composer-bar.js` 的 `data-composer-bar-summary` 改取 `assemblyValue.short ?? assemblyValue.text`。
+  `assemblyValue.text`（完整 `barLastSummary`）不变：展开明细的 `bar-assembly` 与桌面全宽仍逐字
+  显示长句；tone 仍由同一 `assembled && delivered` 规则决定。04 段仍 952 行、16 段仍 1161 行（无新增行）。
+- 单测：新增 1 例「mobile summary uses the short verdict for a long-locale last round (German,
+  320px)」覆盖德语 `lastAssembly` delivered / unconfirmed：折叠摘要 == `barSummaryDelivered` /
+  `barSummaryUnconfirmed`、不含 `Letzte Runde`、无 ellipsis 样式；展开明细 `bar-assembly` 仍完整
+  `barLastSummary`；桌面 900px full 仍完整长句；负向对照 `/tmp/g109-r2b-neg2` 把摘要改回
+  `assemblyValue.text` → 该例 **1 fail / 8 pass**，其余 8 例仍绿；还原全绿。
+- 真机（320×568，DOM 文案替换，沿用评审建议）：替换为德语三条短 verdict
+  `Zusammengestellt · zugestellt / unbestätigt / unbekannt`，每条均 **2 行 × 16px = 32px**，
+  summary 宽 143px，surface 仍 **54px ≤56px**，`summaryInsideSurface` / `fitsWithoutClipping` /
+  `root/surface/pageNoOverflow` / `togglePresent` 全 true，`textOverflow=clip` 不是省略截断；
+  证据 `/tmp/g109-r2b-evidence/german-320.json`、`german-320.png`（脚本 `/tmp/g109-r2b-german.mjs`）。
+
+**R3 全量回归与真机复测**：
+- `node --test test/*.test.mjs`：**1187 pass / 0 fail**（g-109 9 例；其余测试未改）。
+- `node scripts/verify.mjs`：**6 步 / 0 失败**（check-refs / client-build --check / locale-pack --check /
+  prepare / check-compat / 全量 test）；`git diff --check` 干净（CONTRACT 8854 行尾空格与 NOTES
+  末尾空行已清）。
+- 真机标准六视口（`/tmp/g109-r2b-evidence/measure.json`，脚本 `/tmp/g109-r2b-measure.mjs`）：
+  320×568、360×640、375×667、390×844、414×896、430×932 每宽度 **25/25 PASS**（390 加键盘 Space
+  **26/26**）；折叠 surface **54px**、summary `None yet` 单行（320 宽 143px）、无横向溢出、折叠无
+  四区；展开四区 label/值完整换行、展开高 264px、三按钮 44×44 命中自身；tone/hue 同 full。
+  桌面 1440×900 full 9/9、600×900 compact 9/9、同页 320→600→1440→320 切换 4/4（gap 12px/6px 4px
+  正常回归，未被移动端长写污染）。
+- 真机真实点击（`/tmp/g109-r2b-evidence/{320x568,390x844}-clicks.json`、`clicks.json`，脚本
+  `/tmp/g109-r2b-clicktest.mjs`）：320 与 390×844 各 **6/6 PASS**（展开→刷新 3 条 GET
+  snapshot/overrides/assembly-status 且 state ready→设置弹窗→Esc 后 bar 仍在→收起）。
+- 清理顺手项：CONTRACT §25 补 R3（根 padding 恒一、短 verdict、测试 9 例、行数 952/1161）；
+  §187 标题后加「已被 §188 的 R2/R3 单行摘要取代」；CHANGELOG g-109 数字改 9 例、测试点措辞与
+  实际 9 例一一对应，并补 R3 两点；NOTES 末尾恢复单换行、无行尾空白。`locale` JSON 未动（仍复用
+  既有 `expand`/`collapse`，无新键、键数/生成段行数不变），未改依赖/host/REST。
+- R3 未验证项：同 R2（未上实体手机；未逐语言截图，德语只做真机 DOM 替换测高 + 单测；真机当前会话
+  无装配轮次，摘要显示 `None yet`；其余 7 语言仅经 locale 门禁/单测）。
 
