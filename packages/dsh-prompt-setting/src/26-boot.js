@@ -244,7 +244,7 @@
           AIM_TIMEOUT_MS: COMPOSER_BAR_AIM_TIMEOUT_MS,
           // g-086 R3: the width→density policy (labels off below 640px).
           densityOf: composerBarDensityOf,
-          COMPACT_WIDTH: COMPOSER_BAR_COMPACT_WIDTH,
+          COMPACT_WIDTH: COMPOSER_BAR_COMPACT_WIDTH, MOBILE_WIDTH: COMPOSER_BAR_MOBILE_WIDTH,
           // g-086 R5: the on/off preference bus (settings page ⇄ bar).
           enabled: () => composerBarEnabled(),
           setEnabled: setComposerBarEnabled,

@@ -12061,3 +12061,73 @@ retired entry omits it.*）。插件 `core/committed.js` 原先照抄这个口�
   active」→ `committed.test.mjs` **14 pass / 2 fail**（空白边界用例 + revoked/retired 区分用例红）、
   `route.test.mjs` 的 g-108 新用例红；还原后 16/16 与 route 全绿。可见字符不误标的用例在
   改坏时仍绿，说明它测的是另一个方向。
+
+## 187. g-109：装配状态栏移动端适配（容器宽度 <480px 的多行网格 + 完整值 + 44px 触控）（2026-12-15，基线 `9eeb52e`，隔离工作树 `g-109-att-01`）
+
+**目标**：`conversation.input.dock` 的只读装配状态栏此前只有 g-086 的 <640 compact
+（隐藏标签/品牌名、单行 nowrap、值省略号、16px 图标按钮）。在 320–430 的手机宽度下
+四个数据值被挤成 `…`，按钮只有 16px 命中区。本次仅改客户端展示层，给状态栏加第三档
+`mobile`。
+
+**决策**：
+- 档位由状态栏容器自身的 `barWidth` 决定（现有 ResizeObserver 量根节点、`props.barWidth`
+  可注入），与 compact 同源；不看 UA/视口/媒体查询。阈值
+  `COMPOSER_BAR_MOBILE_WIDTH = 480`，判定是严格 `< 480`：`barWidth == 480` 仍是 compact，
+  从而 g-086 的 480–639 compact 区间一个像素不变；`>=640` 仍 full；0/null/NaN 仍 full。
+- 移动端形态：surface 变成纵向 flex 栈（gap 6 / padding 8px 10px / radius 16）；四个数据分区
+  各自是一行满宽 CSS grid（icon+label 第一行，当前值 `grid-column: 1 / -1` 第二行，
+  `white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere`）。
+  label 复用既有 locale 键（`viewSections`/`barUserLabel`/`barWorkspaceLabel`/`barAssemblyLabel`），
+  不新增文案；品牌区在移动端整块隐藏，让出宽度。五区顺序、`data-tone`、`data-bar-hue`、
+  `role=status`、`aria-live=polite` 均不变。
+- 触控：只有刷新/设置两个按钮在移动端 `padding: 14px; min-width/min-height: 44px;
+  box-sizing: border-box`（16px 图标 + 2×14 = 44×44），`aria-label`/`title`/`data-action`
+  与点击处理原样保留；设置分区 `justify-content: flex-end`。不扩大其他区域的可点面积。
+- 被否方案：① 只加「展开/更多」按钮 —— 多一层交互且要新增文案/可访问性状态，关键值仍默认
+  不可见；② 横向滚动 —— 违反「无横向溢出」，且藏起数据值；③ 320px 下双列 —— 8 语言里
+  德语 `Arbeitsbereich`、俄语 `Переопределений` 等 label/值会挤；④ 改 live 数据层或在
+  17 段加阈值逻辑 —— 本目标只做展示层，读触发/节流/轮询/开关零请求都不动。
+- **行预算**：`16-composer-bar.js` 原来 1161 行（含声明行，预算按 1160 计，上限 1200）。
+  本次没有新切段：移动分支全部是 `composerBarDensityOf(barWidth) === 'mobile'` 的条件展开/
+  三元，并压缩了同一段里的旧注释，使段正文仍为 1160 行、`SEGMENTS` 区间与架构地图锚点
+  （`composerBarIconOf` 12476、`composerBarDispatchSettingsShortcut` 12769、
+  `ComposerAssemblyBar` 13150）逐字不动；只改真源 + `client-build --write` 重建 client.js，
+  没有手改生成物。`__internals.composerBar` 在同一行追加 `MOBILE_WIDTH`，26-boot 行数不变。
+
+**测试**：
+- `test/client.test.mjs` 末尾新增 `#region g-109` 5 例：阈值边界（1/320/360/375/390/414/430/479
+  → mobile，480/481/560/639 → compact，640/900 → full，null/undefined/0/-1/NaN/'390' → full）；
+  ResizeObserver 回调 390→移动、640→full、480→compact 的往返；320/360/375/390/414/430 六宽度下
+  五个 data-region 在且顺序对、四个 label 文本、四个值逐字等于桌面 full、值/标签可换行不截断
+  样式、tone/hue 不变、role/aria-live 不变；两按钮 44×44、图标 16、aria-label 本地化；
+  640/900/480/560/639 五组 full/compact 无任何移动端属性（display/flex/white-space/ellipsis/
+  padding 等）。
+- `node scripts/verify.mjs`：**6 步 / 0 失败**（check-refs / client-build --check /
+  locale-pack --check / prepare / check-compat / 全量测试）；`node --test test/*.test.mjs`：
+  **1183 pass / 0 fail**（g-108 基线 1178 + 新增 5；`client-source` 27 例仍绿，无段表改动）。
+- 负向对照（临时副本 `/tmp/g109-neg`，未改工作树）：把 `if (width < COMPOSER_BAR_MOBILE_WIDTH)
+  return 'mobile'` 改成 `width < 1` → g-109 5 例 **4 fail / 1 pass**（full/compact 不变那例仍绿，
+  因为它测的正是没坏的方向）；把移动按钮 `padding:14;minWidth:44;minHeight:44` 改成
+  `0/16/16` → g-109 5 例 **1 fail / 4 pass**（只有触控例红）。还原后全绿。
+- 真实浏览器（隔离）：`DSH_HOME=/tmp/g109home`（从 g107home3 复制，插件用本 worktree 的
+  `client.js/src` 覆盖安装），`dsh --profile probe --no-open --host 127.0.0.1 --port 3214`，
+  headless Chrome + CDP 9225（`--remote-debugging-port`）；通过 `/api/session/create` 建真实
+  session、`/api/workspace/create` 注册 `/tmp/g109home/work`，页面出现
+  `data-region="composer-assembly-bar"`。`Emulation.setDeviceMetricsOverride` 测了 320×568、
+  360×640、375×667、390×844、414×896、430×932：12 项断言全 PASS —— root/surface
+  `scrollWidth <= clientWidth`、页面无横向溢出、五区可见、四值都在 surface 内且
+  `whiteSpace=normal/overflow=visible/textOverflow=clip` 且 `scrollWidth<=clientWidth`、label
+  全有且非空、与 composer 输入区不重叠、两按钮 rect ≥44×44 且中心点 `elementFromPoint` 命中
+  按钮、aria-label 非空、role=status + aria-live=polite。证据
+  `/tmp/g109-evidence/{width}x{height}.json|png`、脚本 `/tmp/g109-measure.mjs`。真实鼠标点击
+  （CDP Input）：390×844 与 320×568 下点刷新 → 3 条 GET
+  `/prompt-setting/{snapshot,overrides,assembly-status}?session=…`，state 仍 ready；点设置 →
+  `data-shortcut-modal="settings"` 对话框打开（文本含 Prompt settings），Esc 关闭后 bar 仍在；
+  证据 `/tmp/g109-evidence/320x568-clicks.json`、`390x844-clicks.json` 与
+  `/tmp/g109-clicktest.mjs`。桌面 1440×900（barWidth≈758）full（4 label、按钮 16px、
+  row/nowrap/gap12/radius999），600×900（barWidth≈545）compact（label 0 个、按钮 16px），
+  截图与 JSON 在 `/tmp/g109-evidence/desktop-1440x900.*`、`compact-600x900.*`；同一页面顺序
+  改变视口 320→430→1440→600 时 ResizeObserver 实时切换档位。
+- 未验证项：未在实体手机上验证（浏览器设备仿真，非实体触屏）；其余 7 种语言的词条只经
+  locale 键位门禁与单测（移动端文案复用既有键），未逐语言截图；宿主自身的 composer 移动端
+  布局不在本目标内。

@@ -20632,3 +20632,193 @@ test('client g-102: unmount cleanup clears the armed history retry timer', async
   await settle();
   assert.equal(page.router.calls.length, 3, '卸载后不再有重试读');
 });
+
+// #region g-109: composer bar mobile layout
+
+test('client g-109: mobile is a container-width tier — 479 is mobile, 480–639 compact, 640 full', () => {
+  const page = makePage({ primitives: 'throw', responses: defaultResponses() });
+  const policy = page.loaded.module.__internals.composerBar;
+  assert.equal(policy.MOBILE_WIDTH, 480);
+  for (const width of [1, 320, 360, 375, 390, 414, 430, 479]) {
+    assert.equal(policy.densityOf(width), 'mobile', `${width}px 走移动端`);
+  }
+  assert.equal(policy.densityOf(480), 'compact', '480 是既有 compact 的下边界，仍为 compact');
+  for (const width of [481, 560, 639]) {
+    assert.equal(policy.densityOf(width), 'compact', `${width}px 仍为 compact`);
+  }
+  for (const width of [640, 900]) {
+    assert.equal(policy.densityOf(width), 'full', `${width}px 仍为 full`);
+  }
+  for (const unknown of [null, undefined, 0, -1, Number.NaN, '390']) {
+    assert.equal(policy.densityOf(unknown), 'full', `未知宽度 ${String(unknown)} 仍按 full`);
+  }
+});
+
+test('client g-109: ResizeObserver width — not the viewport — switches the bar to mobile and back', async () => {
+  const page = makePage({ primitives: 'throw', responses: defaultResponses() });
+  const seen = [];
+  class FakeResizeObserver {
+    constructor(callback) {
+      this.callback = callback;
+    }
+    observe(node) {
+      seen.push({ node, callback: this.callback });
+    }
+    disconnect() {}
+  }
+  const bar = makeAssemblyBar(page, { session: { sessionId: 's1' }, ResizeObserver: FakeResizeObserver });
+  let tree = await bar.flush();
+  const surfaceOf = (drawn) =>
+    collect(drawn, (node) => node.props && node.props['data-composer-bar-surface'] !== undefined)[0];
+  assert.equal(surfaceOf(tree).props.style.flexDirection, undefined, '没有测量值时不提前进入移动端');
+  assert.equal(typeof tree.props.ref, 'function', '根节点带着测量 ref');
+  tree.props.ref({ clientWidth: 390 });
+  tree = bar.draw();
+  assert.equal(surfaceOf(tree).props.style.flexDirection, 'column', '390 的容器宽度触发移动端');
+  assert.equal(seen.length, 1, 'ResizeObserver 挂在根节点');
+  seen[0].callback([{ contentRect: { width: 640 } }]);
+  tree = bar.draw();
+  assert.equal(surfaceOf(tree).props.style.flexDirection, undefined, '回到 >=640 就是 full 形态');
+  seen[0].callback([{ contentRect: { width: 480 } }]);
+  tree = bar.draw();
+  assert.equal(surfaceOf(tree).props.style.flexDirection, undefined, '480 仍是 compact（无移动端网格）');
+  assert.equal(
+    collect(tree, (node) => node.props && node.props['data-bar-label'] !== undefined).length,
+    0,
+    '480 的 compact 依旧不显示 label',
+  );
+});
+
+test('client g-109: mobile bars keep all five regions, show labels and the full values (320–430px)', async () => {
+  const widths = [320, 360, 375, 390, 414, 430];
+  const dataRegions = ['bar-sections', 'bar-user-layer', 'bar-workspace-layer', 'bar-assembly'];
+  const widePage = makePage({ primitives: 'throw', responses: defaultResponses() });
+  const wide = makeAssemblyBar(widePage, { session: { sessionId: 's1' }, barWidth: 900 });
+  const wideTree = await wide.flush();
+  const expectedValues = Object.fromEntries(dataRegions.map((region) => [region, barValueOf(wideTree, region)]));
+  const expectedTones = Object.fromEntries(dataRegions.map((region) => [region, barRegionOf(wideTree, region).props['data-tone']]));
+  const expectedHues = Object.fromEntries(dataRegions.map((region) => [region, barRegionOf(wideTree, region).props['data-bar-hue']]));
+  const expectedLabels = {
+    'bar-sections': widePage.zh.viewSections,
+    'bar-user-layer': widePage.zh.barUserLabel,
+    'bar-workspace-layer': widePage.zh.barWorkspaceLabel,
+    'bar-assembly': widePage.zh.barAssemblyLabel,
+  };
+  for (const width of widths) {
+    const page = makePage({ primitives: 'throw', responses: defaultResponses() });
+    const bar = makeAssemblyBar(page, { session: { sessionId: 's1' }, barWidth: width });
+    const tree = await bar.flush();
+    assert.equal(tree.props['data-region'], 'composer-assembly-bar');
+    assert.equal(tree.props.role, 'status', 'role=status 保留');
+    assert.equal(tree.props['aria-live'], 'polite', 'aria-live=polite 保留');
+    assert.deepEqual(
+      barRegions(tree).map((node) => node.props['data-region']),
+      ['bar-sections', 'bar-user-layer', 'bar-workspace-layer', 'bar-assembly', 'bar-settings'],
+      `${width}px: 五个 data-region 全部在且顺序不变`,
+    );
+    assert.equal(
+      collect(tree, (node) => node.props && node.props['data-bar-brand'] !== undefined).length,
+      0,
+      `${width}px: 移动端收起品牌区，把整行让给数据`,
+    );
+    const surface = collect(tree, (node) => node.props && node.props['data-composer-bar-surface'] !== undefined)[0];
+    assert.equal(surface.props.style.flexDirection, 'column');
+    assert.equal(surface.props.style.flexWrap, 'nowrap');
+    assert.equal(surface.props.style.alignItems, 'stretch');
+    assert.equal(surface.props.style.gap, 6);
+    assert.equal(surface.props.style.padding, '8px 10px');
+    for (const region of dataRegions) {
+      const node = barRegionOf(tree, region);
+      assert.equal(node.props.style.display, 'grid', `${width}px ${region} 为网格行`);
+      assert.equal(node.props.style.flex, '0 1 auto', `${width}px ${region} 在列向 flex 中不撑高`);
+      assert.equal(barLabelOf(tree, region), expectedLabels[region], `${width}px ${region} 有可见 label`);
+      assert.equal(
+        barValueOf(tree, region),
+        expectedValues[region],
+        `${width}px ${region} 当前值未截断（与桌面 full 逐字相同）`,
+      );
+      const value = barValueNodeOf(tree, region);
+      assert.equal(value.props.style.whiteSpace, 'normal', '值可换行，不再 nowrap');
+      assert.equal(value.props.style.overflow, 'visible');
+      assert.equal(value.props.style.textOverflow, 'clip');
+      assert.equal(value.props.style.overflowWrap, 'anywhere');
+      assert.equal(value.props.style.gridColumn, '1 / -1');
+      assert.equal(node.props['data-tone'], expectedTones[region], 'data-tone 不回归');
+      assert.equal(node.props['data-bar-hue'], expectedHues[region], 'data-bar-hue 不回归');
+    }
+  }
+});
+
+test('client g-109: mobile refresh/settings hit boxes are >=44px and keep their aria-labels', async () => {
+  const page = makePage({ primitives: 'throw', responses: defaultResponses() });
+  const bar = makeAssemblyBar(page, { session: { sessionId: 's1' }, barWidth: 390 });
+  const tree = await bar.flush();
+  const zh = page.zh;
+  for (const [action, iconName, label] of [
+    ['composer-bar-refresh', 'refresh', zh.refresh],
+    ['composer-bar-settings', 'settings', zh.nav],
+  ]) {
+    const [button] = barButtonOf(tree, action);
+    assert.notEqual(button, undefined, `${action} 仍在`);
+    assert.equal(button.props.type, 'button');
+    assert.equal(button.props['aria-label'], label, `${action} 的 aria-label 保留且本地化`);
+    assert.equal(button.props.style.padding, 14);
+    assert.equal(button.props.style.minWidth, 44);
+    assert.equal(button.props.style.minHeight, 44);
+    assert.equal(button.props.style.boxSizing, 'border-box');
+    const icon = collect(button, (node) => node.props && node.props['data-bar-icon'] === iconName)[0];
+    assert.notEqual(icon, undefined);
+    assert.equal(icon.props.width, 16, '图标视觉仍是 16px');
+    assert.equal(icon.props.height, 16);
+    assert.ok(icon.props.width + button.props.style.padding * 2 >= 44, '16 + 2×14 = 44');
+  }
+  const settings = barRegionOf(tree, 'bar-settings');
+  assert.equal(settings.props.style.justifyContent, 'flex-end', '操作区在移动端右对齐');
+  assert.equal(collect(settings, (node) => node.props && node.props['data-bar-actions'] !== undefined).length, 1);
+});
+
+test('client g-109: full (>=640) and compact (480–639) keep the g-086 styles byte-for-byte', async () => {
+  const dataRegions = ['bar-sections', 'bar-user-layer', 'bar-workspace-layer', 'bar-assembly'];
+  for (const [width, density] of [
+    [640, 'full'],
+    [900, 'full'],
+    [480, 'compact'],
+    [560, 'compact'],
+    [639, 'compact'],
+  ]) {
+    const page = makePage({ primitives: 'throw', responses: defaultResponses() });
+    const bar = makeAssemblyBar(page, { session: { sessionId: 's1' }, barWidth: width });
+    const tree = await bar.flush();
+    const surface = collect(tree, (node) => node.props && node.props['data-composer-bar-surface'] !== undefined)[0];
+    assert.equal(surface.props.style.flexDirection, undefined, `${width}px 不变形为移动列`);
+    assert.equal(surface.props.style.flexWrap, 'nowrap');
+    assert.equal(surface.props.style.alignItems, 'center');
+    assert.equal(surface.props.style.gap, 12);
+    assert.equal(surface.props.style.padding, '5px 12px');
+    assert.equal(surface.props.style.borderRadius, 999);
+    for (const region of dataRegions) {
+      const node = barRegionOf(tree, region);
+      assert.equal(node.props.style.display, 'flex');
+      assert.equal(node.props.style.flex, '0 1 auto');
+      const value = barValueNodeOf(tree, region);
+      assert.equal(value.props.style.whiteSpace, 'nowrap');
+      assert.equal(value.props.style.overflow, 'hidden');
+      assert.equal(value.props.style.textOverflow, 'ellipsis');
+      assert.equal(value.props.style.gridColumn, undefined);
+      assert.equal(value.props.style.overflowWrap, undefined);
+    }
+    assert.equal(barRegionOf(tree, 'bar-settings').props.style.justifyContent, undefined);
+    const labelCount = collect(tree, (node) => node.props && node.props['data-bar-label'] !== undefined).length;
+    assert.equal(labelCount, density === 'full' ? 4 : 0, `${width}px 的 label 策略不变`);
+    const brandNameCount = collect(tree, (node) => node.props && node.props['data-bar-brand-name'] !== undefined).length;
+    assert.equal(brandNameCount, density === 'full' ? 1 : 0, `${width}px 的品牌名策略不变`);
+    for (const action of ['composer-bar-refresh', 'composer-bar-settings']) {
+      const [button] = barButtonOf(tree, action);
+      assert.equal(button.props.style.padding, 0, `${width}px ${action} 不出现移动端内边距`);
+      assert.equal(button.props.style.minWidth, undefined);
+      assert.equal(button.props.style.minHeight, undefined);
+    }
+  }
+});
+
+// #endregion
