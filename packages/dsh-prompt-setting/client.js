@@ -13277,7 +13277,7 @@ window.__ModuleLoader__.load({
           : phase !== 'ready'
             ? { text: t('loading'), tone: 'unknown' }
             : read.assembly === null
-              ? { text: t('loadFailed'), tone: 'error' }
+              ? { text: t('loadFailed'), tone: 'error', short: t('errTitle') }
               : notice === null
               ? // g-100: no key node is not「暂无」— a historical conversation
                 // still has a latest round or a committed set to state.

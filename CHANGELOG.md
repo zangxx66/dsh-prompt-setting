@@ -22,13 +22,17 @@ Mobile composer assembly bar: a single-line summary with expandable details (g-1
   与密度解耦（所有档位同一 dock-inset 值），消除 480px 边界的 content-box 自反馈
   振荡（543–550px 视口稳定）；最新轮次 (`lastAssembly`) 的折叠摘要只用短
   `barSummary*` verdict，不带「最近一轮」前缀（德语 320px 仍 ≤56px），完整句只在
-  展开明细/桌面显示。 **/ A third
+  展开明细/桌面显示。**R4**：失败态 (`loadFailed`) 折叠摘要改用短 `errTitle`（德语
+  `Anfrage fehlgeschlagen`），完整失败句只留在展开明细/桌面；8 语言数据驱动单测与
+  320px 真机扫描确认所有折叠可达摘要 ≤2 行、surface ≤56px。 **/ A third
   `mobile` tier is keyed off the same measured container width; below 480px it
   collapses to a single summary row (verdict + toggle + settings) with no detail
   regions rendered, while compact and full are untouched. R3 makes the root
   padding density-independent (no content-box feedback oscillation at the 480px
   edge) and uses the bare `barSummary*` verdict for the collapsed last-round
-  summary (the full locale sentence stays in the expanded/desktop region).**
+  summary (the full locale sentence stays in the expanded/desktop region). R4
+  adds the short `errTitle` failure verdict and guards every collapse-reachable
+  summary across all 8 locales (data-driven test + 320px DOM scan).**
 - **展开/收起**：原生 `button` 同步 `aria-expanded` / `aria-controls`，可键盘操作，
   `aria-label` 复用现有 8 语言 `expand` / `collapse` 键；展开显示四个 `data-region`
   数据区（label 可见、值完整换行可读）与刷新入口，收起后明细不再渲染（无隐藏焦点）；
@@ -41,12 +45,13 @@ Mobile composer assembly bar: a single-line summary with expandable details (g-1
   零请求、设置入口降级行为全部不变；480–639 compact 与 ≥640 full 零回归，无新增
   依赖、无 host/REST 改动。 **/ All three buttons get 44×44 hit boxes; semantics
   and data behaviour are unchanged, and compact/full keep their g-086 DOM/styles.**
-- **测试与文档**：`test/client.test.mjs` 的 g-109 用例更新为 9 例（阈值边界、
-  ResizeObserver 切换、折叠默认态与摘要、展开/收起往返与 aria、六宽度可读性、
-  44px 触控、挂载/会话切换默认折叠、根 padding 密度无关的 content-box 反馈固定点、
-  德语 lastAssembly 短摘要、full/compact 回归）；`CONTRACT.md` §25 与 `NOTES.md`
-  §188 记录简化后的移动端形态与阈值；真实浏览器 320×568、390×844、543–550 边界
-  与桌面 1440×900 / compact 600×900 验证，证据见 NOTES §188。
+- **测试与文档**：`test/client.test.mjs` 的 g-109 用例更新为 11 例（1 阈值边界；
+  2 ResizeObserver 切换；3 折叠默认态与六宽度摘要；4 展开/收起往返与 aria/四区可读；
+  5 44px 触控与 aria-label；6 挂载/会话切换默认折叠；7 根 padding 密度无关的
+  content-box 反馈固定点；8 德语 lastAssembly 短摘要；9 320px de loadFailed 短摘要；
+  10 8 语言折叠可达摘要 ≤2 行数据驱动；11 full/compact 回归）；`CONTRACT.md` §25 与
+  `NOTES.md` §188 记录简化后的移动端形态与阈值；真实浏览器 320×568、390×844、
+  543–550 边界与桌面 1440×900 / compact 600×900 验证，证据见 NOTES §188。
 
 **保留段通知文案本地化：替换 / 撤销 / 退休通知按宿主语言注入（g-106）。 /
 Localized transition notices for the owned prompt section (g-106).**

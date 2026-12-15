@@ -8866,11 +8866,18 @@ the user agent. Thresholds, with the g-086 values unchanged:
   `Unconfirmed` / `Unknown` / `NotAssembled` verdict derived for
   `record.lastAssembly` by `composerBarAsideValue` (`04-helpers-a.js`, which
   also keeps the full `text = barLastSummary` for the expanded region and
-  desktop) — and falls back to `assemblyValue.text` otherwise. This keeps the
-  R3 long-locale case ≤56px: at 320px German `Zusammengestellt · zugestellt`
-  (29 chars) wraps to two lines inside the 44px row, surface stays 54px; the
-  `Letzte Runde · …` prefix and the full value remain in the expanded
-  `bar-assembly` region. Row 1, column 2 is the `bar-settings` cell holding the
+  desktop) — or the short failure verdict `t('errTitle')` added to the
+  `read.assembly === null` (`loadFailed`) branch — and falls back to
+  `assemblyValue.text` otherwise. R4 completes the collapsed-state budget:
+  every collapsed-reachable state now renders a locale short summary; the
+  full `loadFailed` sentence stays in `assemblyValue.text` for the expanded
+  `bar-assembly` region and desktop (not changed). At 320px the summary box is
+  143px and may wrap to at most two 16px lines inside the 44px row (surface
+  stays 54px): German `Zusammengestellt · zugestellt` (29 chars) wraps to two
+  lines, and German `errTitle` (`Anfrage fehlgeschlagen`, 22 chars) is one
+  line (the old `loadFailed` was three lines / surface 58px). The
+  `Letzte Runde · …` prefix and the full failure sentence remain in
+  expanded/desktop. Row 1, column 2 is the `bar-settings` cell holding the
   expand toggle and the settings button. The collapsed surface is 44px row +
   2×4px padding + 2×1px border = **54px** (≤56px; the root's 6px bottom margin
   is excluded). The four data regions (`bar-sections`, `bar-user-layer`,
@@ -8906,7 +8913,7 @@ the user agent. Thresholds, with the g-086 values unchanged:
   DOM and styles as g-086. `16-composer-bar.js` stays at 1161 lines (1160 body
   lines) and the architecture-map anchors are unchanged, so no segment table
   moved.
-- **Tests**: the g-109 region in `test/client.test.mjs` has 9 cases: density
+- **Tests**: the g-109 region in `test/client.test.mjs` has 11 cases: density
   boundaries (479/480/639/640 and unknown width), a ResizeObserver-driven
   width switch, the collapsed default at 320, 360, 375, 390, 414 and 430 (no
   four detail regions, summary equals the desktop verdict, 54px height budget,
@@ -8918,6 +8925,12 @@ the user agent. Thresholds, with the g-086 values unchanged:
   must be density-independent and the observed content width must reach a
   fixed point), the German `lastAssembly` short summary (delivered and
   unconfirmed; expanded keeps the full `barLastSummary`; desktop unchanged),
+  the 320px German `loadFailed` state (collapsed summary is the short
+  `errTitle`, expanded detail and desktop keep the full `loadFailed`), a
+  data-driven assertion over all 8 locale JSONs (every collapsed-reachable
+  summary — `barNoSession`, `loading`, `errTitle`, the four `barSummary*`
+  keys, `barHistoryUnavailable`, `barHistoryCommitted` with a 4-digit section
+  count — fits the 143px/two-line budget in the conservative width model),
   and the unchanged full/compact styles. `composerBarAsideValue` gained the
   `short` field on its existing return line (both `04-helpers-a.js` and
   `16-composer-bar.js` keep their line counts, 952 and 1161).

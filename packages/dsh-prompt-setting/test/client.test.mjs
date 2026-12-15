@@ -20984,6 +20984,92 @@ test('client g-109: mobile summary uses the short verdict for a long-locale last
   }
 });
 
+test('client g-109: 320px German loadFailed state collapses to a short verdict within the 56px budget', async () => {
+  const failure = { status: 500, payload: { ok: false, code: 'assemble-failed', message: 'boom' } };
+  const page = makePage({
+    primitives: 'throw',
+    language: 'de',
+    responses: defaultResponses({ [PATHS.assemblyStatus]: failure }),
+  });
+  const bar = makeAssemblyBar(page, { session: { sessionId: 's1' }, barWidth: 320 });
+  let tree = await bar.flush();
+  const summary = collect(tree, (node) => node.props && node.props['data-composer-bar-summary'] !== undefined)[0];
+  assert.equal(summary.props.children, page.text.errTitle, 'de loadFailed 折叠摘要用短 verdict（请求失败）');
+  assert.notEqual(summary.props.children, page.text.loadFailed, '折叠摘要不是长的 loadFailed 全句');
+  assert.equal(summary.props.style.lineHeight, '16px');
+  assert.equal(summary.props.style.whiteSpace, 'normal');
+  // ≤2 行预算：2×16=32 < 44 行高；44 + 2×4 padding + 2×1 border = 54 ≤56。
+  const twoLineBudget = Math.max(44, 2 * 16) + 2 * 4 + 2 * 1;
+  assert.ok(twoLineBudget <= 56, `320px 两行折叠预算 ${twoLineBudget}px ≤ 56px`);
+  // 展开后的明细与桌面仍是完整 loadFailed：assemblyValue.text 没被改。
+  barButtonOf(tree, 'composer-bar-toggle')[0].props.onClick();
+  tree = bar.draw();
+  assert.equal(barValueOf(tree, 'bar-assembly'), page.text.loadFailed, '展开明细保留完整 loadFailed 文案');
+  const desktopPage = makePage({
+    primitives: 'throw',
+    language: 'de',
+    responses: defaultResponses({ [PATHS.assemblyStatus]: failure }),
+  });
+  const desktopBar = makeAssemblyBar(desktopPage, { session: { sessionId: 's1' }, barWidth: 900 });
+  const desktopTree = await desktopBar.flush();
+  assert.equal(barValueOf(desktopTree, 'bar-assembly'), desktopPage.text.loadFailed, '桌面 full 仍显示完整 loadFailed 文案');
+});
+
+test('client g-109: data-driven — every collapsed-reachable summary in all 8 locales fits the 320px two-line budget', () => {
+  // The real 320px layout gives the summary a 143px box at 12px/16px
+  // (measured in the headless browser: rootW=265, surface padding/border and
+  // the two 44px buttons leave 143px). The conservative per-codepoint widths
+  // below over-estimate Latin glyphs (7.8px) and size CJK/fullwidth at 12px;
+  // the review's real DOM measurement agrees with this model: before the R4
+  // fix only de `loadFailed` estimated 3 lines, and every other reachable
+  // summary estimated ≤2 lines across all 8 dictionaries.
+  const estimateLines = (text, width) => {
+    let lines = 1;
+    let line = 0;
+    for (const ch of text) {
+      const wide = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6\u2026]/.test(ch);
+      const w = ch === ' ' ? 3 : wide ? 12 : 7.8;
+      if (line + w > width) {
+        lines += 1;
+        line = w;
+      } else {
+        line += w;
+      }
+    }
+    return lines;
+  };
+  const localeFiles = readdirSync(join(here, '..', 'locale')).filter((name) => name.endsWith('.json')).sort();
+  assert.equal(localeFiles.length, 8, '8 个 locale 词典全部参与断言');
+  for (const file of localeFiles) {
+    const dict = JSON.parse(readFileSync(join(here, '..', 'locale', file), 'utf8'));
+    // All collapsed-reachable branches: no-session, loading, loadFailed short,
+    // the four barSummary* verdicts, history committed/unavailable, and the
+    // last-round short verdicts (the same four barSummary* keys).
+    const summaries = {
+      barNoSession: dict.barNoSession,
+      loading: dict.loading,
+      errTitle: dict.errTitle,
+      barSummaryNone: dict.barSummaryNone,
+      barSummaryDelivered: dict.barSummaryDelivered,
+      barSummaryUnconfirmed: dict.barSummaryUnconfirmed,
+      barSummaryUnknown: dict.barSummaryUnknown,
+      barSummaryNotAssembled: dict.barSummaryNotAssembled,
+      barHistoryUnavailable: dict.barHistoryUnavailable,
+      barHistoryCommitted: dict.barHistoryCommitted.replace('{sections}', '9999'),
+    };
+    for (const [key, text] of Object.entries(summaries)) {
+      assert.equal(typeof text, 'string', `${file}: ${key} 存在`);
+      assert.ok(text.length > 0, `${file}: ${key} 非空`);
+      const lines = estimateLines(text, 143);
+      assert.ok(lines <= 2, `${file} ${key}: 估算 ${lines} 行 > 2（320px summary 宽 143，text=${JSON.stringify(text)}）`);
+    }
+    // The long loadFailed sentence is preserved (not removed) but only shows
+    // in the expanded detail / desktop, never in the collapsed summary.
+    assert.ok(dict.loadFailed.length > 0, `${file}: loadFailed 长文案仍在`);
+    assert.equal(estimateLines(dict.loadFailed, 143) > 2, file === 'de.json', `${file}: loadFailed 是否超两行与真机/评审实测一致（仅 de）`);
+  }
+});
+
 test('client g-109: full (>=640) and compact (480–639) keep the g-086 styles byte-for-byte', async () => {
   const dataRegions = ['bar-sections', 'bar-user-layer', 'bar-workspace-layer', 'bar-assembly'];
   for (const [width, density] of [

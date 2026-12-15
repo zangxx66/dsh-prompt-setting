@@ -12263,8 +12263,8 @@ compact、≥640 full）与数据层/轮询/开关语义不动。
 **R3 全量回归与真机复测**：
 - `node --test test/*.test.mjs`：**1187 pass / 0 fail**（g-109 9 例；其余测试未改）。
 - `node scripts/verify.mjs`：**6 步 / 0 失败**（check-refs / client-build --check / locale-pack --check /
-  prepare / check-compat / 全量 test）；`git diff --check` 干净（CONTRACT 8854 行尾空格与 NOTES
-  末尾空行已清）。
+  prepare / check-compat / 全量 test）；R3 时清掉了 CONTRACT 8854 行尾空格，但 NOTES 末尾空行
+  实际仍在（评审 rev-att-002-02 指出；R4 才真正清掉，见下）。
 - 真机标准六视口（`/tmp/g109-r2b-evidence/measure.json`，脚本 `/tmp/g109-r2b-measure.mjs`）：
   320×568、360×640、375×667、390×844、414×896、430×932 每宽度 **25/25 PASS**（390 加键盘 Space
   **26/26**）；折叠 surface **54px**、summary `None yet` 单行（320 宽 143px）、无横向溢出、折叠无
@@ -12281,3 +12281,58 @@ compact、≥640 full）与数据层/轮询/开关语义不动。
 - R3 未验证项：同 R2（未上实体手机；未逐语言截图，德语只做真机 DOM 替换测高 + 单测；真机当前会话
   无装配轮次，摘要显示 `None yet`；其余 7 语言仅经 locale 门禁/单测）。
 
+### §188 R4 返工（评审 rev-att-002-02 新 BLOCK：320 德语失败态，2026-12-16，同一工作树 `g-109-att-02`）
+
+> 最终数字：g-109 单测 **11 例**，全量 **1189 pass / 0 fail**，`verify.mjs` **6 步 / 0 失败**。
+
+**根因与新 BLOCK**：`read.assembly === null`（assembly-status 真实失败 / 503）时摘要回落
+`assemblyValue.text = t('loadFailed')`；德语 `Anfrage der Momentaufnahme fehlgeschlagen`（41 字符）
+在 320px 的 143px summary 盒里排 3 行（48px），surface 变 **58px > 56px**。R3 只给 lastRound 加了
+`short`，失败/加载/历史等分支仍直接回落 `assemblyValue.text`；评审对 8 语言所有折叠可达文案的 DOM
+实测显示只有 de `loadFailed` 超 2 行。
+
+**修法**：`assemblyValue` 的 `read.assembly === null` 分支在同一行补
+`short: t('errTitle')`——8 语言既有短键（zh 请求失败 / de `Anfrage fehlgeschlagen` / en
+`Request failed` 等），不新增 locale 键、不改键数/生成段行数。`assemblyValue.text` 仍是完整
+`loadFailed`：展开明细的 `bar-assembly` 与桌面 full 逐字保留完整错误句；折叠摘要取
+`assemblyValue.short ?? assemblyValue.text`。`16-composer-bar.js` 仍 1161 行（body 1160），
+`04-helpers-a.js` 仍 952 行，`client.js` 只经 `client-build --write` 重建。
+
+**测试**：
+- 新增 1 例「320px German loadFailed state collapses to a short verdict within the 56px budget」：
+  mock assembly-status 500 → `assemblyValue.short` 的折叠摘要 == `de.errTitle`、!= `de.loadFailed`；
+  两行预算 54≤56；展开明细和 900px 桌面仍显示完整 `de.loadFailed`。负向对照：`/tmp/g109-r2c-neg` 把
+  loadFailed 分支的 `short: t('errTitle')` 删掉 → 该例 **1 fail / 10 pass**，其余 10 例仍绿；还原全绿。
+- 新增 1 例「data-driven — every collapsed-reachable summary in all 8 locales fits the 320px
+  two-line budget」：读 8 份 `locale/*.json`，枚举全部折叠可达文案——`barNoSession`、`loading`、
+  `errTitle`（loadFailed 短 verdict）、`barSummaryNone/Delivered/Unconfirmed/Unknown/NotAssembled`、
+  `barHistoryUnavailable`、`barHistoryCommitted`（{sections}=9999）——用保守字宽模型（CJK 12px、
+  Latin 7.8px、space 3px，143px 盒宽）断言 ≤2 行；并断言长 `loadFailed` 只在 de 估 >2 行（与评审
+  真机一致）。模型按 320 真机实测 summary 宽 143px、12px/16px 校准；真机另做全量 DOM 扫描（下）。
+- `node --test test/*.test.mjs`：**1189 pass / 0 fail**（g-109 从 9→11 例）；`node scripts/verify.mjs`：
+  **6 步 / 0 失败**（check-refs / client-build --check / locale-pack --check / prepare / check-compat /
+  全量 test）；`git diff 920d389 --check` 已真正干净（NOTES EOF 空行已修，CONTRACT 8854 行尾空格
+  在 R3 已清）。
+
+**真机（R4，隔离 `/tmp/g109home`，profile preference 切到 de，3214 + Chrome CDP 9225）**：
+- 320×568 德语真实失败态（`/tmp/g109-r2c-evidence/loadfailed-320-de.json`、`loadfailed-320-de.png`，
+  脚本 `/tmp/g109-r2c-loadfailed.mjs`）：页面 `lang=de`，初始摘要 `Noch keine`；临时把
+  `window.fetch` 的 `/prompt-setting/assembly-status` 改为返回 503，真实点击展开→点击刷新
+  （state 仍 ready）→点击收起；折叠摘要变成 `Anfrage fehlgeschlagen`（**1 行**，不是长的
+  `Anfrage der Momentaufnahme fehlgeschlagen`），surface **54px**、无横向溢出、collapsed 且
+  details display=none；再次展开时 `bar-assembly` 仍显示完整 `Anfrage der Momentaufnahme
+  fehlgeschlagen`。10/10 检查 true。
+- 8 语言全量真机 DOM 扫描（`/tmp/g109-r2c-evidence/all-locales-320.json`，脚本
+  `/tmp/g109-r2c-all-locales.mjs`）：320 宽 summary 盒 **143px**；8 语言 × 11 条折叠可达文案
+  （9 个短键 + barHistoryCommitted 取 sections=1/9999）全部 ≤2 行、surface ≤56px、无裁切/溢出；
+  每语言最大行数：zh/fr 1，de/en/es/ja/pt/ru 2；把长 `loadFailed` 作为参考也测，仅 de 3 行
+  （其余 ≤2），证明修复只把失败态换短 verdict，没有删长文案。
+- 六视口标准复测（`measure.json`，脚本 `/tmp/g109-r2c-measure.mjs`，德语页面）：320×568、
+  360×640、375×667、390×844、414×896、430×932 每宽度 25/25 PASS（390 加键盘 Space 26/26），
+  折叠 54px、无横向溢出、展开四区可读、三按钮 44×44；full 1440×900 9/9、compact 600×900 9/9、
+  跨档切换 4/4。真实点击复测（`clicks.json`，脚本 `/tmp/g109-r2c-clicktest.mjs`）：320/390×844
+  各 6/6 PASS（展开→刷新 3 条 GET→设置弹窗→Esc→收起）。边界 543–550 复测
+  （`boundary.json`，脚本 `/tmp/g109-r2c-boundary.mjs`）仍全部稳定、transitions=0；542 mobile、
+  551 compact 符合预期。
+- 未验证项：同 R2/R3（未上实体手机；其余 7 语言仅做 320 DOM 文本替换扫描，未逐语言整页截图；
+  真机当前正常会话无装配轮次，摘要 `Noch keine`；宿主 composer 移动端布局不在范围）。
