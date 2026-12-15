@@ -17,6 +17,7 @@ import test, { afterEach, beforeEach } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { apply, inject, repositoryUrlOf } from '../index.js';
+import { hostNoticesFor } from '../core/host-locale.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const packageJson = JSON.parse(readFileSync(join(here, '..', 'package.json'), 'utf8'));
@@ -266,11 +267,18 @@ test('host: mounting registers one assemble listener, the observation listeners,
 
 test('host: mounting registers the reserved prompt section with the contract values', () => {
   const { ctx } = mount();
+  // g-106: the 0.3.0 transition notices, resolved from `locale/host/*.json` with
+  // the declared `en` fallback (this double exposes no settings service). The
+  // registration's `replacement` is the retraction copy; the waterfall picks
+  // between both copies from the final text.
+  const notices = hostNoticesFor('en', 'prompt-setting:custom-prompt');
   assert.deepEqual(ctx.systemPrompt.sections, [{
     name: 'prompt-setting:custom-prompt',
     order: 1000000,
     text: '',
     interpolate: false,
+    replacement: notices.retraction,
+    retirement: notices.retirement,
   }]);
   // The one placement promise that can be asserted offline: above every order
   // the shipped package's own table defines (its maximum is 10200).

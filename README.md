@@ -52,7 +52,9 @@ Settings gains a **"Prompt settings"** pane (`id: prompt-setting`) with six top-
 > refresh or restart. The plugin covers all **eight interface languages** the Host ships (Chinese, English,
 > Japanese, Spanish, French, German, Russian, Portuguese) — ja/es/fr/de/ru/pt are full translations whose
 > key sets match Chinese key-for-key (only the values differ), and an older Host silently degrades to zh/en
-> instead of failing.
+> instead of failing. On DSH 0.3.0+ the system prompt's replacement / retraction / retirement notices for this
+> plugin's own section follow the same language (the copy lives in the plugin's host dictionaries and falls
+> back to English explicitly; a notice never throws or affects assembly).
 
 > **The tab bar itself.** The six top-level tabs are plain text — no fill, no border, no equal-width
 > columns. The selected one carries a short underline pressed against the faint rule under the bar, and

@@ -20,6 +20,8 @@ import { createRequire } from 'node:module';
 import test, { afterEach, beforeEach } from 'node:test';
 
 import { CUSTOM_SECTION_NAME } from '../index.js';
+import { committedTextOf, foldSystemMessages } from '../core/committed.js';
+import { hostNoticesFor } from '../core/host-locale.js';
 import { expandPromptText, scanThrowingReference } from '../core/interpolate.js';
 import { lintPromptText } from '../core/interpolate.js';
 
@@ -129,13 +131,12 @@ const suite = { skip: SKIP_REASON };
  * is enough — every delivered-act test lives in the route/watch suites.
  * @returns the service double.
  */
-function stubSessionProjections() {
-  const empty = () => ({ sections: [], complete: false, needsRebuild: false });
+function stubSessionProjections(stateOf = () => ({ sections: [], complete: false, needsRebuild: false })) {
   return {
     async register() {
       return {
-        stateOf: () => empty(),
-        readerFor: () => () => empty(),
+        stateOf,
+        readerFor: () => stateOf,
         async dispose() {},
       };
     },
@@ -379,6 +380,10 @@ function writeUserConfigFile(overrides) {
  * @param sections - global sections to register before the plugin mounts.
  * @param options.agents - Agent objects exposed through a fake `agents` service.
  * @param options.omitAgents - mount without an `agents` service.
+ * @param options.settings - a `settings` service double (omitted = no service,
+ *   which is how the "no locale source" fallback is exercised).
+ * @param options.committed - the committed admission state the session
+ *   projection stub reports, for tests that need a visible text change.
  * @param options.beforePlugin - awaited after the Host stub, before this plugin.
  * @param options.ignoreListenerOptions - mount onto a host that DROPS the
  *   options object passed to `ctx.on`, so `{prepend: true}` has no effect. This
@@ -393,7 +398,10 @@ async function mountRealPlugin(sections = [], options = {}) {
 
   const routes = [];
   const ctx = new Context();
-  ctx.provide('sessionProjections', stubSessionProjections());
+  ctx.provide(
+    'sessionProjections',
+    stubSessionProjections(options.committed === undefined ? undefined : () => options.committed),
+  );
   await ctx.plugin(SystemPrompt);
   const agents = new Map((options.agents ?? []).map((agent) => [agent.id, agent]));
   await ctx.plugin({
@@ -406,6 +414,7 @@ async function mountRealPlugin(sections = [], options = {}) {
         },
       });
       c.provide('connection', { admit: () => ({ peer: { id: 'test-peer' } }) });
+      if (options.settings !== undefined) c.provide('settings', options.settings);
       if (options.omitAgents !== true) {
         c.provide('agents', { get: (id) => agents.get(id) });
       }
@@ -432,7 +441,7 @@ async function mountRealPlugin(sections = [], options = {}) {
       return plugin.apply(scope);
     }
     : plugin.apply;
-  await ctx.plugin({ name: 'dsh-prompt-setting', inject: plugin.inject, apply: applyPlugin });
+  const pluginFiber = await ctx.plugin({ name: 'dsh-prompt-setting', inject: plugin.inject, apply: applyPlugin });
 
   const service = ctx.get('systemPrompt', false);
   assert.equal(routes.length, 1);
@@ -462,7 +471,7 @@ async function mountRealPlugin(sections = [], options = {}) {
     await route.handler(req, res);
     return { status: res.statusCode, payload: JSON.parse(res.body) };
   };
-  return { ctx, service, route, call };
+  return { ctx, service, route, call, pluginFiber };
 }
 
 test('integration: the snapshot order matches the real assembly, section for section', suite, async () => {
@@ -1520,5 +1529,203 @@ test('integration g-026 rev15 F2: a host that ignores listener options cannot ma
     assert.equal(ours.text, 'M=deepseek-flash', 'the expansion does not depend on the prepend slot');
     assert.doesNotThrow(() => renderPrompt(assembly));
     assert.equal(renderPrompt(assembly).endsWith('M=deepseek-flash'), true);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// g-106: the reserved section's transition notices, through the REAL Host.
+//
+// `locale/host/*.json` is the only copy, and the two injection paths the task
+// names are both exercised here: the registration definition (`replacement` /
+// `retirement` getters on `customSection()`) and the `system-prompt/assemble`
+// waterfall attachment. What the assertions read is the **Host's own**
+// `systemUpdates()` output — the message, its content blocks and the source
+// records the projection will fold — not a reimplementation of it.
+// ---------------------------------------------------------------------------
+
+/** A `settings` service double exposing the bundled locale plugin's row. */
+function settingsWithLocale(preference) {
+  return {
+    describe: () => [{
+      ns: 'locale',
+      value: preference === undefined ? {} : { preference },
+    }],
+  };
+}
+
+/** The committed admission state a session carried before this plugin's write. */
+function committedWith(text) {
+  return {
+    sections: [{ name: CUSTOM_SECTION_NAME, order: 1000000, text }],
+    complete: false,
+    needsRebuild: false,
+  };
+}
+
+/** One `system/message` event carrying a committed body the fold can read. */
+function priorMessageEvent(text) {
+  return {
+    type: 'system/message',
+    seq: 1,
+    surfaceOp: 'append',
+    data: {
+      message: {
+        role: 'system',
+        content: [{ type: 'text', text }],
+        source: {
+          kind: 'system-prompt',
+          sections: [{ name: CUSTOM_SECTION_NAME, order: 1000000, state: 'active', contentIndex: 0 }],
+        },
+      },
+    },
+  };
+}
+
+/** The text blocks of the one `system/message` write `systemUpdates()` returned. */
+function noticeBlocksOf(updates) {
+  assert.equal(Array.isArray(updates) && updates.length, 1, 'exactly one system/message write');
+  const content = updates[0].message.content;
+  return (Array.isArray(content) ? content : []).map((block) => (typeof block?.text === 'string' ? block.text : ''));
+}
+
+/** The source record for this plugin's section in that write. */
+function ownSectionRecordOf(updates) {
+  const records = updates[0]?.message?.source?.sections;
+  return (Array.isArray(records) ? records : []).find((record) => record.name === CUSTOM_SECTION_NAME);
+}
+
+test('integration g-106: a zh preference → the REAL admission emits the Chinese replacement notice', suite, async () => {
+  const zh = hostNoticesFor('zh', CUSTOM_SECTION_NAME);
+  writeUserConfigFile([{ name: CUSTOM_SECTION_NAME, action: 'replace', text: 'MINE' }]);
+  const { service } = await mountRealPlugin([], {
+    settings: settingsWithLocale('zh'),
+    committed: committedWith('OLD'),
+  });
+  const session = { id: 'g106-replacement-zh', surface: { nodes: [] } };
+  const assembly = await service.assemble({ session });
+
+  const ours = assembly.sections.find((section) => section.name === CUSTOM_SECTION_NAME);
+  assert.equal(ours.text, 'MINE');
+  assert.equal(ours.replacement, zh.replacement, 'the waterfall attached the zh replacement copy');
+
+  const updates = assembly.systemUpdates(false);
+  const blocks = noticeBlocksOf(updates);
+  // The notice is the dictionary text, not a sentence written in this repository.
+  assert.equal(blocks.includes(zh.replacement), true, `notice blocks: ${JSON.stringify(blocks)}`);
+  const record = ownSectionRecordOf(updates);
+  assert.equal(record.state, 'active');
+  assert.equal(blocks[record.contentIndex], 'MINE', 'the new body follows the notice');
+  assert.deepEqual(record.noticeIndex.map((index) => blocks[index]), [zh.replacement]);
+
+  // The same mount shape with an English preference: same code path, the en key.
+  writeUserConfigFile([{ name: CUSTOM_SECTION_NAME, action: 'replace', text: 'MINE' }]);
+  const english = await mountRealPlugin([], {
+    settings: settingsWithLocale('en'),
+    committed: committedWith('OLD'),
+  });
+  const enSession = { id: 'g106-replacement-en', surface: { nodes: [] } };
+  const enAssembly = await english.service.assemble({ session: enSession });
+  const enOurs = enAssembly.sections.find((section) => section.name === CUSTOM_SECTION_NAME);
+  const en = hostNoticesFor('en', CUSTOM_SECTION_NAME);
+  assert.equal(enOurs.replacement, en.replacement);
+  const enBlocks = noticeBlocksOf(enAssembly.systemUpdates(false));
+  assert.equal(enBlocks.includes(en.replacement), true);
+  assert.equal(en.replacement, 'The following replaces the earlier instructions from prompt-setting:custom-prompt.',
+    'en is byte-identical to the Host default, so an English user sees no change');
+});
+
+test('integration g-106: clearing the section → the REAL admission emits the Chinese retraction notice', suite, async () => {
+  const zh = hostNoticesFor('zh', CUSTOM_SECTION_NAME);
+  // `hide` is the plugin's「清空」: it keeps the source registered and sets the
+  // body to the empty string, which the Host turns into a retraction notice.
+  writeUserConfigFile([{ name: CUSTOM_SECTION_NAME, action: 'hide' }]);
+  const { service } = await mountRealPlugin([], {
+    settings: settingsWithLocale('zh'),
+    committed: committedWith('MINE'),
+  });
+  const session = { id: 'g106-retraction-zh', surface: { nodes: [] } };
+  const assembly = await service.assemble({ session });
+
+  const ours = assembly.sections.find((section) => section.name === CUSTOM_SECTION_NAME);
+  assert.equal(ours.text, '', 'the body is withdrawn');
+  assert.equal(ours.replacement, zh.retraction, 'the waterfall attached the retraction copy, not the replacement one');
+
+  const updates = assembly.systemUpdates(false);
+  const blocks = noticeBlocksOf(updates);
+  assert.equal(blocks.includes(zh.retraction), true, `notice blocks: ${JSON.stringify(blocks)}`);
+  const record = ownSectionRecordOf(updates);
+  assert.equal(record.state, 'active', 'the source stays active; only its instructions are withdrawn');
+  assert.deepEqual(record.noticeIndex.map((index) => blocks[index]), [zh.retraction]);
+  assert.equal(blocks[record.contentIndex], '');
+  // The committed instruction text is gone. 0.3.0-rc.1 keeps the source record
+  // (README: "An active entry requires contentIndex pointing to its canonical
+  // text block, even when that text is empty; a retired entry omits it"), so the
+  // projection keeps the *name* and drops the *instructions*; a retirement —
+  // asserted below — is the path that removes the name.
+  const folded = foldSystemMessages([
+    priorMessageEvent('MINE'),
+    { type: 'system/message', seq: 2, surfaceOp: 'append', data: { message: updates[0].message } },
+  ]);
+  assert.equal(committedTextOf(folded, CUSTOM_SECTION_NAME), '');
+  assert.equal(folded.sections.some((section) => section.name === CUSTOM_SECTION_NAME), true);
+  assert.equal(
+    folded.sections.find((section) => section.name === CUSTOM_SECTION_NAME).state,
+    'revoked',
+    'g-108: the real admitted empty body projects as revoked, not as an active empty body',
+  );
+});
+
+test('integration g-106: disposing the registration → the retirement notice in the CURRENT language', suite, async () => {
+  let preference = 'zh';
+  const settings = { describe: () => [{ ns: 'locale', value: { preference } }] };
+  const { service, pluginFiber } = await mountRealPlugin([], { settings, committed: committedWith('MINE') });
+  const session = { id: 'g106-retirement', surface: { nodes: [] } };
+  // One assembly while registered: this is what makes the Host retain the
+  // registration for this session, so its disposal is observable later.
+  await service.assemble({ session });
+
+  // The user switches the interface language, then the plugin is unloaded/hot
+  // reloaded: the notice is read at admission time, so it must be the new one.
+  preference = 'en';
+  await pluginFiber.dispose();
+  const retiredAssembly = await service.assemble({ session });
+  const retired = retiredAssembly.sections.find((section) => section.name === CUSTOM_SECTION_NAME);
+  assert.equal(retired.retire, true);
+  assert.equal(retired.text, hostNoticesFor('en', CUSTOM_SECTION_NAME).retirement,
+    'the getter resolved the language at disposal time, not at registration time');
+
+  const updates = retiredAssembly.systemUpdates(false);
+  const blocks = noticeBlocksOf(updates);
+  assert.equal(blocks.includes(retired.text), true, `retirement notice: ${JSON.stringify(blocks)}`);
+  const record = ownSectionRecordOf(updates);
+  assert.equal(record.state, 'retired');
+  assert.deepEqual(record.noticeIndex.map((index) => blocks[index]), [retired.text]);
+  // A retirement is the branch that leaves the committed projection entirely.
+  const folded = foldSystemMessages([
+    priorMessageEvent('MINE'),
+    { type: 'system/message', seq: 2, surfaceOp: 'append', data: { message: updates[0].message } },
+  ]);
+  assert.equal(folded.sections.some((section) => section.name === CUSTOM_SECTION_NAME), false);
+  assert.equal(committedTextOf(folded, CUSTOM_SECTION_NAME), null);
+});
+
+test('integration g-106: no locale service or an unknown language → en, fail-open, never throws', suite, async () => {
+  const en = hostNoticesFor('en', CUSTOM_SECTION_NAME);
+  writeUserConfigFile([{ name: CUSTOM_SECTION_NAME, action: 'replace', text: 'MINE' }]);
+  for (const [label, options] of [
+    ['no settings service', {}],
+    ['no locale namespace', { settings: { describe: () => [] } }],
+    ['unknown language', { settings: settingsWithLocale('it') }],
+    ['malformed language', { settings: settingsWithLocale('zh_CN') }],
+  ]) {
+    const { service } = await mountRealPlugin([], { ...options, committed: committedWith('OLD') });
+    // The mount must not have failed: a missing/unusable locale source can never
+    // stop the section from being registered or an assembly from returning.
+    const session = { id: `g106-fallback-${label}`, surface: { nodes: [] } };
+    const assembly = await service.assemble({ session });
+    const ours = assembly.sections.find((section) => section.name === CUSTOM_SECTION_NAME);
+    assert.equal(ours.replacement, en.replacement, `${label}: the declared fallback is en`);
+    const blocks = noticeBlocksOf(assembly.systemUpdates(false));
+    assert.equal(blocks.includes(en.replacement), true, `${label}: the English notice still reaches admission`);
   }
 });

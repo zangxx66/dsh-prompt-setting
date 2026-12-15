@@ -12,7 +12,7 @@
  */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test, { afterEach, beforeEach } from 'node:test';
@@ -243,6 +243,11 @@ function mount(options = {}) {
           order: section.order,
           text: typeof section.text === 'function' ? section.text(context) : section.text,
           ...(section.interpolate === undefined ? {} : { interpolate: section.interpolate }),
+          // 0.3.0: the shipped assemble copies a registration's transition
+          // notices onto the assembled section too (`if (section.replacement
+          // !== void 0) assembled.replacement = section.replacement`); g-106
+          // relies on that copy, so the double has to carry it as well.
+          ...(section.replacement === undefined ? {} : { replacement: section.replacement }),
           ...(section.complete === true ? { complete: true } : {}),
         })),
         contexts: options.contexts ?? [],
@@ -510,9 +515,11 @@ test('host: the build stamp is re-read on every ping, and is null when the bundl
     for (const file of ['index.js', 'client.js', 'package.json']) {
       copyFileSync(join(PACKAGE_ROOT, file), join(copyRoot, file));
     }
-    mkdirSync(join(copyRoot, 'core'));
-    for (const file of readdirSync(join(PACKAGE_ROOT, 'core'))) {
-      copyFileSync(join(PACKAGE_ROOT, 'core', file), join(copyRoot, 'core', file));
+    // `core/` and `locale/` are part of the runtime module graph (g-106: the
+    // host notice dictionaries are imported from `locale/host/`), so the copy
+    // must carry them or the copied entry cannot even be imported.
+    for (const directory of ['core', 'locale']) {
+      cpSync(join(PACKAGE_ROOT, directory), join(copyRoot, directory), { recursive: true });
     }
     const copiedClient = join(copyRoot, 'client.js');
     const copiedHost = await import(pathToFileURL(join(copyRoot, 'index.js')).href);
@@ -3962,6 +3969,30 @@ test('snapshot 0.2.3: a retired source leaves the committed set and keeps its no
   assert.equal(payload.committed.messages.length, 2);
   assert.equal(payload.committed.messages[1].sections[0].state, 'retired');
   assert.deepEqual(payload.committed.messages[1].sections[0].notices, ['The earlier instructions no longer apply.']);
+});
+
+test('snapshot 0.2.3 g-108: an active-but-blank section projects as revoked, and the request still answers 200', async () => {
+  const sessions = sessionsWith([
+    {
+      seq: 3,
+      event: committedEvent(
+        3,
+        [{ name: CUSTOM_SECTION_NAME, state: 'active', order: 1000000, contentIndex: 0 }],
+        ['\u3000 \n'],
+      ),
+    },
+  ]);
+  const { route } = mount({ agents: [{ id: 's1' }], sessions });
+  const res = await call(route, { url: `${SNAPSHOT_PATH}?session=s1` });
+  assert.equal(res.statusCode, 200, 'a revoked projection is a normal view, never a 500');
+  const payload = json(res);
+  assert.deepEqual(payload.committed.sections, [
+    { name: CUSTOM_SECTION_NAME, order: 1000000, text: '', state: 'revoked' },
+  ]);
+  // The per-message record carries the same third state; only retirement removes
+  // a name, so the revoked one is still there under its own name.
+  assert.equal(payload.committed.messages[0].sections[0].state, 'revoked');
+  assert.equal(payload.committed.messages[0].sections[0].text, '');
 });
 
 test('snapshot 0.2.3: more than one effective complete section is an independent error state', async () => {

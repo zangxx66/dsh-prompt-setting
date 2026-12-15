@@ -704,7 +704,7 @@ is inactive and the verdict describes the global assembly.
   "committed": {
     "available": true,
     "reason": null,
-    "sections": [ { "name": "harness:identity", "order": -1000, "text": "…" } ],
+    "sections": [ { "name": "harness:identity", "order": -1000, "text": "…", "state": "active" } ],
     "complete": false,
     "needsRebuild": false,
     "messages": [ { "seq": 7, "turn": 1, "step": 1, "surfaceOp": "append", "reset": false, "complete": false,
@@ -791,16 +791,30 @@ exists the fold sees an empty set instead of guessing. DSH 0.2.3-alpha.3 marks t
 synchronous `Session.eventAt` / `snapshotEvents` / `ownEvents` readers deprecated
 (g-103).
 
-- `sections[]` — the active committed instructions (`{name, order, text}`), sorted
-  by `order` for display. A `retired` record removes the name; `source.reset`
-  clears the set first; an empty non-reset delta leaves the state unchanged; a
-  message without `source.sections` (legacy whole prompt) drops the set and sets
-  `needsRebuild: true`;
+A section record is admitted with the Host's own `text.trim()`. When that trimmed
+text is empty the Host still writes a non-retired record whose content block is
+`''` and whose name is kept; the fold reports it as `state: "revoked"` — a third
+state beside `active` / `retired` — instead of an active body with no text, so
+「清空=撤销」stays readable and is never confused with `retired`「注册销毁」
+(g-108). The blank test is exactly the Host's `String.prototype.trim()`: `""`,
+spaces, tabs, CR/LF, mixed whitespace and full-width spaces (`\u3000`) are all
+emptiness, while any visible character keeps the section `active`. `text` stays
+`""` for a revoked entry, so the delivery comparison (`committedTextOf`) still
+sees an empty committed text and no verdict changes. `retired` is untouched: it
+removes the name from `sections[]` entirely.
+
+- `sections[]` — `{name, order, text, state}`, sorted by `order` for display;
+  `state` is `"active"` or `"revoked"`. A `retired` record removes the name
+  from `sections[]` entirely.
+  `source.reset` clears the set first; an empty non-reset delta leaves the state
+  unchanged; a message without `source.sections` (legacy whole prompt) drops the
+  set and sets `needsRebuild: true`;
 - `complete` — the last message's `source.complete`;
 - `messages[]` — one entry per system message, newest last: `seq`, `turn`, `step`,
   `surfaceOp` (`append` \| `replace` \| `null`), `reset`, `complete`, its
-  `sections[]` records (with `contentIndex`, `noticeIndex`, the instruction text
-  and the notice texts) and the concatenated `text`;
+  `sections[]` records (with `state` `"active"` \| `"revoked"` \| `"retired"`,
+  `contentIndex`, `noticeIndex`, the instruction text and the notice texts) and
+  the concatenated `text`;
 - `available` / `reason` / `code` — `false` when the profile exposes no
   `sessions` service or the session is not in the store; the view never guesses.
   `code` is the machine-readable half of `reason` and is **appended after
@@ -4969,6 +4983,11 @@ The Host half registers **one** prompt section of its own during `apply`, throug
 { name: 'prompt-setting:custom-prompt', order: 1000000, text: '', interpolate: false }
 ```
 
+- **Transition notices.** On DSH 0.3.0+ the definition also carries
+  `replacement` and `retirement` (enumerable getters, resolved from the Host's
+  language when read). They are not part of the four frozen fields above and are
+  ignored by older hosts; §15.11 is the authority for their copy, their fallback
+  and the waterfall that picks replacement vs retraction.
 - **Reserved name.** `prompt-setting:custom-prompt` is simultaneously the name of
   the registered section and the name of the one override every write route
   accepts (§15.5). It is namespaced on purpose: the shipped section names are the
@@ -5287,6 +5306,119 @@ Historically (Revision 8 through 57) the keeper and `reservedSectionLast` were
 tested for identity preservation, outer-appender behaviour and rollback. Those
 tests were removed with the listener; the tests that remain assert the order
 value and the absence of any array-position promise.
+
+### 15.11 The transition notices: replacement / retraction / retirement (g-106, Revision 60)
+
+DSH 0.3.0 added per-source incremental admission to the system prompt: an
+admitted section whose **text changes** is followed by a *replacement notice*, an
+admitted section whose text becomes **empty** by a *retraction notice*, and a
+**disposed registration** (no visible registration left) by a *retirement notice*.
+`@deepseek-ai/dsh-system-prompt` writes those sentences itself when the section
+does not supply them — in English, naming the section:
+
+- `The following replaces the earlier instructions from <name>.`
+- `The earlier instructions from <name> no longer apply.`
+
+A Chinese user who edits, clears or uninstalls this plugin would therefore see an
+English system instruction in the conversation. Since g-106 the copy comes from
+this plugin's own dictionaries and follows the Host's language.
+
+#### Where the language comes from (measured on `0.3.0-rc.1`)
+
+1. **There is no host-side `locale` service.** Only the *browser* context provides
+   `locale` (`@deepseek-ai/dsh-client-locale/lib/client.js`,
+   `ctx.provide('locale', locale)`); `ctx.get('locale')` on the Host is
+   undefined. Claiming otherwise would be a fabricated answer.
+2. **The browser's `navigator.languages` never reaches the Host.** It seeds the
+   client runtime only.
+3. The Host *does* hold the persisted choice: the same package's Host half
+   (`lib/index.js`) owns a settings namespace named `locale` with one field,
+   `preference` (`LOCALE_SETTINGS_NAMESPACE` / `LOCALE_PREFERENCE_FIELD`), and the
+   browser writes the user's selection into it through `settings.update()`.
+
+The one host-observable source is therefore
+`ctx.get('settings').describe()` → the descriptor whose `ns` is `locale` → its
+`value.preference`. This is the same read other profile plugins use for their own
+settings rows; it is synchronous, and it is re-read on **every** notice read
+(never cached) so a language switch reaches a notice rendered afterwards —
+including a retirement notice read after the switch. A missing settings service,
+a `describe()` that throws, a profile without the `locale` entry, a non-string
+preference, a malformed tag and an unknown language all resolve to the declared
+fallback instead of throwing (`CONTRACT.md` §5.3's fail-open discipline, applied
+to copy).
+
+#### Dictionaries and the declared fallback
+
+- `locale/host/zh.json` and `locale/host/en.json` are the **only** human source
+  of this copy; keys are `replacement` / `retraction` / `retirement`, each a
+  string containing `{name}`, and each is substituted with the section name by
+  `core/host-locale.js`.
+- The `en` values are **byte-identical to the Host defaults** above, so an
+  English user sees exactly what a profile without this plugin would show.
+  `test/host-locale.test.mjs` retypes the defaults and pins that equality.
+- The six other interface languages the Host ships (`ja es fr de ru pt`) have
+  **no** host dictionary and fall back to **`en`**. That is deliberate: `en` is
+  the Host's own default for these notices and the browser locale runtime's last
+  resort (`FALLBACK_LOCALE`), whereas falling back to `zh` would put Chinese text
+  in front of a German or Russian user. One language list or one fallback written
+  anywhere else would be a second source of truth; `core/host-locale.js` is it.
+- The dictionaries are read by the **host half** at import time (`import … with
+  { type: 'json' }`, Node ≥22), which is why they are not generated into a
+  segment: §22.2's "JSON is not read at runtime" applies to the **browser**
+  bundle, whose bytes cannot carry ESM. `locale/host/*.json` is not part of the
+  client bundle and is not registered with `ctx.locale`.
+
+#### The two injection paths
+
+**1. The registration definition** (`customSection(hostNotices)`). The host reads
+`replacement` and `retirement` off the definition; `core/custom.js` exposes both
+as **getters**, so the value is resolved when the host reads it — once per
+assembly for `replacement`, and once when a disposed registration is compared for
+`retirement`. Two consequences worth stating explicitly:
+
+- `replacement` carries the **retraction** copy at registration. With no override
+  resolving, this section's body is always empty (the registered text is empty
+  and the flag is false), so a retraction is the only notice such an assembly can
+  need — and it is exactly the notice produced when the user deletes the override
+  (§15.5's `DELETE`). The waterfall chooses between both copies once the final
+  text is known.
+- a language switch followed by an unload/hot reload still writes the retirement
+  notice in the language that is current **when the disposal is admitted**, not
+  the one at registration time.
+
+**2. The `system-prompt/assemble` waterfall** (`attachSectionNotice`). The host
+uses one `replacement` string for both "the text changed" and "the text became
+empty" when the field is present (`src/admission.ts`: its `text.length === 0`
+branch runs only when the field is absent). Only the waterfall knows the
+post-override text, so it attaches the **retraction** copy for an empty (or
+whitespace-only) body and the **replacement** copy otherwise. The attachment
+changes only the reserved section's `replacement` field, and only when the value
+differs: an untouched assembly already carries the registration's retraction copy,
+so §5.3's "no override → the same object comes back by identity" still holds.
+
+Both paths are fail-open: a broken notice source, an empty dictionary string or
+any thrown error returns the assembly/definition unchanged, and the host then
+falls back to its own default sentence. Copy must never fail a turn.
+
+#### Compatibility and known limits
+
+- On a host **before** 0.3.0 the two extra fields are ignored (the old service
+  never reads them), so loading this version there behaves exactly as before.
+- The notices are not translated for messages already written into a session's
+  history; only admissions after the change are affected.
+- With no persisted `preference` (the user never picked a language; the browser
+  auto-detection answered), the Host cannot see that detection and the declared
+  fallback (`en`) applies. That is stated rather than guessed, and it is the one
+  case where a Chinese browser can still see an English notice.
+- **Measured on `0.3.0-rc.1`:** an empty body withdrawal keeps the source record
+  `active` with a canonical **empty** text block (the host README: "An active
+  entry requires `contentIndex` pointing to its canonical text block, even when
+  that text is empty; a retired entry omits it"). The committed *instructions*
+  are gone (`committedTextOf` is `''`) while the *name* remains in the projection
+  until the registration is disposed. A retirement — the branch above — is what
+  removes the name. `test/integration.test.mjs` asserts this against the real
+  admission kernel rather than a reimplementation.
+
 
 
 ---
@@ -8256,12 +8388,13 @@ session selected), `no-service` (the profile exposes no `sessions` service),
 
 ## 22. The locale dictionaries (g-066, Revision 49)
 
-Every user-visible string this plugin renders — **623** keys per language in
+Every user-visible string this plugin renders — **624** keys per language in
 0.3.0 (g-102 added `inspTabsLabel`, the inspector tablist's own label; Revision 59 added the 7 latest-round/historical-session keys, **the B1
 rework added 3 terminal delivery-state keys** — `assemblyDeliveryNotApplicable`,
 `assemblyDeliveryUnknown`, `barSummaryUnknown` — **and the resume rework added 2
 more** — `assemblyHistoryUnavailable`, `barHistoryUnavailable`; Revision 58 added
-13 inspector/committed/delivery-basis keys; 597 since g-084) — used to
+13 inspector/committed/delivery-basis keys; g-108 added `inspSectionRevoked`, the
+「已销毁」marker the committed view draws; 597 since g-084) — used to
 be hardcoded inside `client.js`: a 513-key `zh` object, a 513-key `en` object,
 and an `ERROR_TEXT` table of 51 `code → [zh, en]` rows that a loop expanded into
 `error.<code>` entries. The copy now lives in JSON files, and the inlined
@@ -8271,7 +8404,7 @@ Since **g-092** the same copy ships in the **eight interface languages the Host
 itself carries** (`@deepseek-ai/dsh-client-locale` 0.2.2: `zh`, `en`, `ja`, `es`,
 `fr`, `de`, `ru`, `pt`; the last six fall back to `en` in the Host). The six new
 dictionaries are real translations, key-for-key and line-count-for-line-count
-with `en`: only values differ, never keys, never the 627-line block shape. The
+with `en`: only values differ, never keys, never the 628-line block shape. The
 translation gate keeps `en` as the baseline: every `{placeholder}` set must match
 `en` verbatim, no non-`zh` file may carry CJK, and `ja` values must carry
 Japanese script (or be an untranslated technical skeleton).
@@ -8279,7 +8412,7 @@ Japanese script (or be an untranslated technical skeleton).
 ### 22.1 Source of truth
 
 - `locale/<language>.json` — eight files, one per Host language — are the
-  **only** human source. Each holds exactly 623 string values: the 572 main keys
+  **only** human source. Each holds exactly 624 string values: the 573 main keys
   plus 51 `error.<code>` keys. Keys are identical across all eight files, **in
   the same order** (the order is what the generated block follows, so a
   reordered file is a 546-line diff rather than a copy change).
@@ -8289,7 +8422,7 @@ Japanese script (or be an untranslated technical skeleton).
   From it the script derives (a) the JSON files it reads, (b) the generated
   segment groups — **one language per segment** since Revision 58: 610 keys × 2
   languages + two headers used to be 1220 lines, over the 1200-line segment
-  budget, so each dictionary now owns its slice (627 lines) — and (c) the boot
+  budget, so each dictionary now owns its slice (628 lines) — and (c) the boot
   segment's index (`19 + segments - 1`; slot 18 is the plugin's
   prompt-inspector slice, so 0.3.0's boot is `26-boot.js`). Adding a ninth
   language therefore means one entry in `LOCALES` + one JSON; a test pins that
@@ -8372,6 +8505,41 @@ guarded-locale discipline of §13 still applies to every locale call):
 `Object.assign(LOCALE_DICTS, { … });` ends each later one. `26-boot.js` therefore
 iterates a generated object — registration order is `LOCALES` order, and there is
 no second language list to drift.
+
+### 22.7 The host-side notice namespace (g-106, Revision 60)
+
+`locale/*.json` (the eight files of §22.1) carries the **browser** copy and is
+generated into the bundle. The **host** notices of §15.11 are a separate,
+deliberately smaller namespace inside the same directory:
+
+| Path | Role |
+| --- | --- |
+| `locale/host/zh.json` | The three transition-notice strings, Chinese. |
+| `locale/host/en.json` | The same three keys, English; byte-identical to the Host defaults. |
+
+Properties this namespace relies on:
+
+- **No generated block, no bundle bytes.** The host half runs in Node and imports
+  the JSON directly (`import en from '../locale/host/en.json' with { type: 'json'
+  }`), so `locale-pack.mjs`, `client-build.mjs` and the eight-language key-parity
+  gate are untouched — this namespace has three keys, not 623, and only two
+  languages. §22.2's "the JSON is not read at runtime" remains true of the
+  **browser** dictionaries.
+- **The Host's own discovery ignores it.** The plugin-page metadata reader scans
+  `locale/` one level deep for `*.json`; a subdirectory entry (`host`) is skipped,
+  so the two files cannot collide with the eight language ids.
+- **It ships.** `files: ['locale']` already includes subdirectories, so
+  `npm pack` carries `locale/host/*.json`; `prepare`'s locale gate still measures
+  only the eight client dictionaries and is unaffected.
+- **Adding a language** to this namespace means adding
+  `locale/host/<language>.json` and one entry to `HOST_NOTICE_DICTIONARIES`
+  (`core/host-locale.js`). Until then that language takes the declared `en`
+  fallback (§15.11), which is the intended default rather than a hole.
+
+`test/host-locale.test.mjs` pins the dictionaries, the fallback table, the
+settings read, the section getters and the waterfall attachment;
+`test/integration.test.mjs` pins the same copy against the real
+`@deepseek-ai/dsh-system-prompt` admission kernel.
 
 ---
 
@@ -8554,7 +8722,10 @@ history; the state is reported unknown until a message is observed.
   `probeCrossCheck: "survived" | "removed" | "not-probed"` — §2.4.
 - `contexts: { sections: [{name, order, text, required}] }` — §2.2b.
 - `committed: {available, reason, sections[], complete, needsRebuild, messages[]}`
-  — §2.2a; `messages[]` is what the panel's cumulative list renders.
+  — §2.2a; `messages[]` is what the panel's cumulative list renders. g-108 adds
+  `state: "active" | "revoked"` to each `sections[]` entry (additive: a payload
+  without the field keeps reading as active, and `retired` still removes the
+  name) and the panel draws a revoked row as「已销毁」without a text body.
 - `assembly-status` adds the same `committed` fold and changes `basis.delivery`
   to `"committed-sections"`, adds `postWaterfallResort: true` (§21.1).
 - The prompt-injection panel keeps its effective-section list byte-identically
@@ -8572,7 +8743,7 @@ history; the state is reported unknown until a message is observed.
 - `dsh.client.inject`: `@deepseek-ai/dsh-client-ui-primitives`,
   `@deepseek-ai/dsh-client-connection`, `@deepseek-ai/dsh-client-locale`,
   `@deepseek-ai/dsh-client-ui-settings`.
-- Locale layout: one dictionary per generated segment (623 keys each), segments
+- Locale layout: one dictionary per generated segment (624 keys each), segments
   `02-locale.js` + `19`–`25`; boot is `26-boot.js` (§22).
 
 ### 24.6 Real-machine verification recipe
@@ -8656,3 +8827,110 @@ is a no-op change here); the client's `settings.section`,
 still exist. No breaking difference was found, so **no behavioural code
 change** was needed beyond the range itself — the audit outcome and its
 real-machine evidence are in NOTES.md §183.
+
+## 25. Composer assembly bar mobile layout (g-109)
+
+The bar above the composer (`data-region="composer-assembly-bar"`) gains a third
+density tier. The tier is decided from the **bar root's own measured width**
+(the same `barWidth` state fed by the bar's `ResizeObserver` that already picks
+`compact`; `props.barWidth` substitutes in tests), never from the viewport or
+the user agent. Thresholds, with the g-086 values unchanged:
+
+| `barWidth` (CSS px) | density | default | surface | action buttons |
+|---|---|---|---|---|
+| `< 480` | `mobile` | collapsed single-line summary | one summary row (toggle + settings); details on demand | 44 × 44 hit box |
+| `480–639` | `compact` (g-086) | — | single row, `nowrap`, ellipsis, labels hidden | 16 × 16 glyph only |
+| `>= 640` | `full` (g-086) | — | single row, `nowrap`, labels + brand shown | 16 × 16 glyph only |
+
+- **Why 480 / stable measurement (R3)**: unchanged from the first g-109
+  design; the phone-class composers this goal covers are 320–430 wide,
+  `barWidth === 480` is still `compact` (`480–639`) and only measured widths
+  *below* 480 are `mobile`. `barWidth` is the root's `contentRect` width, and
+  the root's horizontal padding is **density-independent** for every tier:
+  `0 var(--dsh-composer-dock-inset, 8px)` (8px per side by default). The R2
+  `mobile ? '0 4px' : …` difference fed the content-box width back into the
+  density: root border-box widths 488–495px oscillated forever (compact → pad
+  8×2 → content 472–479 → mobile → pad 4×2 → content 480–487 → compact). With
+  the fixed padding, border-box 488–495px has content 472–479 → stable
+  `mobile`, and 496px has content 480 → stable `compact`. An unmeasured width
+  (`null`/0) stays `full`.
+- **Collapsed default (R2)**: the mobile surface is a two-column CSS grid
+  (`grid-template-columns: minmax(0, 1fr) auto`, `gap: 6px 4px`,
+  `padding: 4px 6px`, `border-radius: 16`, `min-height: 44`). The gap uses the
+  shorthand on purpose: setting `columnGap`/`rowGap` longhands made React's
+  style diff drop the base `gap: 12px` when resizing back from `mobile` to
+  `full`/`compact`; the shorthand keeps the g-086 gap. Row 1, column 1 is the
+  `data-composer-bar-summary` span (tone-coloured, `min-width: 0`,
+  `white-space: normal`, `overflow-wrap: anywhere`, **no ellipsis**). It uses
+  `assemblyValue.short` when present — the bare `barSummaryDelivered` /
+  `Unconfirmed` / `Unknown` / `NotAssembled` verdict derived for
+  `record.lastAssembly` by `composerBarAsideValue` (`04-helpers-a.js`, which
+  also keeps the full `text = barLastSummary` for the expanded region and
+  desktop) — or the short failure verdict `t('errTitle')` added to the
+  `read.assembly === null` (`loadFailed`) branch — and falls back to
+  `assemblyValue.text` otherwise. R4 completes the collapsed-state budget:
+  every collapsed-reachable state now renders a locale short summary; the
+  full `loadFailed` sentence stays in `assemblyValue.text` for the expanded
+  `bar-assembly` region and desktop (not changed). At 320px the summary box is
+  143px and may wrap to at most two 16px lines inside the 44px row (surface
+  stays 54px): German `Zusammengestellt · zugestellt` (29 chars) wraps to two
+  lines, and German `errTitle` (`Anfrage fehlgeschlagen`, 22 chars) is one
+  line (the old `loadFailed` was three lines / surface 58px). The
+  `Letzte Runde · …` prefix and the full failure sentence remain in
+  expanded/desktop. Row 1, column 2 is the `bar-settings` cell holding the
+  expand toggle and the settings button. The collapsed surface is 44px row +
+  2×4px padding + 2×1px border = **54px** (≤56px; the root's 6px bottom margin
+  is excluded). The four data regions (`bar-sections`, `bar-user-layer`,
+  `bar-workspace-layer`, `bar-assembly`) and the refresh entry are **not
+  rendered** while collapsed.
+- **Expand/collapse**: a visible native `<button type="button"
+  data-action="composer-bar-toggle">` carrying a 16px chevron; 44×44 hit box;
+  `aria-expanded` true/false; `aria-controls` = the details wrapper's id
+  (`data-composer-bar-details="collapsed" | "expanded"`). Its `aria-label` and
+  `title` reuse the existing 8-language `expand` / `collapse` keys (switched on
+  state) — no new locale key and no key-count change. Expanded, the details
+  wrapper (`display: flex`; row 2 of the grid, spanning both columns) renders
+  the four data regions as the g-109 mobile grid rows (existing labels,
+  `white-space: normal`, `overflow: visible`, `text-overflow: clip`,
+  `overflow-wrap: anywhere`, value `grid-column: 1 / -1`) plus the refresh
+  entry; the settings button stays in the summary row. Collapsing hides the
+  wrapper and unmounts its children (no hidden focusable refresh entry).
+- **State**: component-local `{sessionId, open}` state. A fresh mount starts
+  collapsed; a Session change (including switching back to the old Session)
+  resets to collapsed. Not persisted.
+- **Touch targets**: toggle, refresh and settings all have `padding: 14px`,
+  `min-width/min-height: 44px`, `box-sizing: border-box` (16px glyph + 2×14 =
+  44×44); refresh and settings keep their localized `aria-label`s
+  (`refresh` / `nav`). No other part of the bar is made clickable.
+- **Semantics preserved**: `role="status"`, `aria-live="polite"`, the five
+  `data-region` keys (expanded order unchanged: four data regions then
+  `bar-settings`), `data-tone`, `data-bar-hue` and the hue tokens are intact.
+  The data layer (`17-composer-bar-live.js`) is not modified: read triggers,
+  coalescing/throttling, the 20 s fallback poll, the off ⇒ zero requests rule
+  and the settings-entry fallback hint are unchanged.
+- **No regression**: every mobile-only rule is a conditional branch on
+  `density === 'mobile'`; `full` (≥640) and `compact` (480–639) render the same
+  DOM and styles as g-086. `16-composer-bar.js` stays at 1161 lines (1160 body
+  lines) and the architecture-map anchors are unchanged, so no segment table
+  moved.
+- **Tests**: the g-109 region in `test/client.test.mjs` has 11 cases: density
+  boundaries (479/480/639/640 and unknown width), a ResizeObserver-driven
+  width switch, the collapsed default at 320, 360, 375, 390, 414 and 430 (no
+  four detail regions, summary equals the desktop verdict, 54px height budget,
+  no ellipsis styling), the expand/collapse round-trip (aria-sync, four
+  labelled full-value regions in order, refresh entry, collapse unmounts the
+  details), the ≥44px hit boxes and localized aria-labels for toggle, refresh
+  and settings, default-collapsed on mount and on Session switch, a
+  content-box feedback simulation over root border-box 488–496px (root padding
+  must be density-independent and the observed content width must reach a
+  fixed point), the German `lastAssembly` short summary (delivered and
+  unconfirmed; expanded keeps the full `barLastSummary`; desktop unchanged),
+  the 320px German `loadFailed` state (collapsed summary is the short
+  `errTitle`, expanded detail and desktop keep the full `loadFailed`), a
+  data-driven assertion over all 8 locale JSONs (every collapsed-reachable
+  summary — `barNoSession`, `loading`, `errTitle`, the four `barSummary*`
+  keys, `barHistoryUnavailable`, `barHistoryCommitted` with a 4-digit section
+  count — fits the 143px/two-line budget in the conservative width model),
+  and the unchanged full/compact styles. `composerBarAsideValue` gained the
+  `short` field on its existing return line (both `04-helpers-a.js` and
+  `16-composer-bar.js` keep their line counts, 952 and 1161).

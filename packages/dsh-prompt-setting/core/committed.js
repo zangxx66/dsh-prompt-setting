@@ -22,9 +22,15 @@
  *   - `source.reset` clears the previous set before applying;
  *   - an empty, non-reset `source.sections` leaves the committed state
  *     **unchanged** (the Host projection short-circuits it too);
- *   - a `state: 'retired'` record removes that name;
- *   - an `active` record stores `{name, order, text}` where `text` is the block
- *     at `contentIndex` (an empty text block is still a block);
+ *   - a `state: 'retired'` record removes that name (registration destroyed);
+ *   - a non-retired record whose admitted text is blank after the Host's own
+ *     `String.prototype.trim()` stores `{name, order, text: '', state: 'revoked'}`:
+ *     the **name is kept** (the Host keeps the record, only its instructions are
+ *     gone), but the panel must read it as「已销毁」, never as an active empty
+ *     body. This is deliberately a third state, not `retired`: clearing text and
+ *     destroying the registration are different events;
+ *   - a non-retired record with visible text stores `{name, order, text,
+ *     state: 'active'}`;
  *   - `complete` reflects the message's `source.complete`.
  *
  * `messages[]` is the panel's cumulative list: one entry per system message with
@@ -63,6 +69,22 @@ function textAt(content, index) {
 }
 
 /**
+ * Whether an admitted section text is blank under the Host's own trim.
+ *
+ * The Host renders every section with `text.trim()` and admits the empty result
+ * as an `active` record whose content block is `''` (`@deepseek-ai/dsh-system-
+ * prompt` `src/index.ts`: `.map(text => text.trim())`). Using the very same
+ * `String.prototype.trim()` is what keeps the panel's「已销毁」from disagreeing
+ * with the Host: spaces, tabs, CR/LF and full-width spaces (`\u3000`) are all
+ * emptiness, while any visible character keeps the section active.
+ * @param text - the admitted section text (`''` when no block could be read).
+ * @returns whether the section contributes no instructions.
+ */
+function isBlankSectionText(text) {
+  return typeof text !== 'string' || text.trim().length === 0;
+}
+
+/**
  * One `source.sections[]` record, normalized for the panel.
  * @param record - the message's source record.
  * @param content - the message's `content` array.
@@ -71,13 +93,15 @@ function textAt(content, index) {
 function describeSection(record, content) {
   const retired = record?.state === 'retired';
   const noticeIndex = Array.isArray(record?.noticeIndex) ? record.noticeIndex : [];
+  const read = retired ? null : textAt(content, record?.contentIndex);
+  const revoked = !retired && isBlankSectionText(read);
   return {
     name: typeof record?.name === 'string' ? record.name : '',
-    state: retired ? 'retired' : 'active',
+    state: retired ? 'retired' : revoked ? 'revoked' : 'active',
     order: retired || !Number.isFinite(record?.order) ? null : record.order,
     contentIndex: retired || !Number.isInteger(record?.contentIndex) ? null : record.contentIndex,
     noticeIndex: noticeIndex.filter((index) => Number.isInteger(index)),
-    text: retired ? null : textAt(content, record?.contentIndex),
+    text: revoked ? '' : read,
     notices: noticeIndex.filter((index) => Number.isInteger(index)).map((index) => textAt(content, index)),
   };
 }
@@ -162,7 +186,12 @@ export function foldSystemMessages(entries, options = {}) {
           if (record.state === 'retired') {
             sections.delete(record.name);
           } else if (record.name.length > 0 && Number.isFinite(record.order)) {
-            sections.set(record.name, { name: record.name, order: record.order, text: record.text ?? '' });
+            sections.set(record.name, {
+              name: record.name,
+              order: record.order,
+              text: record.text ?? '',
+              state: record.state,
+            });
           }
         }
         complete = source.complete === true;

@@ -1635,6 +1635,7 @@ window.__ModuleLoader__.load({
       inspMessageMeta: '#{seq} · turn {turn} · step {step} · {op}',
       inspMessageSections: '{n} 条来源',
       inspSectionRetired: '已退役',
+      inspSectionRevoked: '已销毁',
       inspNotice: '通知',
       inspNoMessages: '还没有 system/message',
       inspOrder: 'order {order}',
@@ -3007,7 +3008,7 @@ window.__ModuleLoader__.load({
           : t('barSummaryNotAssembled');
         const basis = typeof last.deliveryBasis === 'string' ? fmt(t('assemblyLastBasis'), { basis: last.deliveryBasis }) : '';
         return {
-          text: fmt(t('barLastSummary'), { summary }),
+          text: fmt(t('barLastSummary'), { summary }), short: summary,
           tone: assembled && delivered ? 'normal' : 'warn',
           title: [
             t('assemblyLastTitle'),
@@ -12472,7 +12473,7 @@ window.__ModuleLoader__.load({
         'M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z',
         { tag: 'circle', attrs: { cx: 12, cy: 12, r: 3 } },
       ],
-      refresh: ['M20 12a8 8 0 1 1-2.3-5.7', 'M20 4v4h-4'],
+      refresh: ['M20 12a8 8 0 1 1-2.3-5.7', 'M20 4v4h-4'], chevronDown: ['M6 9l6 6 6-6'], chevronUp: ['M6 15l6-6 6 6'],
     });
 
     /**
@@ -12813,6 +12814,10 @@ window.__ModuleLoader__.load({
     /** How long the bar keeps looking for the settings panel after the opener ran. */
     const COMPOSER_BAR_AIM_TIMEOUT_MS = 800;
 
+    /** g-109: below this width → mobile (multi-row grid, wrapping values, 44px touch targets);
+     * width 480 itself and 481–639 stay `compact`; >=640 stays `full`. */
+    const COMPOSER_BAR_MOBILE_WIDTH = 480;
+
     /**
      * Below this content width the bar switches to its compact form (g-086 R3).
      *
@@ -12823,20 +12828,16 @@ window.__ModuleLoader__.load({
     const COMPOSER_BAR_COMPACT_WIDTH = 640;
 
     /**
-     * One container width → the bar's density.
-     *
-     * `full` keeps the labels; `compact` drops them and shortens the layer
-     * values, which is what keeps a docked sidebar from wrapping the row. An
-     * unknown width (no `ResizeObserver`, a first paint before measurement) is
-     * `full`: the row still cannot wrap (it is `nowrap`), it just ellipsizes
-     * until the measurement arrives.
+     * One container width → the bar's density (`full` | `compact` | `mobile`).
+     * Unknown width (no `ResizeObserver`, first paint) is `full`; only measured
+     * widths below 480 are `mobile`.
      * @param width - the surface's content width in CSS pixels, or null.
-     * @returns `full` | `compact`.
+     * @returns `full` | `compact` | `mobile`.
      */
     function composerBarDensityOf(width) {
-      return typeof width === 'number' && Number.isFinite(width) && width > 0 && width < COMPOSER_BAR_COMPACT_WIDTH
-        ? 'compact'
-        : 'full';
+      if (typeof width !== 'number' || !Number.isFinite(width) || width <= 0) return 'full';
+      if (width < COMPOSER_BAR_MOBILE_WIDTH) return 'mobile';
+      return width < COMPOSER_BAR_COMPACT_WIDTH ? 'compact' : 'full';
     }
 
     /** The document the bar may touch: an explicit prop first, the global one second. */
@@ -13055,13 +13056,11 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * One region's element: a hue rule, an optional small label, a semantic value
-     * and an optional trailing control.
-     *
-     * An empty label/value renders no span at all — the settings region is a
-     * button and a hue rule, and an empty span element there would be a phantom cell
-     * a probe could mistake for content.
-     * @param options - `region`, `label`, `value`, `tone`, `extra`.
+     * One region's element: hue rule, optional small label, semantic value and trailing
+     * control. `mobile` makes it a full-width grid row (label visible, value wrapping) and
+     * right-aligns the settings actions. An empty label/value renders no span (such a span
+     * would be a phantom cell a probe could mistake for content).
+     * @param options - `region`, `label`, `value`, `tone`, `extra`, `flex`, `mobile`.
      * @returns the region element.
      */
     function composerBarRegionOf(options) {
@@ -13084,6 +13083,7 @@ window.__ModuleLoader__.load({
             minWidth: 0,
             // R4: the hue lives on the glyph and the small label — no 3px strip.
             ...(options.region === 'bar-settings' ? { marginLeft: 'auto', gap: 8 } : {}),
+            ...(options.mobile === true ? (options.region === 'bar-settings' ? { justifyContent: 'flex-end', gridColumn: '2', gridRow: '1', alignSelf: 'center' } : { display: 'grid', gridTemplateColumns: '16px minmax(0, 1fr)', columnGap: 5, rowGap: 2, alignItems: 'center' }) : {}),
           },
         },
         options.icon === undefined ? null : composerBarIconOf(options.icon, hue),
@@ -13092,7 +13092,7 @@ window.__ModuleLoader__.load({
               'span',
               {
                 'data-bar-label': '',
-                style: { fontSize: 11, lineHeight: '14px', color: token.labelSecondary, whiteSpace: 'nowrap' },
+                style: { fontSize: 11, lineHeight: '14px', color: token.labelSecondary, whiteSpace: options.mobile === true ? 'normal' : 'nowrap' },
               },
               options.label,
             )
@@ -13111,15 +13111,16 @@ window.__ModuleLoader__.load({
                   lineHeight: '16px',
                   fontWeight: 500,
                   color: composerBarToneColor(options.tone),
-                  whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
+                  whiteSpace: options.mobile === true ? 'normal' : 'nowrap',
+                  overflow: options.mobile === true ? 'visible' : 'hidden',
+                  textOverflow: options.mobile === true ? 'clip' : 'ellipsis',
                   // R3: the value gives way before the row does — it shrinks and
                   // ellipsizes (full text stays in the tooltip), and the cell's
                   // own width is the only ceiling.
                   flex: '0 1 auto',
                   minWidth: 0,
                   maxWidth: 'none',
+                  ...(options.mobile === true ? { gridColumn: '1 / -1', overflowWrap: 'anywhere' } : {}),
                 },
               },
               options.value,
@@ -13158,10 +13159,9 @@ window.__ModuleLoader__.load({
     function ComposerAssemblyBar(props) {
       const t = typeof props.t === 'function' ? props.t : fallbackT;
       const sessionId = composerBarSessionIdOf(props);
-      // g-086 R5: the switch. Same seat the settings page uses, so flipping it
-      // there hides this bar (and its reads) on the same frame. Read **before**
-      // the live hook: the hook short-circuits on it, and "off means zero
-      // requests" must be true of the triggers too, not only of the read path.
+      // g-086 R5: the switch. Same seat the settings page uses, so flipping it hides
+      // this bar (and its reads) on the same frame. Read **before** the live hook:
+      // the hook short-circuits on it; "off means zero requests" holds for every trigger.
       const enabled = React.useSyncExternalStore(
         subscribeComposerBarEnabled,
         composerBarEnabled,
@@ -13172,10 +13172,13 @@ window.__ModuleLoader__.load({
       const read = live.read;
       const refresh = live.refresh;
       const [hint, setHint] = React.useState(false);
-      // g-086 R3: the surface never wraps, so it needs to know how much room it
-      // has: the root's own width is measured (ResizeObserver) and the compact
-      // form takes over below COMPOSER_BAR_COMPACT_WIDTH. A case may hand the
-      // width in through `props.barWidth` instead of a DOM measurement.
+      // g-109 R2: the expanded state is component-local and belongs to one Session.
+      // A new mount starts collapsed and a Session switch collapses it again.
+      // The open flag is only meaningful for the Session it was opened on.
+      const [mobileOpen, setMobileOpen] = React.useState({ sessionId: null, open: false });
+      const detailsId = 'composer-bar-details-' + String(React.useId()).replace(/[^A-Za-z0-9_-]/g, '');
+      // g-086 R3 / g-109: measure the root's own width (ResizeObserver) — it drives
+      // full/compact/mobile via composerBarDensityOf; `props.barWidth` substitutes in cases.
       const [barWidth, setBarWidth] = React.useState(typeof props.barWidth === 'number' ? props.barWidth : null);
       const observerRef = React.useRef(null);
       const attachRef = React.useRef(null);
@@ -13217,7 +13220,11 @@ window.__ModuleLoader__.load({
           if (typeof node.clientWidth === 'number' && node.clientWidth > 0) setBarWidth(node.clientWidth);
         };
       }
-      const compact = composerBarDensityOf(barWidth) === 'compact';
+      const density = composerBarDensityOf(barWidth);
+      const compact = density === 'compact', mobile = density === 'mobile';
+      const sessionChanged = mobileOpen.sessionId !== sessionId;
+      if (sessionChanged) setMobileOpen({ sessionId, open: false });
+      const expanded = mobile && !sessionChanged && mobileOpen.open === true;
       // One pending "find the settings panel" attempt at a time: kept in a ref so
       // the component can stop it before starting another and on unmount.
       const aimRef = React.useRef(null);
@@ -13270,7 +13277,7 @@ window.__ModuleLoader__.load({
           : phase !== 'ready'
             ? { text: t('loading'), tone: 'unknown' }
             : read.assembly === null
-              ? { text: t('loadFailed'), tone: 'error' }
+              ? { text: t('loadFailed'), tone: 'error', short: t('errTitle') }
               : notice === null
               ? // g-100: no key node is not「暂无」— a historical conversation
                 // still has a latest round or a committed set to state.
@@ -13315,6 +13322,7 @@ window.__ModuleLoader__.load({
             cursor: 'pointer',
             display: 'inline-flex',
             alignItems: 'center',
+            ...(mobile ? { padding: 14, minWidth: 44, minHeight: 44, boxSizing: 'border-box', justifyContent: 'center' } : {}),
           },
         },
         // An icon, not a translation: the accessible name stays the localized
@@ -13389,12 +13397,33 @@ window.__ModuleLoader__.load({
             cursor: 'pointer',
             display: 'inline-flex',
             alignItems: 'center',
+            ...(mobile ? { padding: 14, minWidth: 44, minHeight: 44, boxSizing: 'border-box', justifyContent: 'center' } : {}),
           },
         },
         // R4: a bare gear. The accessible name (`t('nav')`) is the only place the
         // entry's name lives now — the brand area carries the visible name.
         composerBarIconOf('settings', token.labelSecondary),
       );
+
+      // Reuse the shipped 8-language expand/collapse keys (no new key, no key-count churn).
+      const toggleLabel = t(expanded ? 'collapse' : 'expand');
+      const toggleButton = h('button', {
+        type: 'button', 'data-action': 'composer-bar-toggle', 'aria-label': toggleLabel, 'aria-expanded': expanded,
+        'aria-controls': detailsId, title: toggleLabel, onClick: () => setMobileOpen({ sessionId, open: !expanded }),
+        style: { font: 'inherit', padding: 14, minWidth: 44, minHeight: 44, boxSizing: 'border-box', border: 'none', borderRadius: 0, background: 'transparent', color: token.labelSecondary, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' },
+      }, composerBarIconOf(expanded ? 'chevronUp' : 'chevronDown', token.labelSecondary));
+      // g-109 R2: the four data regions are the expanded detail body only.
+      const dataRegions = (isMobile) => [
+        composerBarRegionOf({ region: 'bar-sections', mobile: isMobile, icon: 'sections', label: compact ? '' : t('viewSections'), value: sectionsValue.text, tone: sectionsValue.tone }),
+        composerBarRegionOf({ region: 'bar-user-layer', mobile: isMobile, icon: 'user', label: compact ? '' : t('barUserLabel'), value: userLine.text, tone: userLine.tone, title: userLine.title }),
+        composerBarRegionOf({ region: 'bar-workspace-layer', mobile: isMobile, icon: 'workspace', label: compact ? '' : t('barWorkspaceLabel'), value: workspaceLine.text, tone: workspaceLine.tone, title: workspaceLine.title }),
+        composerBarRegionOf({ region: 'bar-assembly', mobile: isMobile, icon: 'assembly', label: compact ? '' : t('barAssemblyLabel'), value: assemblyValue.text, tone: assemblyValue.tone, title: assemblyValue.title }),
+      ];
+      const mobileSummary = h('span', { 'data-composer-bar-summary': '', style: { gridColumn: '1', gridRow: '1', alignSelf: 'center', minWidth: 0, fontSize: 12, lineHeight: '16px', fontWeight: 500, color: composerBarToneColor(assemblyValue.tone), whiteSpace: 'normal', overflowWrap: 'anywhere' } }, assemblyValue.short === undefined ? assemblyValue.text : assemblyValue.short);
+      const mobileDetails = h('div', { id: detailsId, 'data-composer-bar-details': expanded ? 'expanded' : 'collapsed', style: { display: expanded ? 'flex' : 'none', flexDirection: 'column', gap: 6, minWidth: 0, gridColumn: '1 / -1', gridRow: '2' } },
+        expanded ? [...dataRegions(true), h('div', { 'data-composer-bar-details-actions': '', style: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8 } }, refreshButton)] : null,
+      );
+      const mobileSettings = composerBarRegionOf({ region: 'bar-settings', mobile, label: '', value: '', tone: 'unknown', flex: '0 0 auto', extra: h('span', { 'data-bar-actions': '', style: { display: 'flex', alignItems: 'center', gap: 0 } }, toggleButton, settingsButton) });
 
       // g-086 R2: two boxes, exactly like the Host's own dock entries
       // (`QueueDock` / `TodoPanel`). The outer box owns the composer's width
@@ -13450,12 +13479,14 @@ window.__ModuleLoader__.load({
               font: 'inherit',
               fontSize: 12,
               lineHeight: '16px',
+              ...(mobile ? { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', alignItems: 'center', gap: '6px 4px', minHeight: 44, padding: '4px 6px', borderRadius: 16 } : {}),
             },
           },
+          ...(mobile ? [mobileSummary, mobileDetails, mobileSettings] : [
           // R4: the brand seat. A coloured glyph plus the plugin's name in the
           // primary label weight — the settings entry itself is a bare gear, so
           // this is the only visible place the bar names itself.
-          h(
+          mobile ? null : h(
             'span',
             {
               'data-bar-brand': '',
@@ -13479,39 +13510,9 @@ window.__ModuleLoader__.load({
                   t('nav'),
                 ),
           ),
-          composerBarRegionOf({
-          region: 'bar-sections',
-          icon: 'sections',
-          label: compact ? '' : t('viewSections'),
-          value: sectionsValue.text,
-          tone: sectionsValue.tone,
-        }),
+          ...dataRegions(false),
         composerBarRegionOf({
-          region: 'bar-user-layer',
-          icon: 'user',
-          label: compact ? '' : t('barUserLabel'),
-          value: userLine.text,
-          tone: userLine.tone,
-          title: userLine.title,
-        }),
-        composerBarRegionOf({
-          region: 'bar-workspace-layer',
-          icon: 'workspace',
-          label: compact ? '' : t('barWorkspaceLabel'),
-          value: workspaceLine.text,
-          tone: workspaceLine.tone,
-          title: workspaceLine.title,
-        }),
-        composerBarRegionOf({
-          region: 'bar-assembly',
-          icon: 'assembly',
-          label: compact ? '' : t('barAssemblyLabel'),
-          value: assemblyValue.text,
-          tone: assemblyValue.tone,
-          title: assemblyValue.title,
-        }),
-        composerBarRegionOf({
-          region: 'bar-settings',
+          region: 'bar-settings', mobile,
           label: '',
           value: '',
           tone: 'unknown',
@@ -13528,6 +13529,7 @@ window.__ModuleLoader__.load({
             settingsButton,
           ),
         }),
+          ]),
         hint === true
           ? h(
               'p',
@@ -13550,7 +13552,6 @@ window.__ModuleLoader__.load({
         ),
       );
     }
-
 
     /**
      * g-089: the composer bar's **live** half — when to re-read, and how not to
@@ -14988,7 +14989,7 @@ window.__ModuleLoader__.load({
           key: `${prefix}${position}:${typeof row.name === 'string' ? row.name : ''}`,
           name: typeof row.name === 'string' ? row.name : '',
           order: Number.isFinite(row.order) ? row.order : null,
-          state: row.state === 'retired' ? 'retired' : 'active',
+          state: row.state === 'retired' ? 'retired' : row.state === 'revoked' ? 'revoked' : 'active',
           chars: text.length,
           text,
         };
@@ -15040,7 +15041,7 @@ window.__ModuleLoader__.load({
             return {
               key: `${at}:${typeof entry.name === 'string' ? entry.name : ''}`,
               name: typeof entry.name === 'string' ? entry.name : '',
-              state: entry.state === 'retired' ? 'retired' : 'active',
+              state: entry.state === 'retired' ? 'retired' : entry.state === 'revoked' ? 'revoked' : 'active',
               order: Number.isFinite(entry.order) ? entry.order : null,
               contentIndex: Number.isInteger(entry.contentIndex) ? entry.contentIndex : null,
               chars: text.length,
@@ -15622,7 +15623,7 @@ window.__ModuleLoader__.load({
             key: row.key,
             'data-committed-section': row.name,
             'data-committed-order': row.order === null ? '' : String(row.order),
-            'data-committed-chars': String(row.chars),
+            'data-committed-chars': String(row.chars), 'data-committed-state': row.state,
             style: PROMPT_INSPECTOR_STYLE.row,
           },
           h(
@@ -15630,10 +15631,10 @@ window.__ModuleLoader__.load({
             { style: PROMPT_INSPECTOR_STYLE.rowTop },
             h('span', { style: { fontWeight: 600, color: token.labelPrimary, wordBreak: 'break-word' } }, row.name),
             h('span', { style: { flex: 'none', color: token.labelTertiary } },
-              `${row.order === null ? '' : `${t('inspOrder').replace('{order}', String(row.order))} · `}`
+              `${row.state === 'revoked' ? `${t('inspSectionRevoked')} · ` : ''}${row.order === null ? '' : `${t('inspOrder').replace('{order}', String(row.order))} · `}`
                 + fmt(t('colChars'), { n: String(row.chars) })),
           ),
-          h('pre', { style: PROMPT_INSPECTOR_STYLE.pre }, row.text === '' ? t('stNone') : row.text),
+          row.state === 'revoked' ? null : h('pre', { style: PROMPT_INSPECTOR_STYLE.pre }, row.text === '' ? t('stNone') : row.text),
         );
       const contextRow = (row) =>
         h(
@@ -15666,7 +15667,7 @@ window.__ModuleLoader__.load({
             style: { display: 'flex', flexDirection: 'column', gap: 2 },
           },
           h('span', { style: { fontSize: 11, color: token.labelPrimary, wordBreak: 'break-word' } },
-            `${section.name}${section.state === 'retired' ? ` · ${t('inspSectionRetired')}` : ''}`
+            `${section.name}${section.state === 'retired' ? ` · ${t('inspSectionRetired')}` : section.state === 'revoked' ? ` · ${t('inspSectionRevoked')}` : ''}`
               + `${section.order === null ? '' : ` · ${t('inspOrder').replace('{order}', String(section.order))}`}`),
           section.state === 'retired' || section.text === ''
             ? null
@@ -16569,6 +16570,7 @@ window.__ModuleLoader__.load({
       inspMessageMeta: '#{seq} · turn {turn} · step {step} · {op}',
       inspMessageSections: '{n} sources',
       inspSectionRetired: 'retired',
+      inspSectionRevoked: 'destroyed',
       inspNotice: 'notice',
       inspNoMessages: 'No system/message yet',
       inspOrder: 'order {order}',
@@ -17196,6 +17198,7 @@ window.__ModuleLoader__.load({
       inspMessageMeta: '#{seq} · turn {turn} · step {step} · {op}',
       inspMessageSections: '{n} 件のソース',
       inspSectionRetired: '退役済み',
+      inspSectionRevoked: '破棄済み',
       inspNotice: 'お知らせ',
       inspNoMessages: 'system/message はまだありません',
       inspOrder: 'order {order}',
@@ -17823,6 +17826,7 @@ window.__ModuleLoader__.load({
       inspMessageMeta: '#{seq} · turn {turn} · step {step} · {op}',
       inspMessageSections: '{n} fuentes',
       inspSectionRetired: 'retirado',
+      inspSectionRevoked: 'destruido',
       inspNotice: 'aviso',
       inspNoMessages: 'Aún no hay system/message',
       inspOrder: 'order {order}',
@@ -18450,6 +18454,7 @@ window.__ModuleLoader__.load({
       inspMessageMeta: '#{seq} · turn {turn} · step {step} · {op}',
       inspMessageSections: '{n} sources',
       inspSectionRetired: 'retiré',
+      inspSectionRevoked: 'détruit',
       inspNotice: 'avis',
       inspNoMessages: 'Aucun system/message pour l’instant',
       inspOrder: 'order {order}',
@@ -19077,6 +19082,7 @@ window.__ModuleLoader__.load({
       inspMessageMeta: '#{seq} · turn {turn} · step {step} · {op}',
       inspMessageSections: '{n} Quellen',
       inspSectionRetired: 'zurückgezogen',
+      inspSectionRevoked: 'zerstört',
       inspNotice: 'Hinweis',
       inspNoMessages: 'Noch keine system/message',
       inspOrder: 'order {order}',
@@ -19704,6 +19710,7 @@ window.__ModuleLoader__.load({
       inspMessageMeta: '#{seq} · turn {turn} · step {step} · {op}',
       inspMessageSections: 'источников: {n}',
       inspSectionRetired: 'отозвано',
+      inspSectionRevoked: 'уничтожено',
       inspNotice: 'уведомление',
       inspNoMessages: 'Пока нет system/message',
       inspOrder: 'order {order}',
@@ -20331,6 +20338,7 @@ window.__ModuleLoader__.load({
       inspMessageMeta: '#{seq} · turn {turn} · step {step} · {op}',
       inspMessageSections: '{n} fontes',
       inspSectionRetired: 'retirado',
+      inspSectionRevoked: 'destruído',
       inspNotice: 'aviso',
       inspNoMessages: 'Ainda não há system/message',
       inspOrder: 'order {order}',
@@ -20583,7 +20591,7 @@ window.__ModuleLoader__.load({
           AIM_TIMEOUT_MS: COMPOSER_BAR_AIM_TIMEOUT_MS,
           // g-086 R3: the width→density policy (labels off below 640px).
           densityOf: composerBarDensityOf,
-          COMPACT_WIDTH: COMPOSER_BAR_COMPACT_WIDTH,
+          COMPACT_WIDTH: COMPOSER_BAR_COMPACT_WIDTH, MOBILE_WIDTH: COMPOSER_BAR_MOBILE_WIDTH,
           // g-086 R5: the on/off preference bus (settings page ⇄ bar).
           enabled: () => composerBarEnabled(),
           setEnabled: setComposerBarEnabled,
