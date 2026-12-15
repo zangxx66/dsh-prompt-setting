@@ -12,6 +12,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+**装配状态栏移动端适配：容器宽度 <480px 时改为多行网格、完整值与 44px 触控（g-109）。 /
+Mobile layout for the composer assembly bar: below a 480px container width it stacks
+into labelled rows, shows full values, and gives refresh/settings 44px touch targets (g-109).**
+
+- **按容器宽度触发第三档 `mobile`**：仍是状态栏根节点 `ResizeObserver` 的 `barWidth`
+  （与 g-086 compact 同源），阈值 `<480`；`480–639` 的 compact 与 `>=640` 的 full 保持不变。
+  **/ A third `mobile` tier is keyed off the same measured container width; the existing
+  compact (480–639) and full (>=640) shapes are unchanged.**
+- **窄屏可读、可点**：四个数据分区改为「图标 + label」一行、当前值整行换行显示（无省略号、
+  关键含义不再依赖 hover title）；label 复用既有 8 语言 locale 键，无新增文案。刷新/设置
+  按钮在移动端命中区 44×44 CSS px，`aria-label`、`role=status`/`aria-live`、
+  `data-tone`/`data-bar-hue` 与数据读取/轮询/开关行为全部不变。
+  **/ On narrow screens every value is shown in full with a visible label, and the two action
+  buttons get 44×44 hit boxes while all semantics and data behaviour stay the same.**
+- **测试与文档**：`test/client.test.mjs` 新增 5 例（阈值边界、ResizeObserver 切换、六种
+  移动宽度结构/可读断言、触控尺寸、full/compact 回归）；`CONTRACT.md` §25 与
+  `NOTES.md` §187 记录阈值与布局决策；真实浏览器 320×568、390×844 等六视口与桌面
+  1440×900/compact 600×900 验证，证据见 NOTES §187。
+
 **保留段通知文案本地化：替换 / 撤销 / 退休通知按宿主语言注入（g-106）。 /
 Localized transition notices for the owned prompt section (g-106).**
 

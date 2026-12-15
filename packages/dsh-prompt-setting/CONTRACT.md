@@ -8827,3 +8827,53 @@ is a no-op change here); the client's `settings.section`,
 still exist. No breaking difference was found, so **no behavioural code
 change** was needed beyond the range itself — the audit outcome and its
 real-machine evidence are in NOTES.md §183.
+
+## 25. Composer assembly bar mobile layout (g-109)
+
+The bar above the composer (`data-region="composer-assembly-bar"`) gains a third
+density tier. The tier is decided from the **bar root's own measured width**
+(the same `barWidth` state fed by the bar's `ResizeObserver` that already picks
+`compact`; `props.barWidth` substitutes in tests), never from the viewport or
+the user agent. Thresholds, with the g-086 values unchanged:
+
+| `barWidth` (CSS px) | density | labels | surface | action buttons |
+|---|---|---|---|---|
+| `< 480` | `mobile` | four data labels shown | column stack (multi-row), full values wrap | 44 × 44 hit box |
+| `480–639` | `compact` (g-086) | hidden | single row, `nowrap`, ellipsis | 16 × 16 glyph only |
+| `>= 640` | `full` (g-086) | shown (labels + brand) | single row, `nowrap` | 16 × 16 glyph only |
+
+- **Why 480**: the phone-class composers this goal covers are 320–430 wide;
+  480 leaves one step of headroom and keeps the g-086 compact band
+  (`480–639`) exactly as it was — `barWidth === 480` is still `compact`, only
+  measured widths *below* 480 are `mobile`. An unmeasured width (`null`/0)
+  stays `full`, like before.
+- **Layout** (`composerBarRegionOf` when `mobile`): the surface is a column
+  flex stack (`gap: 6`, `padding: 8px 10px`, `border-radius: 16`). Each of the
+  four data regions is a full-width CSS grid row: icon + label on the first
+  line, the value across both columns below (`grid-column: 1 / -1`), with
+  `white-space: normal`, `overflow: visible`, `text-overflow: clip` and
+  `overflow-wrap: anywhere` so the current value is shown in full and no
+  meaning relies on the `title` tooltip. The brand seat is hidden while
+  mobile; the four labels reuse their existing locale keys
+  (`viewSections`, `barUserLabel`, `barWorkspaceLabel`, `barAssemblyLabel`) —
+  no new locale key. Region order is unchanged.
+- **Touch targets**: only the two action buttons grow — `padding: 14px`,
+  `min-width/min-height: 44px`, `box-sizing: border-box` (16px glyph + 2×14 =
+  44×44); the settings cell is right-aligned. `aria-label` / `title` /
+  `data-action` and the click handlers are unchanged; no other part of the bar
+  is made clickable.
+- **Semantics preserved**: `role="status"`, `aria-live="polite"`, the five
+  `data-region` keys, `data-tone`, `data-bar-hue` and the hue tokens are
+  untouched. The data layer (`17-composer-bar-live.js`) is not modified: no
+  change to read triggers, coalescing/throttling, the 20 s fallback poll, the
+  off ⇒ zero requests rule, or the settings-entry fallback hint.
+- **No regression**: every mobile-only style is a conditional spread only when
+  `density === 'mobile'`; for `full` and `compact` the generated DOM/styles are
+  those of g-086. The change fits inside the existing `16-composer-bar.js`
+  budget with its line count (1160) and the architecture-map anchors unchanged,
+  so no segment table moved.
+- **Tests**: the g-109 region in `test/client.test.mjs` covers density
+  boundaries (479/480/639/640 and unknown width), a ResizeObserver-driven
+  width switch, the mobile structure/labels/full values at 320, 360, 375, 390,
+  414 and 430, the ≥44px hit boxes and aria-labels, and the unchanged
+  full/compact styles.

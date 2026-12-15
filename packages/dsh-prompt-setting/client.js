@@ -12814,6 +12814,10 @@ window.__ModuleLoader__.load({
     /** How long the bar keeps looking for the settings panel after the opener ran. */
     const COMPOSER_BAR_AIM_TIMEOUT_MS = 800;
 
+    /** g-109: below this width → mobile (multi-row grid, wrapping values, 44px touch targets);
+     * width 480 itself and 481–639 stay `compact`; >=640 stays `full`. */
+    const COMPOSER_BAR_MOBILE_WIDTH = 480;
+
     /**
      * Below this content width the bar switches to its compact form (g-086 R3).
      *
@@ -12824,20 +12828,16 @@ window.__ModuleLoader__.load({
     const COMPOSER_BAR_COMPACT_WIDTH = 640;
 
     /**
-     * One container width → the bar's density.
-     *
-     * `full` keeps the labels; `compact` drops them and shortens the layer
-     * values, which is what keeps a docked sidebar from wrapping the row. An
-     * unknown width (no `ResizeObserver`, a first paint before measurement) is
-     * `full`: the row still cannot wrap (it is `nowrap`), it just ellipsizes
-     * until the measurement arrives.
+     * One container width → the bar's density (`full` | `compact` | `mobile`).
+     * Unknown width (no `ResizeObserver`, first paint) is `full`; only measured
+     * widths below 480 are `mobile`.
      * @param width - the surface's content width in CSS pixels, or null.
-     * @returns `full` | `compact`.
+     * @returns `full` | `compact` | `mobile`.
      */
     function composerBarDensityOf(width) {
-      return typeof width === 'number' && Number.isFinite(width) && width > 0 && width < COMPOSER_BAR_COMPACT_WIDTH
-        ? 'compact'
-        : 'full';
+      if (typeof width !== 'number' || !Number.isFinite(width) || width <= 0) return 'full';
+      if (width < COMPOSER_BAR_MOBILE_WIDTH) return 'mobile';
+      return width < COMPOSER_BAR_COMPACT_WIDTH ? 'compact' : 'full';
     }
 
     /** The document the bar may touch: an explicit prop first, the global one second. */
@@ -13056,13 +13056,11 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * One region's element: a hue rule, an optional small label, a semantic value
-     * and an optional trailing control.
-     *
-     * An empty label/value renders no span at all — the settings region is a
-     * button and a hue rule, and an empty span element there would be a phantom cell
-     * a probe could mistake for content.
-     * @param options - `region`, `label`, `value`, `tone`, `extra`.
+     * One region's element: hue rule, optional small label, semantic value and trailing
+     * control. `mobile` makes it a full-width grid row (label visible, value wrapping) and
+     * right-aligns the settings actions. An empty label/value renders no span (such a span
+     * would be a phantom cell a probe could mistake for content).
+     * @param options - `region`, `label`, `value`, `tone`, `extra`, `flex`, `mobile`.
      * @returns the region element.
      */
     function composerBarRegionOf(options) {
@@ -13085,6 +13083,7 @@ window.__ModuleLoader__.load({
             minWidth: 0,
             // R4: the hue lives on the glyph and the small label — no 3px strip.
             ...(options.region === 'bar-settings' ? { marginLeft: 'auto', gap: 8 } : {}),
+            ...(options.mobile === true ? (options.region === 'bar-settings' ? { justifyContent: 'flex-end' } : { display: 'grid', gridTemplateColumns: '16px minmax(0, 1fr)', columnGap: 5, rowGap: 2, alignItems: 'center' }) : {}),
           },
         },
         options.icon === undefined ? null : composerBarIconOf(options.icon, hue),
@@ -13093,7 +13092,7 @@ window.__ModuleLoader__.load({
               'span',
               {
                 'data-bar-label': '',
-                style: { fontSize: 11, lineHeight: '14px', color: token.labelSecondary, whiteSpace: 'nowrap' },
+                style: { fontSize: 11, lineHeight: '14px', color: token.labelSecondary, whiteSpace: options.mobile === true ? 'normal' : 'nowrap' },
               },
               options.label,
             )
@@ -13112,15 +13111,16 @@ window.__ModuleLoader__.load({
                   lineHeight: '16px',
                   fontWeight: 500,
                   color: composerBarToneColor(options.tone),
-                  whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
+                  whiteSpace: options.mobile === true ? 'normal' : 'nowrap',
+                  overflow: options.mobile === true ? 'visible' : 'hidden',
+                  textOverflow: options.mobile === true ? 'clip' : 'ellipsis',
                   // R3: the value gives way before the row does — it shrinks and
                   // ellipsizes (full text stays in the tooltip), and the cell's
                   // own width is the only ceiling.
                   flex: '0 1 auto',
                   minWidth: 0,
                   maxWidth: 'none',
+                  ...(options.mobile === true ? { gridColumn: '1 / -1', overflowWrap: 'anywhere' } : {}),
                 },
               },
               options.value,
@@ -13159,10 +13159,9 @@ window.__ModuleLoader__.load({
     function ComposerAssemblyBar(props) {
       const t = typeof props.t === 'function' ? props.t : fallbackT;
       const sessionId = composerBarSessionIdOf(props);
-      // g-086 R5: the switch. Same seat the settings page uses, so flipping it
-      // there hides this bar (and its reads) on the same frame. Read **before**
-      // the live hook: the hook short-circuits on it, and "off means zero
-      // requests" must be true of the triggers too, not only of the read path.
+      // g-086 R5: the switch. Same seat the settings page uses, so flipping it hides
+      // this bar (and its reads) on the same frame. Read **before** the live hook:
+      // the hook short-circuits on it; "off means zero requests" holds for every trigger.
       const enabled = React.useSyncExternalStore(
         subscribeComposerBarEnabled,
         composerBarEnabled,
@@ -13173,10 +13172,8 @@ window.__ModuleLoader__.load({
       const read = live.read;
       const refresh = live.refresh;
       const [hint, setHint] = React.useState(false);
-      // g-086 R3: the surface never wraps, so it needs to know how much room it
-      // has: the root's own width is measured (ResizeObserver) and the compact
-      // form takes over below COMPOSER_BAR_COMPACT_WIDTH. A case may hand the
-      // width in through `props.barWidth` instead of a DOM measurement.
+      // g-086 R3 / g-109: measure the root's own width (ResizeObserver) — it drives
+      // full/compact/mobile via composerBarDensityOf; `props.barWidth` substitutes in cases.
       const [barWidth, setBarWidth] = React.useState(typeof props.barWidth === 'number' ? props.barWidth : null);
       const observerRef = React.useRef(null);
       const attachRef = React.useRef(null);
@@ -13218,7 +13215,8 @@ window.__ModuleLoader__.load({
           if (typeof node.clientWidth === 'number' && node.clientWidth > 0) setBarWidth(node.clientWidth);
         };
       }
-      const compact = composerBarDensityOf(barWidth) === 'compact';
+      const density = composerBarDensityOf(barWidth);
+      const compact = density === 'compact', mobile = density === 'mobile';
       // One pending "find the settings panel" attempt at a time: kept in a ref so
       // the component can stop it before starting another and on unmount.
       const aimRef = React.useRef(null);
@@ -13316,6 +13314,7 @@ window.__ModuleLoader__.load({
             cursor: 'pointer',
             display: 'inline-flex',
             alignItems: 'center',
+            ...(mobile ? { padding: 14, minWidth: 44, minHeight: 44, boxSizing: 'border-box', justifyContent: 'center' } : {}),
           },
         },
         // An icon, not a translation: the accessible name stays the localized
@@ -13390,6 +13389,7 @@ window.__ModuleLoader__.load({
             cursor: 'pointer',
             display: 'inline-flex',
             alignItems: 'center',
+            ...(mobile ? { padding: 14, minWidth: 44, minHeight: 44, boxSizing: 'border-box', justifyContent: 'center' } : {}),
           },
         },
         // R4: a bare gear. The accessible name (`t('nav')`) is the only place the
@@ -13451,12 +13451,13 @@ window.__ModuleLoader__.load({
               font: 'inherit',
               fontSize: 12,
               lineHeight: '16px',
+              ...(mobile ? { flexDirection: 'column', alignItems: 'stretch', gap: 6, padding: '8px 10px', borderRadius: 16 } : {}),
             },
           },
           // R4: the brand seat. A coloured glyph plus the plugin's name in the
           // primary label weight — the settings entry itself is a bare gear, so
           // this is the only visible place the bar names itself.
-          h(
+          mobile ? null : h(
             'span',
             {
               'data-bar-brand': '',
@@ -13481,14 +13482,14 @@ window.__ModuleLoader__.load({
                 ),
           ),
           composerBarRegionOf({
-          region: 'bar-sections',
+          region: 'bar-sections', mobile,
           icon: 'sections',
           label: compact ? '' : t('viewSections'),
           value: sectionsValue.text,
           tone: sectionsValue.tone,
         }),
         composerBarRegionOf({
-          region: 'bar-user-layer',
+          region: 'bar-user-layer', mobile,
           icon: 'user',
           label: compact ? '' : t('barUserLabel'),
           value: userLine.text,
@@ -13496,7 +13497,7 @@ window.__ModuleLoader__.load({
           title: userLine.title,
         }),
         composerBarRegionOf({
-          region: 'bar-workspace-layer',
+          region: 'bar-workspace-layer', mobile,
           icon: 'workspace',
           label: compact ? '' : t('barWorkspaceLabel'),
           value: workspaceLine.text,
@@ -13504,7 +13505,7 @@ window.__ModuleLoader__.load({
           title: workspaceLine.title,
         }),
         composerBarRegionOf({
-          region: 'bar-assembly',
+          region: 'bar-assembly', mobile,
           icon: 'assembly',
           label: compact ? '' : t('barAssemblyLabel'),
           value: assemblyValue.text,
@@ -13512,7 +13513,7 @@ window.__ModuleLoader__.load({
           title: assemblyValue.title,
         }),
         composerBarRegionOf({
-          region: 'bar-settings',
+          region: 'bar-settings', mobile,
           label: '',
           value: '',
           tone: 'unknown',
@@ -13551,7 +13552,6 @@ window.__ModuleLoader__.load({
         ),
       );
     }
-
 
     /**
      * g-089: the composer bar's **live** half — when to re-read, and how not to
@@ -20591,7 +20591,7 @@ window.__ModuleLoader__.load({
           AIM_TIMEOUT_MS: COMPOSER_BAR_AIM_TIMEOUT_MS,
           // g-086 R3: the width→density policy (labels off below 640px).
           densityOf: composerBarDensityOf,
-          COMPACT_WIDTH: COMPOSER_BAR_COMPACT_WIDTH,
+          COMPACT_WIDTH: COMPOSER_BAR_COMPACT_WIDTH, MOBILE_WIDTH: COMPOSER_BAR_MOBILE_WIDTH,
           // g-086 R5: the on/off preference bus (settings page ⇄ bar).
           enabled: () => composerBarEnabled(),
           setEnabled: setComposerBarEnabled,
