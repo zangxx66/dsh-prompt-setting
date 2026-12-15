@@ -619,6 +619,7 @@
       inspMessageMeta: '#{seq} · turn {turn} · step {step} · {op}',
       inspMessageSections: '{n} 条来源',
       inspSectionRetired: '已退役',
+      inspSectionRevoked: '已销毁',
       inspNotice: '通知',
       inspNoMessages: '还没有 system/message',
       inspOrder: 'order {order}',

@@ -1,0 +1,5 @@
+{
+  "replacement": "The following replaces the earlier instructions from {name}.",
+  "retraction": "The earlier instructions from {name} no longer apply.",
+  "retirement": "The earlier instructions from {name} no longer apply."
+}

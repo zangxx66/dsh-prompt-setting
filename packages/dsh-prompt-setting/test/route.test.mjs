@@ -12,7 +12,7 @@
  */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test, { afterEach, beforeEach } from 'node:test';
@@ -45,7 +45,7 @@ const ASSEMBLY_STATUS_PATH = '/prompt-setting/assembly-status';
 /** g-042: the npm document, the GitHub fallback, and the registry's install spec. */
 const REGISTRY_URL = 'https://registry.npmjs.org/dsh-prompt-setting';
 const GITHUB_URL = 'https://api.github.com/repos/zangxx66/dsh-prompt-setting/releases/latest';
-const TARBALL_URL = 'https://registry.npmjs.org/dsh-prompt-setting/-/dsh-prompt-setting-0.3.2.tgz';
+const TARBALL_URL = 'https://registry.npmjs.org/dsh-prompt-setting/-/dsh-prompt-setting-0.3.3.tgz';
 
 /** Markers as documented in CONTRACT.md §14, written out independently. */
 const BUILD_BEGIN = '/* @build-fingerprint:begin */';
@@ -243,6 +243,11 @@ function mount(options = {}) {
           order: section.order,
           text: typeof section.text === 'function' ? section.text(context) : section.text,
           ...(section.interpolate === undefined ? {} : { interpolate: section.interpolate }),
+          // 0.3.0: the shipped assemble copies a registration's transition
+          // notices onto the assembled section too (`if (section.replacement
+          // !== void 0) assembled.replacement = section.replacement`); g-106
+          // relies on that copy, so the double has to carry it as well.
+          ...(section.replacement === undefined ? {} : { replacement: section.replacement }),
           ...(section.complete === true ? { complete: true } : {}),
         })),
         contexts: options.contexts ?? [],
@@ -510,9 +515,11 @@ test('host: the build stamp is re-read on every ping, and is null when the bundl
     for (const file of ['index.js', 'client.js', 'package.json']) {
       copyFileSync(join(PACKAGE_ROOT, file), join(copyRoot, file));
     }
-    mkdirSync(join(copyRoot, 'core'));
-    for (const file of readdirSync(join(PACKAGE_ROOT, 'core'))) {
-      copyFileSync(join(PACKAGE_ROOT, 'core', file), join(copyRoot, 'core', file));
+    // `core/` and `locale/` are part of the runtime module graph (g-106: the
+    // host notice dictionaries are imported from `locale/host/`), so the copy
+    // must carry them or the copied entry cannot even be imported.
+    for (const directory of ['core', 'locale']) {
+      cpSync(join(PACKAGE_ROOT, directory), join(copyRoot, directory), { recursive: true });
     }
     const copiedClient = join(copyRoot, 'client.js');
     const copiedHost = await import(pathToFileURL(join(copyRoot, 'index.js')).href);
@@ -652,8 +659,8 @@ function updateTransport(handler) {
     const body = typeof handler === 'function'
       ? handler(target)
       : {
-          'dist-tags': { latest: '0.3.2' },
-          versions: { '0.3.2': { version: '0.3.2', dist: { tarball: TARBALL_URL } } },
+          'dist-tags': { latest: '0.3.3' },
+          versions: { '0.3.3': { version: '0.3.3', dist: { tarball: TARBALL_URL } } },
         };
     return { ok: true, status: 200, json: async () => body };
   };
@@ -667,8 +674,8 @@ test('update route: the check answers from npm, and names its source', async () 
   assert.equal(res.statusCode, 200);
   const body = json(res);
   assert.equal(body.source, 'npm');
-  assert.equal(body.hasUpdate, true, 'this package is 0.3.1 and the registry says 0.3.2');
-  assert.equal(body.latest, '0.3.2');
+  assert.equal(body.hasUpdate, true, 'this package is 0.3.2 and the registry says 0.3.3');
+  assert.equal(body.latest, '0.3.3');
   assert.equal(body.tarball, TARBALL_URL);
   assert.deepEqual(transport.calls, [REGISTRY_URL], 'GitHub is not asked while npm answers');
 });
@@ -681,7 +688,7 @@ test('update route: a registry that cannot answer falls back to GitHub, still 20
     // A *failure* on the registry is what makes the fallback run; GitHub then
     // answers the release the check reports.
     if (target === REGISTRY_URL) return { ok: false, status: 503, json: async () => ({ message: 'down' }) };
-    return { ok: true, status: 200, json: async () => ({ tag_name: 'v0.3.2', html_url: null }) };
+    return { ok: true, status: 200, json: async () => ({ tag_name: 'v0.3.3', html_url: null }) };
   };
   const { route } = mount({ config: { updateCheck: { fetch: failing } } });
   const res = await call(route, { url: UPDATE_CHECK_PATH });
@@ -689,7 +696,7 @@ test('update route: a registry that cannot answer falls back to GitHub, still 20
   const body = json(res);
   assert.equal(body.source, 'github');
   assert.equal(body.hasUpdate, true);
-  assert.equal(body.latest, '0.3.2');
+  assert.equal(body.latest, '0.3.3');
   assert.equal(body.tarball, null);
   assert.deepEqual(calls, [REGISTRY_URL, GITHUB_URL], 'npm first, GitHub second');
 });
@@ -699,8 +706,8 @@ test('update route: an untrustworthy registry tarball is refused before any pack
   // `pluginManager` at all: if the route needed one it would answer
   // `installer-unavailable`, which is exactly what this asserts it does not do.
   const transport = updateTransport(() => ({
-    'dist-tags': { latest: '0.3.2' },
-    versions: { '0.3.2': { version: '0.3.2', dist: { tarball: 'https://evil.test/pkg.zip' } } },
+    'dist-tags': { latest: '0.3.3' },
+    versions: { '0.3.3': { version: '0.3.3', dist: { tarball: 'https://evil.test/pkg.zip' } } },
   }));
   const { route } = mount({ config: { updateCheck: { fetch: transport.fetch } } });
   const res = await call(route, {
@@ -717,7 +724,7 @@ test('update route: an untrustworthy registry tarball is refused before any pack
   // An npm answer's `releaseUrl` is null, so the refusal itself has to carry a
   // clickable manual route (g-042 review fix) — the release page, which is the
   // same shape and the same label a GitHub refusal has always used.
-  assert.equal(body.manual.releaseUrl, 'https://github.com/zangxx66/dsh-prompt-setting/releases/tag/0.3.2');
+  assert.equal(body.manual.releaseUrl, 'https://github.com/zangxx66/dsh-prompt-setting/releases/tag/0.3.3');
   assert.deepEqual(transport.calls, [REGISTRY_URL], 'nothing was probed and nothing was installed');
 });
 
@@ -3962,6 +3969,30 @@ test('snapshot 0.2.3: a retired source leaves the committed set and keeps its no
   assert.equal(payload.committed.messages.length, 2);
   assert.equal(payload.committed.messages[1].sections[0].state, 'retired');
   assert.deepEqual(payload.committed.messages[1].sections[0].notices, ['The earlier instructions no longer apply.']);
+});
+
+test('snapshot 0.2.3 g-108: an active-but-blank section projects as revoked, and the request still answers 200', async () => {
+  const sessions = sessionsWith([
+    {
+      seq: 3,
+      event: committedEvent(
+        3,
+        [{ name: CUSTOM_SECTION_NAME, state: 'active', order: 1000000, contentIndex: 0 }],
+        ['\u3000 \n'],
+      ),
+    },
+  ]);
+  const { route } = mount({ agents: [{ id: 's1' }], sessions });
+  const res = await call(route, { url: `${SNAPSHOT_PATH}?session=s1` });
+  assert.equal(res.statusCode, 200, 'a revoked projection is a normal view, never a 500');
+  const payload = json(res);
+  assert.deepEqual(payload.committed.sections, [
+    { name: CUSTOM_SECTION_NAME, order: 1000000, text: '', state: 'revoked' },
+  ]);
+  // The per-message record carries the same third state; only retirement removes
+  // a name, so the revoked one is still there under its own name.
+  assert.equal(payload.committed.messages[0].sections[0].state, 'revoked');
+  assert.equal(payload.committed.messages[0].sections[0].text, '');
 });
 
 test('snapshot 0.2.3: more than one effective complete section is an independent error state', async () => {

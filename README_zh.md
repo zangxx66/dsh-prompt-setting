@@ -9,7 +9,7 @@ Prompt 管理器：**看得见**每一轮会话最终装配出来的系统提示
 全程**不碰 DSH 全局安装包**。
 
 ![license](https://img.shields.io/badge/license-MIT-blue)
-![version](https://img.shields.io/badge/version-0.3.1-blue)
+![version](https://img.shields.io/badge/version-0.3.2-blue)
 ![dsh](https://img.shields.io/badge/DSH-%3E%3D0.2.3--0%20%3C0.4.0--0-blueviolet)
 ![deps](https://img.shields.io/badge/dependencies-0-brightgreen)
 
@@ -45,7 +45,7 @@ DSH 每轮会话都会注入一段由 `@deepseek-ai/dsh-system-prompt` 装配出
 | **备份与恢复** | 全量备份导出下载（两层全部覆盖含冻结项、全部已注册工作区层、预设库、偏好设置）、导入预览（导入前先看变更计划，确认后才落盘；导入逐项校验格式 / 字段 / 路径，非法即整体拒绝、零写入）。 |
 | **高级** | 旧版覆盖的只读列表、「清除全部覆盖」与「整层重置」两个二次确认按钮、**「检查更新」开关**（默认开启；关闭后本插件完全不再联网）、**「立即更新」**（宿主安装提示条里的版本，重启由你来做：命令行启动就重新运行 `dsh web`，官方桌面端就退出并重新打开 DeepSeek Harness）、完整状态区（挂载情况 / 构建戳 / 渲染器自检）。完整的「装配状态提示」块与开关只在这里；g-084 起两个清除按钮的文案写明了删除范围：「整层重置」连「我的 Prompt」一起清空，「清除全部覆盖」保留「我的 Prompt」。 |
 
-> 界面文案跟随 DSH 语言：DSH 切到 English，这一页就是英文，不需要刷新或重启。插件覆盖宿主内置的 **8 种界面语言**（中文、English、日本語、Español、Français、Deutsch、Русский、Português），六种新增语言均为**完整译文**（键集与中文逐键对齐，只替换值）；旧宿主上自动降级为中文/英文、不会白屏。
+> 界面文案跟随 DSH 语言：DSH 切到 English，这一页就是英文，不需要刷新或重启。插件覆盖宿主内置的 **8 种界面语言**（中文、English、日本語、Español、Français、Deutsch、Русский、Português），六种新增语言均为**完整译文**（键集与中文逐键对齐，只替换值）；旧宿主上自动降级为中文/英文、不会白屏。DSH 0.3.0 起，系统提示词里针对本插件保留段的「替换 / 撤销 / 退休」通知也跟随同一语言：文案在本插件的宿主词典里，缺语言时显式回退英文，任何失败都不抛、不影响装配。
 
 > **tab 条本身**：六个一级 tab 是**纯文字** —— 无底色、无边框、不等分列宽；选中项下方有一条短下划线，压在整条栏底部的淡分隔线上；窄容器下它保持**单行横向滚动**而不是折行，也不会把页面撑宽。「我的预设」带库条数后缀 `(N)` —— 数据没读到时**完全不显示数字**，所以永远不会出现占位的 `(0)`；「高级」在**确有可用新版本**时显示一个小红点，关掉顶部更新提示条**不会**清掉红点：红点说的是事实，提示条只是提示。
 
@@ -98,7 +98,7 @@ DSH 每轮会话都会注入一段由 `@deepseek-ai/dsh-system-prompt` 装配出
 > profile 的 `dsh.profile.bundles` 仍列着本插件——bundle 不在列表里就是根本没加载（路由会 404）。
 > 插件自己的数据文件不需要迁移。
 
-**首选从 npm 装**（本包已发布，npm 上的 `latest` 为 `0.2.2`；本仓库为 `0.3.1`，发布后两者一致）：
+**首选从 npm 装**（本包已发布，npm 上的 `latest` 为 `0.2.2`；本仓库为 `0.3.2`，发布后两者一致）：
 
 ```sh
 dsh plugin --profile <profile 名> add dsh-prompt-setting
@@ -294,7 +294,7 @@ DSH 升级后插件没出现、终端也没报错时，先跑 `node scripts/chec
 | [`packages/dsh-prompt-setting/README.md`](./packages/dsh-prompt-setting/README.md) | 使用者 / 开发者 | 包简介与功能（中英对照）、安装、维护者要点、出问题时怎么办 |
 | [`CONTRACT.md`](./packages/dsh-prompt-setting/CONTRACT.md) | 开发者 | 冻结的 REST 契约：字段、动作枚举、字段上限、每一个 4xx |
 | [`NOTES.md`](./packages/dsh-prompt-setting/NOTES.md) | 开发者 | 设计取舍与实测记录（含未验证项与已推翻的旧结论） |
-| [`CHANGELOG.md`](./CHANGELOG.md) | 使用者 / 开发者 | 每个版本的用户可感知变更（中英对照；已发布——npm 上的 `latest` 为 `0.2.2`，本仓库为 `0.3.1`） |
+| [`CHANGELOG.md`](./CHANGELOG.md) | 使用者 / 开发者 | 每个版本的用户可感知变更（中英对照；已发布——npm 上的 `latest` 为 `0.2.2`，本仓库为 `0.3.2`） |
 
 ## 九、状态与路线图
 

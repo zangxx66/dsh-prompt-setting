@@ -11872,3 +11872,467 @@ CONTRACT §17/§18 的示例原为陈旧的 `0.2.8`，本轮一并自洽为 `cur
 - `node scripts/verify.mjs`：6 步 / 0 失败（exit 0）；`client.js` 未重建，`client-build --check` 逐字节一致。
 - `grep -rn "0\.3\.0"`：仅剩历史叙述（CHANGELOG 旧段、NOTES 旧节、CONTRACT §24 历史章节）与 DSH 版本
   （peer 范围 `0.3.x`、`0.3.0-alpha.1` 审计叙述）。
+
+## 185. g-106：保留段通知文案本地化（替换 / 撤销 / 退休按宿主语言注入）（2026-12-13，基线 `6900121`，隔离工作树 `g-106-att-01`）
+
+### 一、现象与根因
+
+DSH 0.3.0 起系统提示词按来源增量准入（`@deepseek-ai/dsh-system-prompt` 的
+`sectionAdmissions`）：已接纳段文本变化追加「替换通知」、文本变空追加「撤销通知」、
+注册销毁且无可见注册追加「退休通知」。宿主默认文案是英文并点名段名
+（`The following replaces the earlier instructions from <name>.` /
+`The earlier instructions from <name> no longer apply.`）。本插件此前只注册
+`{name, order, text, interpolate}`，于是中文用户改「我的 Prompt」、清空或卸载插件时，
+会话里会混进英文系统指令。这不是注入 bug，是**没有提供 `replacement` / `retirement`**。
+
+### 二、宿主侧语言来源（先调研、后落定；结论均按 0.3.0-rc.1 源码实测）
+
+| 候选来源 | 结论 | 依据 |
+| --- | --- | --- |
+| `ctx.get('locale')` 服务 | **宿主侧不存在** | `locale` 只在浏览器上下文 `provide`（`@deepseek-ai/dsh-client-locale/lib/client.js`）；宿主 `lib/index.js` 只注册 settings 命名空间 |
+| 服务注册表里的 locale 服务 | 不存在 | 全量 grep `provide('locale'` 只命中 client bundle；宿主包无此服务 |
+| profile 的 locale 偏好 | **可用，选它** | 同上包宿主半 `lib/index.js`：`LOCALE_SETTINGS_NAMESPACE='locale'`、`LOCALE_PREFERENCE_FIELD='preference'`；浏览器经 `settings.update()` 写入；profile 里为 `- id: locale / config: { preference: zh }` |
+| 客户端已解析语言（`navigator.languages`） | **到不了宿主** | 只喂浏览器 `LocaleRuntime`；宿主无该值的任何通道 |
+| 客户端 locale 词典（`locale.register`） | 宿主不可见 | 那是浏览器命名空间；宿主无对应注册面 |
+
+**落定方案**：`ctx.get('settings').describe()` 里 `ns === 'locale'` 那一行的
+`value.preference`。这是宿主唯一可观察到、非猜测的语言事实；读取方式是同步的，且与本
+profile 里其它插件读自己的 settings 行完全一致。**不缓存**（每次取文案都重读）：这样
+用户在会话中途切语言后，稍后发生的退休通知也是新语言；代价是每轮装配 1–2 次
+`describe()`（同步、无 IO），相对模型步进可忽略。
+
+**回退规则（显式）**：`preference` 缺失 / 非字符串 / 不是 BCP 47 形状 / 未知语言
+（含 ja/es/fr/de/ru/pt 六种「宿主有界面语言、本插件没有宿主词典」的情况）/ settings
+服务缺失 / `describe()` 抛错 → 一律 **`en`**。理由：`en` 是宿主自己的默认文案、也是浏览器
+locale 运行时的最后兜底（`FALLBACK_LOCALE`），英文用户因此与「没有本插件」逐字节等效；
+回退 `zh` 会把中文塞给德语/俄语用户，正是本轮要消除的错配。`en` 与 zh 之外**不补译文**，
+避免以机器翻译冒充本地化。全链路 fail-open：取文案的任何失败都不抛、不影响装配。
+
+### 三、修法（两条路径，一个真源）
+
+- **文案真源**：`locale/host/{zh,en}.json`，三键 `replacement` / `retraction` /
+  `retirement`，`{name}` 占位。`en` 三句与宿主默认**逐字节相同**（英文用户零变化，
+  单测把宿主默认原文重打一遍来钉）。宿主半是 Node，直接
+  `import … with { type: 'json' }` 读文件 —— 与 §22.2「JSON 不进浏览器 bundle」不冲突：
+  这条只约束浏览器；宿主词典不进 `locale-pack` 生成链、不注册 `ctx.locale`、不改变
+  八语言键对齐门禁。宿主插件页元数据扫描只看 `locale/` 一层 `*.json`，子目录 `host/` 被跳过。
+- **路径 1：注册定义 `customSection(hostNotices)`**。`replacement` / `retirement` 是
+  **getter**，宿主读时才解析语言。注册时 `replacement` 放**撤销**文案：无覆盖时本段文本
+  永远为空（注册文本空 + `interpolate:false`），这类装配唯一可能需要的通知就是撤销，
+  而「删除覆盖（面板的恢复默认）」恰好产生它；`retirement` 放退休文案，因而卸载/热重载
+  发生在切语言之后时，退休通知按**销毁被准入那一刻**的语言。
+- **路径 2：`system-prompt/assemble` 瀑布 `attachSectionNotice`**。宿主的单字段限制是
+  关键事实：提供 `replacement` 后，`admission.ts` 的 `text.length === 0 ? 撤销 : 替换`
+  分支**只在该字段缺省时**才走 —— 一个字段无法同时表达两种语义。因此由瀑布按
+  **覆盖后的最终文本**选择：`trim()` 后为空 → 撤销文案，否则 → 替换文案；只改保留段的
+  `replacement`，且**值相同就原样返回**。于是 §5.3「无覆盖 → 同一对象按身份返回」仍然成立
+  （注册定义的撤销文案已就位，未触动的装配无需改动）。
+- **被否方案**：① 让注册 `replacement` 恒返回替换文案 —— 删除覆盖时会输出「以下内容将替换…」
+  却没有下文；② 瀑布无差别复制对象 —— 破坏 §5.3 身份契约与 route 既有断言；
+  ③ 在 `index.js`/`core/*.js` 内联中英句子 —— 直接违反「文案真源进词典」；
+  ④ 读会话日志判断 committed 文本以决定文案 —— 给装配路径引入 IO，且 §5.5 明确禁止；
+  ⑤ 只做注册路径、不做瀑布 —— 清空分支无法拿到撤销文案。
+
+### 四、实测：0.3.0-rc.1 的 committed 语义（与 g-107 目标描述的一处出入）
+
+用真实 `@deepseek-ai/dsh-system-prompt@0.3.0-rc.1` + 真实 Cordis 跑探针，结论：
+
+- 空体撤销（`hide` / 文本置空）后，宿主写入的 `source.sections` 记录是 **`active`**，
+  `contentIndex` 指向一个**空文本块**；committed 投影因此**保留段名**、文本为 `''`
+  （`committedTextOf(...) === ''`，指令确实撤销），而不是把该段从 `sections` 里移除。
+  宿主 README 原文：`An active entry requires contentIndex pointing to its canonical text
+  block, even when that text is empty; a retired entry omits it.`
+- **只有退休**（注册销毁）才写 `state: 'retired'`，此时 committed 视图才真不含该段。
+- g-107 目标描述里「清空后 committed 视图 sections 不再含保留段」把撤销与退休混为一谈；
+  本目标按实测断言（integration 里显式记录两种分支），g-107 真机回归应以本节为准。
+
+### 五、测试与文档同步
+
+- 新增 `test/host-locale.test.mjs`（8 例）：词典三键/中英覆盖/en 与宿主默认逐字节相等/
+  六语言缺词典、语言归一（`zh-CN`→`zh`）、settings 读取与全部失败形态、文案替换、
+  `customSection` 的 getter 随语言切换、`attachSectionNotice` 四分支（替换/撤销/退休/
+  回退）与身份保持、退役语言取销毁时刻。
+- `test/integration.test.mjs` 新增 4 例（真实宿主 + 真实 admission）：zh 替换通知、en 替换
+  通知（与词典键一致）、清空撤销通知、销毁退休通知（切语言后按新语言）+ 无
+  settings/未知语言回退 en；断言读的是宿主 `systemUpdates()` 产出的 `system/message`
+  内容块与 `source.sections` 记录，不是自写复刻。为此给测试侧 `systemPrompt` 桩补上
+  0.3.0 会把注册定义的 `replacement` 复制进装配段这一事实（真实服务行为）。
+- 既有测试：`boot`/`host` 的注册断言按新契约补上两条通知（值取自词典，不内联句子）；
+  `route` 的 build-stamp 副本补拷 `locale/`；`client-source`/`prepare` 的临时包补上
+  `core/host-locale.js` 依赖的 `locale/host`（prepare 的最小 fixture 只拷这两份，保持
+  `LOCALE-SYNC-N/A` 路径）。**没有删除或削弱任何既有断言**；`docs/check-refs.mjs` 与
+  `docs/refactor-plan.md` 的行号坐标随测试文件行数变化同步更新（`index.js:999-5344`
+  改为真实 mount 结束行，顺带修掉一条原本靠同行 `}` 偶然通过的旧坐标）。
+- 文档：CONTRACT §15.1 补一条指向 §15.11、§15.11 为完整契约、§22.7 为宿主词典命名空间；
+  包 README 的「界面文案跟随 8 种语言」补一句 0.3.0 通知；CHANGELOG 新增 `[Unreleased]`。
+
+### 六、验证
+
+- `node --test test/*.test.mjs`：**1173 pass / 0 fail**（基线 1161；新增 8 单测 + 4 真机用例）。
+- `node scripts/verify.mjs`：6 步 / 0 失败（check-refs / client-build --check /
+  locale-pack --check / prepare / check-compat / 全量测试）。
+- 负向对照（实测，均已回滚）：把 `attachSectionNotice` 的选择反过来（空体用替换文案）→ 1 个单测 +
+  3 个真机用例红；把 `createHostNoticeSource` 的语言解析写死成 `en`（getter 因此恒定）→ 切语言 /
+  退休三个断言红。
+- 未验证项：真机隔离 profile 的端到端（设置页写入 → 会话通知）留给 g-107；本目标只做到
+  真实宿主 admission 内核级验证。
+
+## 186. g-108：committed 视图把「清空=已销毁」折叠成第三态 `revoked`（2026-12-13，基线 `a99b4ce`，隔离工作树 `g-108-att-01`）
+
+### 一、事实：宿主把「清空」写成 active + 空文本块
+
+`@deepseek-ai/dsh-system-prompt@0.3.0-rc.1` 的 admission（`src/index.ts` 的
+`renderPrompt` / `systemUpdates`）对每个段做 `text.trim()`，trim 后为空的段**不会**
+变成 `retired`：宿主仍写一条 `state: 'active'`、`contentIndex` 指向空文本块的记录，
+committed 投影因此保留段名、文本为 `''`（README 原文：*An active entry requires
+contentIndex pointing to its canonical text block, even when that text is empty; a
+retired entry omits it.*）。插件 `core/committed.js` 原先照抄这个口径，于是快照的
+`committed.sections[]` 出现 `{name, order, text: ""}`——面板「已提交」tab 分不清
+「用户清空了它」与「它还有内容只是没渲染出来」，而 `retired`（注册销毁）才真正移除段名。
+
+### 二、口径：第三态 `revoked`，不是 `retired`
+
+按负责人 2026-12-13 的最终口径，空白文本一律视为「已销毁」：
+
+- **判定就是宿主的 trim**：`String.prototype.trim()`（与宿主同一个函数、同一个语义）——
+  空串 `''`、纯空格、tab、CR/LF、混合空白、全角空格 `\u3000` 全部判销毁；**含任一可见字符**
+  仍是 `active`。用 `trim()` 而不是自写字符表，是避免「宿主认为撤销、插件仍当 active」的
+  错位来源。
+- **`revoked` ≠ `retired`**：`revoked` = 段还注册着、名字保留、指令被清空（投影层呈现）；
+  `retired` = 注册销毁、段名从 `sections[]` 删除。两者混同会让面板把「清空」读成「卸载」。
+- **`text` 保持 `""`（不是 `null`）**：`committedTextOf()` 仍返回 `''`，`assembly-watch`
+  的交付判定（`digest('') === digest('')`、空段 `not-applicable` 分支）逐字不变。若置
+  `null`，`committedTextOf` 会答「没有该段」，把「已清空」误读成「未提交」。
+- **只改投影层**：宿主原始记录、段名、通知与触发时机都不动（`retired`、`source.reset`、
+  legacy whole-prompt 的既有分支逐字保留）。
+
+### 三、实现
+
+- `core/committed.js`：`describeSection()` 对非 retired 记录先读文本，`isBlankSectionText()`
+  用 `text.trim().length === 0` 分类；`state` 输出 `'retired' | 'revoked' | 'active'`，
+  `revoked` 的 `text` 归一为 `''`。`foldSystemMessages()` 写回 `sections` 时把 `state`
+  一起带上（`{name, order, text, state}`，新增字段、不删旧字段）；`retired` 仍 `delete`。
+  `messages[].sections[]` 同步带状态（`active|revoked|retired`）。
+- `src/18-prompt-inspector.js`：行数中性改造（该段恰好 1200 行预算）。`promptInspectorListRows`
+  与 `messageRows` 把未知状态收敛为 `active`（旧快照无 `state` 时向后兼容），并识别
+  `revoked`；「已提交」行新增 `data-committed-state`，销毁段在元信息里显示
+  `t("inspSectionRevoked")`、**不渲染空 `<pre>`**；累计消息行同样显示「已销毁」标注。
+- `locale/*.json`（8 语言）新增 `inspSectionRevoked`（zh 已销毁 / en destroyed /
+  ja 破棄済み / es destruido / fr détruit / de zerstört / ru уничтожено / pt destruído），
+  由 `locale-pack.mjs --write` 生成段并重建 `client.js`；无内联文案。
+- 快照 API 向后兼容：`state` 是新增字段、`revoked` 是新增值；既有只读 `state:
+  active|retired` 的消费方（本插件的 `committedTextOf`、面板旧路径）不受影响，快照请求
+  不因新状态报 500（route 用例显式断言 200 与 `state: "revoked"`）。
+
+### 四、被否方案
+
+- **只在面板加标注、不动投影层**：快照 API 仍输出 active+空体，任何 API 消费者都要各自
+  重建口径；目标要求「投影层可读」。
+- **复用 `retired`**：会让「清空」在面板上等同于「注册销毁」，且 `sections[]` 会删名，
+  违背「不删除段名」。
+- **`text: null`**：交付判定会把已清空读成不可见（`committedTextOf` 返回 null）。
+- **在 `client.js` 手写中英文句子**：违反文案真源进词典；已用 `inspSectionRevoked` 走生成链。
+
+### 五、测试与文档
+
+- `test/committed.test.mjs`：新增 3 例——空串 / 空格 / tab / CRLF / 混合 / 全角 `\u3000`
+  全部 `revoked` 且 `committedTextOf === ''`；可见字符（`x`、`\u3000x\u3000`、`0`、`.`）
+  保持 `active`（不误标的负向对照）；`revoked` 与 `retired` 同场时前者留名、后者删名。
+  既有断言补 `state: 'active'`，未削弱。
+- `test/client.test.mjs`：投影 + 面板两路——旧快照（无 `state`）仍读作 active；销毁段行带
+  `data-committed-state="revoked"`、含 locale 文案、无空 `<pre>`；active 行仍有文本。
+- `test/route.test.mjs`：全角空格 + 换行的 active 记录 → `200` + `sections[]` 的
+  `state: "revoked"`；`messages[].sections[0]` 同状态。
+- `test/integration.test.mjs`：真实宿主 `hide` → 真实 admission 的空文本块 → fold 出
+  `state: "revoked"`（此前只断言「名字还在、文本为 ''」）。
+- `test/locale.test.mjs`：键数 573 主 / 624 总、+80 键用例 704；`test/client-source.test.mjs`
+  的 `SEGMENTS` 表按 8 个 locale 段各 +1 行重算；`docs/refactor-plan.md` §1.1/§1.2/§1.3/§5.1、
+  `docs/architecture-map.md` 的 27 段表与入口函数行号、`docs/check-refs.mjs` 的 REFS 同步平移。
+- 文档：`CONTRACT.md` §2.2a 写清第三态、trim 口径与 `retired` 区分；§22/§24.4/§24.5 的
+  键数与段行数同步为 624 / 628。
+
+### 六、验证
+
+- `node --test test/*.test.mjs`：**1178 pass / 0 fail**（g-106 基线 1173，本轮新增 5 例：
+  committed 3 + client 1 + route 1；integration 的既有用例补一条 state 断言）。
+- `node scripts/verify.mjs`：**6 步 / 0 失败**（check-refs / client-build --check /
+  locale-pack --check / prepare / check-compat / 全量测试）。
+- 负向对照（临时副本，未改工作树）：把 `describeSection` 的状态分类改回「非 retired 一律
+  active」→ `committed.test.mjs` **14 pass / 2 fail**（空白边界用例 + revoked/retired 区分用例红）、
+  `route.test.mjs` 的 g-108 新用例红；还原后 16/16 与 route 全绿。可见字符不误标的用例在
+  改坏时仍绿，说明它测的是另一个方向。
+
+## 187. g-109：装配状态栏移动端适配（容器宽度 <480px 的多行网格 + 完整值 + 44px 触控）（2026-12-15，基线 `9eeb52e`，隔离工作树 `g-109-att-01`）
+
+> 状态：本节的移动端「多行网格」形态已被 §188 的 R2/R3「单行摘要 + 点开看详情」取代；阈值与数据层/轮询结论仍适用。
+
+**目标**：`conversation.input.dock` 的只读装配状态栏此前只有 g-086 的 <640 compact
+（隐藏标签/品牌名、单行 nowrap、值省略号、16px 图标按钮）。在 320–430 的手机宽度下
+四个数据值被挤成 `…`，按钮只有 16px 命中区。本次仅改客户端展示层，给状态栏加第三档
+`mobile`。
+
+**决策**：
+- 档位由状态栏容器自身的 `barWidth` 决定（现有 ResizeObserver 量根节点、`props.barWidth`
+  可注入），与 compact 同源；不看 UA/视口/媒体查询。阈值
+  `COMPOSER_BAR_MOBILE_WIDTH = 480`，判定是严格 `< 480`：`barWidth == 480` 仍是 compact，
+  从而 g-086 的 480–639 compact 区间一个像素不变；`>=640` 仍 full；0/null/NaN 仍 full。
+- 移动端形态：surface 变成纵向 flex 栈（gap 6 / padding 8px 10px / radius 16）；四个数据分区
+  各自是一行满宽 CSS grid（icon+label 第一行，当前值 `grid-column: 1 / -1` 第二行，
+  `white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere`）。
+  label 复用既有 locale 键（`viewSections`/`barUserLabel`/`barWorkspaceLabel`/`barAssemblyLabel`），
+  不新增文案；品牌区在移动端整块隐藏，让出宽度。五区顺序、`data-tone`、`data-bar-hue`、
+  `role=status`、`aria-live=polite` 均不变。
+- 触控：只有刷新/设置两个按钮在移动端 `padding: 14px; min-width/min-height: 44px;
+  box-sizing: border-box`（16px 图标 + 2×14 = 44×44），`aria-label`/`title`/`data-action`
+  与点击处理原样保留；设置分区 `justify-content: flex-end`。不扩大其他区域的可点面积。
+- 被否方案：① 只加「展开/更多」按钮 —— 多一层交互且要新增文案/可访问性状态，关键值仍默认
+  不可见；② 横向滚动 —— 违反「无横向溢出」，且藏起数据值；③ 320px 下双列 —— 8 语言里
+  德语 `Arbeitsbereich`、俄语 `Переопределений` 等 label/值会挤；④ 改 live 数据层或在
+  17 段加阈值逻辑 —— 本目标只做展示层，读触发/节流/轮询/开关零请求都不动。
+- **行预算**：`16-composer-bar.js` 原来 1161 行（含声明行，预算按 1160 计，上限 1200）。
+  本次没有新切段：移动分支全部是 `composerBarDensityOf(barWidth) === 'mobile'` 的条件展开/
+  三元，并压缩了同一段里的旧注释，使段正文仍为 1160 行、`SEGMENTS` 区间与架构地图锚点
+  （`composerBarIconOf` 12476、`composerBarDispatchSettingsShortcut` 12769、
+  `ComposerAssemblyBar` 13150）逐字不动；只改真源 + `client-build --write` 重建 client.js，
+  没有手改生成物。`__internals.composerBar` 在同一行追加 `MOBILE_WIDTH`，26-boot 行数不变。
+
+**测试**：
+- `test/client.test.mjs` 末尾新增 `#region g-109` 5 例：阈值边界（1/320/360/375/390/414/430/479
+  → mobile，480/481/560/639 → compact，640/900 → full，null/undefined/0/-1/NaN/'390' → full）；
+  ResizeObserver 回调 390→移动、640→full、480→compact 的往返；320/360/375/390/414/430 六宽度下
+  五个 data-region 在且顺序对、四个 label 文本、四个值逐字等于桌面 full、值/标签可换行不截断
+  样式、tone/hue 不变、role/aria-live 不变；两按钮 44×44、图标 16、aria-label 本地化；
+  640/900/480/560/639 五组 full/compact 无任何移动端属性（display/flex/white-space/ellipsis/
+  padding 等）。
+- `node scripts/verify.mjs`：**6 步 / 0 失败**（check-refs / client-build --check /
+  locale-pack --check / prepare / check-compat / 全量测试）；`node --test test/*.test.mjs`：
+  **1183 pass / 0 fail**（g-108 基线 1178 + 新增 5；`client-source` 27 例仍绿，无段表改动）。
+- 负向对照（临时副本 `/tmp/g109-neg`，未改工作树）：把 `if (width < COMPOSER_BAR_MOBILE_WIDTH)
+  return 'mobile'` 改成 `width < 1` → g-109 5 例 **4 fail / 1 pass**（full/compact 不变那例仍绿，
+  因为它测的正是没坏的方向）；把移动按钮 `padding:14;minWidth:44;minHeight:44` 改成
+  `0/16/16` → g-109 5 例 **1 fail / 4 pass**（只有触控例红）。还原后全绿。
+- 真实浏览器（隔离）：`DSH_HOME=/tmp/g109home`（从 g107home3 复制，插件用本 worktree 的
+  `client.js/src` 覆盖安装），`dsh --profile probe --no-open --host 127.0.0.1 --port 3214`，
+  headless Chrome + CDP 9225（`--remote-debugging-port`）；通过 `/api/session/create` 建真实
+  session、`/api/workspace/create` 注册 `/tmp/g109home/work`，页面出现
+  `data-region="composer-assembly-bar"`。`Emulation.setDeviceMetricsOverride` 测了 320×568、
+  360×640、375×667、390×844、414×896、430×932：12 项断言全 PASS —— root/surface
+  `scrollWidth <= clientWidth`、页面无横向溢出、五区可见、四值都在 surface 内且
+  `whiteSpace=normal/overflow=visible/textOverflow=clip` 且 `scrollWidth<=clientWidth`、label
+  全有且非空、与 composer 输入区不重叠、两按钮 rect ≥44×44 且中心点 `elementFromPoint` 命中
+  按钮、aria-label 非空、role=status + aria-live=polite。证据
+  `/tmp/g109-evidence/{width}x{height}.json|png`、脚本 `/tmp/g109-measure.mjs`。真实鼠标点击
+  （CDP Input）：390×844 与 320×568 下点刷新 → 3 条 GET
+  `/prompt-setting/{snapshot,overrides,assembly-status}?session=…`，state 仍 ready；点设置 →
+  `data-shortcut-modal="settings"` 对话框打开（文本含 Prompt settings），Esc 关闭后 bar 仍在；
+  证据 `/tmp/g109-evidence/320x568-clicks.json`、`390x844-clicks.json` 与
+  `/tmp/g109-clicktest.mjs`。桌面 1440×900（barWidth≈758）full（4 label、按钮 16px、
+  row/nowrap/gap12/radius999），600×900（barWidth≈545）compact（label 0 个、按钮 16px），
+  截图与 JSON 在 `/tmp/g109-evidence/desktop-1440x900.*`、`compact-600x900.*`；同一页面顺序
+  改变视口 320→430→1440→600 时 ResizeObserver 实时切换档位。
+- 未验证项：未在实体手机上验证（浏览器设备仿真，非实体触屏）；其余 7 种语言的词条只经
+  locale 键位门禁与单测（移动端文案复用既有键），未逐语言截图；宿主自身的 composer 移动端
+  布局不在本目标内。
+
+## 188. g-109 R2 返工：装配状态栏移动端改为「单行摘要 + 点开看详情」（2026-12-16，基线 `920d389`，隔离工作树 `g-109-att-02`）
+
+**目标**：att-001（`116d8aa`，已合入 `920d389`）的 <480px 移动端把四个数据区纵向堆叠，320×568 下
+状态栏约 222px；负责人打回「这样也太肥了，不应该是简化吗」，并选择形态「单行摘要 + 点开看
+详情」。本轮只改客户端展示层，在 `920d389` 上替换移动端形态；阈值（<480 mobile、480–639
+compact、≥640 full）与数据层/轮询/开关语义不动。
+
+**决策**：
+- **默认折叠单行摘要**：mobile surface 改为两列 CSS grid（`minmax(0, 1fr) auto`，`gap: 6px 4px`，
+  `padding: 4px 6px`，`border-radius: 16`，`min-height: 44`）；第 1 行第 1 列是
+  `data-composer-bar-summary`（与桌面 `bar-assembly` 同一 `assemblyValue.text`，按 tone 着色、
+  `min-width: 0 / white-space: normal / overflow-wrap: anywhere`，不用 ellipsis）；第 1 行第 2 列是
+  `bar-settings`（展开按钮 + 设置按钮）。一行 44px + 上下 4px padding + 上下 1px 边框 = **54px ≤ 56px**
+  （不含 root 的 6px 底 margin）；折叠态不渲染四个 `data-region` 明细区、不渲染刷新按钮。
+- **展开/收起**：新增原生 `<button type="button" data-action="composer-bar-toggle">`，16px chevron
+  （`COMPOSER_BAR_ICONS` 新增 `chevronDown`/`chevronUp`）；`aria-expanded` 随状态、`aria-controls`
+  指向明细容器 id（`React.useId` 派生，去除非 id 字符）；`aria-label`/`title` 复用既有 8 语言
+  `expand`/`collapse` 键（未新增 locale 键，避免键数/生成段行数与文档锚点连锁改动）。展开后
+  surface 第 2 行整行是明细容器（`data-composer-bar-details="expanded"`）：复用 att-001 的四区
+  mobile grid（label 可见、值 `grid-column: 1 / -1` 完整换行）并显示明细区内的刷新按钮；设置按钮
+  留在摘要行。收起时明细容器 `display: none` 且 children 为 null（不渲染、无隐藏焦点）。
+  mobile 的 `bar-settings` 额外 `grid-column: 2 / grid-row: 1 / align-self: center`；展开态
+  `barRegions` 顺序仍是四区后 `bar-settings`。
+- **状态**：组件内 `{ sessionId, open }` state；挂载默认 `open:false`；`sessionId` 改变时（含切回
+  旧会话）在渲染期同步重置为折叠；不持久化。展开态只属于当前会话。
+- **触控**：展开/收起、刷新、设置都是 `padding: 14px; min-width/min-height: 44px;
+  box-sizing: border-box`（16px 图标 + 2×14 = 44×44）；设置/刷新 aria-label 仍为 `nav`/`refresh`。
+  `role=status`、`aria-live=polite`、`data-tone`/`data-bar-hue` 与四区色调/色相不回归。
+- **React 样式收缩的坑（真机发现）**：mobile 若同时写 `columnGap`/`rowGap` 长写，从 mobile 切回
+  full/compact 时 React style diff 清长写会顺带把 desktop 的 `gap: 12px` 丢掉（真机 compact 的
+  computed gap 变成 normal）；改用 `gap: '6px 4px'` 简写后，真机 320→600→1440→320 切换 gap 恢复
+  12px/12px/6px 4px，单测也加了对 `style.gap` 的断言。这是本轮唯一被真机抓到的样式回归。
+- **被否方案**：① 保留 att-001 的多行堆叠（负责人已否）；② 新增 locale 键（会改 8 个 locale
+  生成段各 +2 行，SEGMENTS/architecture-map/键数文档连锁；既有 expand/collapse 已 8 语言对齐）；
+  ③ 持久化展开态（违反挂载/切换会话默认折叠）；④ 折叠态也渲染刷新/四项（违反简化与高度）。
+- **行预算与改动面**：`16-composer-bar.js` 仍 1161 行（含声明行，body 1160，≤1200），
+  architecture-map 锚点 `composerBarIconOf` 12476 / `composerBarDispatchSettingsShortcut` 12769 /
+  `ComposerAssemblyBar` 13150 与 `SEGMENTS` 行区间逐字不变；只改 `src/16-composer-bar.js`、
+  `test/client.test.mjs`、`CONTRACT.md` §25、`NOTES.md` §188、`CHANGELOG.md`；未改 `17-composer-bar-live.js`、
+  locale JSON、依赖或 host/REST。
+
+**测试**：
+- `test/client.test.mjs` 的 g-109 区改为 7 例：阈值边界（1/320/360/375/390/414/430/479 → mobile，
+  480/481/560/639 → compact，640/900 → full，null/undefined/0/-1/NaN/'390' → full）；ResizeObserver
+  390→640→480 切换（mobile 断言 display grid + summary，full/compact 断言 display flex）；
+  320/360/375/390/414/430 折叠默认态（仅 `bar-settings`、无 label/brand、surface grid + gap 6px 4px +
+  padding 4px 6px + radius 16 + minHeight 44 → 54px 预算、summary 与桌面 assembly 值逐字一致、
+  不截断样式、toggle 原生 button/aria-expanded=false/aria-label=expand/aria-controls 指向 hidden
+  明细、折叠明细无子节点且无刷新、设置 aria-label）；六宽度展开/收起往返（aria-expanded/aria-label/
+  aria-controls 同步、四区原顺序 + label/值完整/白空间/overflowWrap/gridColumn、tone/hue 与 full
+  相同、刷新在明细内、收起后子节点与刷新消失）；toggle/refresh/settings 44×44 与图标 16/aria；
+  挂载/切换会话/切回旧会话默认折叠；full(640/900)/compact(480/560/639) 的 g-086 样式与按钮 16px
+  回归。
+- `node --test test/*.test.mjs`：**1185 pass / 0 fail**（g-108 基线 1183 → 本轮 7 例替代旧 5 例）；
+  `node scripts/verify.mjs`：**6 步 / 0 失败**（check-refs / client-build --check / locale-pack --check /
+  prepare / check-compat / 全量 test）；`client-build --check` 通过。
+- 负向对照（临时副本，未改工作树）：`/tmp/g109-r2-neg` 把 `const expanded = mobile && !sessionChanged
+  && mobileOpen.open === true` 改成 `const expanded = mobile;` → g-109 **4 fail / 3 pass**；`/tmp/g109-r2-neg2`
+  把移动端按钮 `padding:14;minWidth:44;minHeight:44` 改成 `0/16/16` → g-109 **1 fail / 6 pass**。还原后全绿。
+- 真实浏览器（隔离，未动 3080/profile）：`DSH_HOME=/tmp/g109home`，3214 端口，
+  `dsh --profile probe --no-open --host 127.0.0.1 --port 3214`，headless Chrome（`--no-sandbox`）CDP 9225
+  加载本 worktree 的 `client.js`；每个视口 `Page.reload` 后关掉宿主「Get started」弹窗再测。
+  `Emulation.setDeviceMetricsOverride` 测 320×568、360×640、375×667、390×844、414×896、430×932：
+  每宽度 **25/25 PASS**（390 另有键盘 Space → **26/26**）；折叠 surface 高 **54px**、summary 单行
+  `None yet`（与 full `bar-assembly` 值逐字一致；本会话暂无装配轮次）、root/surface/doc 无横向溢出、
+  折叠无四区、展开四区 label 可见/值完整换行/tone-hue 同 full、展开高 264px、无 composer 重叠；
+  toggle/settings/refresh rect 均 44×44 且 `elementFromPoint` 命中自身；390 聚焦原生 toggle 后
+  Space 展开（aria-expanded=true，四区出现）。证据 `/tmp/g109-r2-evidence/{320x568,…,430x932}-collapsed.png`
+  / `-expanded.png`、`measure.json`、脚本 `/tmp/g109-r2-measure.mjs`。
+  真实鼠标点击（320×568 与 390×844）：点击展开 → 明细出现 → 点击刷新 → 3 条 GET
+  `/prompt-setting/{snapshot,overrides,assembly-status}?session=…` 且 state 仍 ready → 点击设置 →
+  settings 对话框打开 → Esc 关闭后 bar 仍在 → 点击收起恢复单行；每项 **6/6 PASS**，证据
+  `{320x568,390x844}-clicks.json`、`clicks.json`、脚本 `/tmp/g109-r2-clicktest.mjs`。
+  桌面 1440×900（barWidth≈758）full：display flex / nowrap / gap 12px / padding 5px 12px / radius 999 /
+  高 42px / labels 4 / brand 1 / 无 toggle / 两按钮 16px（9/9）；600×900（barWidth≈545）compact：
+  labels 0 / brand 0 / 其余同上（9/9）。同页 320→600→1440→320 不 reload 的实时切换：grid
+  6px 4px/54px → flex 12px/42px → flex 12px/42px → grid 6px 4px/54px，4/4 PASS（锁住 gap 回归）。
+- 未验证项：未上实体手机（浏览器设备仿真）；其余 7 语言未逐语言截图，只经 locale 键位门禁与单测
+  （复用既有 expand/collapse 键）；真机当前会话无装配轮次，摘要显示 `None yet`（等于 full 的
+  `bar-assembly`，有轮次时为「已装配 · 已送达」等）；宿主自身 composer 的移动端布局不在本目标内。
+
+### §188 R3 返工（评审 BLOCK-1/BLOCK-2，2026-12-16，同一工作树 `g-109-att-02`，基线 `920d389`）
+
+> 最终数字以本小节为准：g-109 单测 **9 例**、全量 **1187 pass / 0 fail**、`verify.mjs` **6 步 / 0 失败**。
+> 上文 R2 段的 7 例 / 1185 是返工前快照；旧多行形态见 §187（已注明被 §188 取代）。
+
+**BLOCK-1 · 密度—padding 自反馈环（已修）**：
+- 根因：R2 的根 `padding` 写成 `mobile ? '0 4px' : '0 var(--dsh-composer-dock-inset, 8px)'`；ResizeObserver
+  回写 `entry.contentRect.width`（content-box）。根 border-box 488–495px 时 content 在
+  472–479（mobile）与 480–487（compact）之间来回，每轮 padding 8×2 ↔ 4×2 使内容宽度反复跨过
+  480 阈值——真机在视口 543–550px 采样可见 grid/flex 无限交替。
+- 修法（选方案①）：根 padding 与密度解耦，所有档位统一 `'0 var(--dsh-composer-dock-inset, 8px)'`；
+  不再有 `mobile ? '0 4px'`。验证在 `488–495`（内容 472–479）稳定 mobile，`496`（内容 480）稳定
+  compact；`16-composer-bar.js` 行数仍 1161，锚点/SEGMENTS 不变。`client.js` 只经
+  `client-build --write` 重建。
+- 单测：新增 1 例「root padding is density-independent — the content-box feedback settles at
+  the 480px edge」：以真实 root border-box 488–496px 为边界，把每次渲染的 root padding 从
+  `tree.props.style.padding` 算出并模拟 `contentRect` 回写（fresh render / 每次观测宽度），要求
+  4 步内收敛、padding 恒为 16（8×2）、488–495 mobile、496 compact。修前（负向对照 `/tmp/g109-r2b-neg1`
+  把 padding 改回 `mobile ? '0 4px' : …`）该例 **1 fail / 8 pass**，其余 8 例仍绿；还原全绿。
+- 真机：`/tmp/g109-r2b-evidence/boundary.json`（脚本 `/tmp/g109-r2b-boundary.mjs`）。542–551 每个
+  整数视口各 reload 后采样 **100 次 × 30ms**：543–550（rootW 488–495）100 次全部
+  `display=grid / gap=6px 4px / height=54 / toggle=true`，`transitions=0`；542(rootW487) 同 mobile
+  稳定；551(rootW496) 稳定 `display=flex / gap=12px / height=42 / toggle=false`。`allStable /
+  allExpectedShape / edgeRootWidths` 全 true。
+
+**BLOCK-2 · 320px 德语长摘要超 56px（已修）**：
+- 根因：移动摘要直接用 `assemblyValue.text`；当 `record.lastAssembly` 存在时 `composerBarAsideValue`
+  返回 `barLastSummary`（`barLastSummary` 德语 `Letzte Runde · Zusammenstell…`），在 320px
+  DOM 实测排 3 行 48px → surface 58px > 56px。
+- 修法：`04-helpers-a.js` 的 `composerBarAsideValue` 在 lastAssembly 的既有返回行上追加
+  `short: summary`（仅同行的 `barSummary*` 短 verdict，德语 `Zusammengestellt · zugestellt` 等）；
+  `16-composer-bar.js` 的 `data-composer-bar-summary` 改取 `assemblyValue.short ?? assemblyValue.text`。
+  `assemblyValue.text`（完整 `barLastSummary`）不变：展开明细的 `bar-assembly` 与桌面全宽仍逐字
+  显示长句；tone 仍由同一 `assembled && delivered` 规则决定。04 段仍 952 行、16 段仍 1161 行（无新增行）。
+- 单测：新增 1 例「mobile summary uses the short verdict for a long-locale last round (German,
+  320px)」覆盖德语 `lastAssembly` delivered / unconfirmed：折叠摘要 == `barSummaryDelivered` /
+  `barSummaryUnconfirmed`、不含 `Letzte Runde`、无 ellipsis 样式；展开明细 `bar-assembly` 仍完整
+  `barLastSummary`；桌面 900px full 仍完整长句；负向对照 `/tmp/g109-r2b-neg2` 把摘要改回
+  `assemblyValue.text` → 该例 **1 fail / 8 pass**，其余 8 例仍绿；还原全绿。
+- 真机（320×568，DOM 文案替换，沿用评审建议）：替换为德语三条短 verdict
+  `Zusammengestellt · zugestellt / unbestätigt / unbekannt`，每条均 **2 行 × 16px = 32px**，
+  summary 宽 143px，surface 仍 **54px ≤56px**，`summaryInsideSurface` / `fitsWithoutClipping` /
+  `root/surface/pageNoOverflow` / `togglePresent` 全 true，`textOverflow=clip` 不是省略截断；
+  证据 `/tmp/g109-r2b-evidence/german-320.json`、`german-320.png`（脚本 `/tmp/g109-r2b-german.mjs`）。
+
+**R3 全量回归与真机复测**：
+- `node --test test/*.test.mjs`：**1187 pass / 0 fail**（g-109 9 例；其余测试未改）。
+- `node scripts/verify.mjs`：**6 步 / 0 失败**（check-refs / client-build --check / locale-pack --check /
+  prepare / check-compat / 全量 test）；R3 时清掉了 CONTRACT 8854 行尾空格，但 NOTES 末尾空行
+  实际仍在（评审 rev-att-002-02 指出；R4 才真正清掉，见下）。
+- 真机标准六视口（`/tmp/g109-r2b-evidence/measure.json`，脚本 `/tmp/g109-r2b-measure.mjs`）：
+  320×568、360×640、375×667、390×844、414×896、430×932 每宽度 **25/25 PASS**（390 加键盘 Space
+  **26/26**）；折叠 surface **54px**、summary `None yet` 单行（320 宽 143px）、无横向溢出、折叠无
+  四区；展开四区 label/值完整换行、展开高 264px、三按钮 44×44 命中自身；tone/hue 同 full。
+  桌面 1440×900 full 9/9、600×900 compact 9/9、同页 320→600→1440→320 切换 4/4（gap 12px/6px 4px
+  正常回归，未被移动端长写污染）。
+- 真机真实点击（`/tmp/g109-r2b-evidence/{320x568,390x844}-clicks.json`、`clicks.json`，脚本
+  `/tmp/g109-r2b-clicktest.mjs`）：320 与 390×844 各 **6/6 PASS**（展开→刷新 3 条 GET
+  snapshot/overrides/assembly-status 且 state ready→设置弹窗→Esc 后 bar 仍在→收起）。
+- 清理顺手项：CONTRACT §25 补 R3（根 padding 恒一、短 verdict、测试 9 例、行数 952/1161）；
+  §187 标题后加「已被 §188 的 R2/R3 单行摘要取代」；CHANGELOG g-109 数字改 9 例、测试点措辞与
+  实际 9 例一一对应，并补 R3 两点；NOTES 末尾恢复单换行、无行尾空白。`locale` JSON 未动（仍复用
+  既有 `expand`/`collapse`，无新键、键数/生成段行数不变），未改依赖/host/REST。
+- R3 未验证项：同 R2（未上实体手机；未逐语言截图，德语只做真机 DOM 替换测高 + 单测；真机当前会话
+  无装配轮次，摘要显示 `None yet`；其余 7 语言仅经 locale 门禁/单测）。
+
+### §188 R4 返工（评审 rev-att-002-02 新 BLOCK：320 德语失败态，2026-12-16，同一工作树 `g-109-att-02`）
+
+> 最终数字：g-109 单测 **11 例**，全量 **1189 pass / 0 fail**，`verify.mjs` **6 步 / 0 失败**。
+
+**根因与新 BLOCK**：`read.assembly === null`（assembly-status 真实失败 / 503）时摘要回落
+`assemblyValue.text = t('loadFailed')`；德语 `Anfrage der Momentaufnahme fehlgeschlagen`（41 字符）
+在 320px 的 143px summary 盒里排 3 行（48px），surface 变 **58px > 56px**。R3 只给 lastRound 加了
+`short`，失败/加载/历史等分支仍直接回落 `assemblyValue.text`；评审对 8 语言所有折叠可达文案的 DOM
+实测显示只有 de `loadFailed` 超 2 行。
+
+**修法**：`assemblyValue` 的 `read.assembly === null` 分支在同一行补
+`short: t('errTitle')`——8 语言既有短键（zh 请求失败 / de `Anfrage fehlgeschlagen` / en
+`Request failed` 等），不新增 locale 键、不改键数/生成段行数。`assemblyValue.text` 仍是完整
+`loadFailed`：展开明细的 `bar-assembly` 与桌面 full 逐字保留完整错误句；折叠摘要取
+`assemblyValue.short ?? assemblyValue.text`。`16-composer-bar.js` 仍 1161 行（body 1160），
+`04-helpers-a.js` 仍 952 行，`client.js` 只经 `client-build --write` 重建。
+
+**测试**：
+- 新增 1 例「320px German loadFailed state collapses to a short verdict within the 56px budget」：
+  mock assembly-status 500 → `assemblyValue.short` 的折叠摘要 == `de.errTitle`、!= `de.loadFailed`；
+  两行预算 54≤56；展开明细和 900px 桌面仍显示完整 `de.loadFailed`。负向对照：`/tmp/g109-r2c-neg` 把
+  loadFailed 分支的 `short: t('errTitle')` 删掉 → 该例 **1 fail / 10 pass**，其余 10 例仍绿；还原全绿。
+- 新增 1 例「data-driven — every collapsed-reachable summary in all 8 locales fits the 320px
+  two-line budget」：读 8 份 `locale/*.json`，枚举全部折叠可达文案——`barNoSession`、`loading`、
+  `errTitle`（loadFailed 短 verdict）、`barSummaryNone/Delivered/Unconfirmed/Unknown/NotAssembled`、
+  `barHistoryUnavailable`、`barHistoryCommitted`（{sections}=9999）——用保守字宽模型（CJK 12px、
+  Latin 7.8px、space 3px，143px 盒宽）断言 ≤2 行；并断言长 `loadFailed` 只在 de 估 >2 行（与评审
+  真机一致）。模型按 320 真机实测 summary 宽 143px、12px/16px 校准；真机另做全量 DOM 扫描（下）。
+- `node --test test/*.test.mjs`：**1189 pass / 0 fail**（g-109 从 9→11 例）；`node scripts/verify.mjs`：
+  **6 步 / 0 失败**（check-refs / client-build --check / locale-pack --check / prepare / check-compat /
+  全量 test）；`git diff 920d389 --check` 已真正干净（NOTES EOF 空行已修，CONTRACT 8854 行尾空格
+  在 R3 已清）。
+
+**真机（R4，隔离 `/tmp/g109home`，profile preference 切到 de，3214 + Chrome CDP 9225）**：
+- 320×568 德语真实失败态（`/tmp/g109-r2c-evidence/loadfailed-320-de.json`、`loadfailed-320-de.png`，
+  脚本 `/tmp/g109-r2c-loadfailed.mjs`）：页面 `lang=de`，初始摘要 `Noch keine`；临时把
+  `window.fetch` 的 `/prompt-setting/assembly-status` 改为返回 503，真实点击展开→点击刷新
+  （state 仍 ready）→点击收起；折叠摘要变成 `Anfrage fehlgeschlagen`（**1 行**，不是长的
+  `Anfrage der Momentaufnahme fehlgeschlagen`），surface **54px**、无横向溢出、collapsed 且
+  details display=none；再次展开时 `bar-assembly` 仍显示完整 `Anfrage der Momentaufnahme
+  fehlgeschlagen`。10/10 检查 true。
+- 8 语言全量真机 DOM 扫描（`/tmp/g109-r2c-evidence/all-locales-320.json`，脚本
+  `/tmp/g109-r2c-all-locales.mjs`）：320 宽 summary 盒 **143px**；8 语言 × 11 条折叠可达文案
+  （9 个短键 + barHistoryCommitted 取 sections=1/9999）全部 ≤2 行、surface ≤56px、无裁切/溢出；
+  每语言最大行数：zh/fr 1，de/en/es/ja/pt/ru 2；把长 `loadFailed` 作为参考也测，仅 de 3 行
+  （其余 ≤2），证明修复只把失败态换短 verdict，没有删长文案。
+- 六视口标准复测（`measure.json`，脚本 `/tmp/g109-r2c-measure.mjs`，德语页面）：320×568、
+  360×640、375×667、390×844、414×896、430×932 每宽度 25/25 PASS（390 加键盘 Space 26/26），
+  折叠 54px、无横向溢出、展开四区可读、三按钮 44×44；full 1440×900 9/9、compact 600×900 9/9、
+  跨档切换 4/4。真实点击复测（`clicks.json`，脚本 `/tmp/g109-r2c-clicktest.mjs`）：320/390×844
+  各 6/6 PASS（展开→刷新 3 条 GET→设置弹窗→Esc→收起）。边界 543–550 复测
+  （`boundary.json`，脚本 `/tmp/g109-r2c-boundary.mjs`）仍全部稳定、transitions=0；542 mobile、
+  551 compact 符合预期。
+- 未验证项：同 R2/R3（未上实体手机；其余 7 语言仅做 320 DOM 文本替换扫描，未逐语言整页截图；
+  真机当前正常会话无装配轮次，摘要 `Noch keine`；宿主 composer 移动端布局不在范围）。

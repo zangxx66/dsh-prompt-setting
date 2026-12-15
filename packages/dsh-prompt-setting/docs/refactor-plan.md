@@ -11,7 +11,7 @@
 
 1. **膨胀根因是机制性的，不是纪律问题**：chunk 准入条件是「被点击才到达的**整块 tab 渲染器**」（`client.js:8339–8345` 的注释与代码）。g-046 之后新做的 7 个提案里，只有 1 个（g-060 预设）满足该条件并新建了 chunk，其余 6 个（跨 tab chrome、默认 tab、生成物、页面模型）在结构上都不满足，只能回落到主入口。**只要这个准入条件不变，第三次拆分同样会失效。**
 
-2. **「拆文件」在现有运行期协议下有硬天花板**：浏览器模块加载器里，主 factory 是唯一**同步可达**的模块（`dsh-client-modules/lib/client.js:1352–1390`：`require(spec)` 只认平台 seed、已 materialize 的模块、已注册的 factory；`require.async` 才是加载新文件的唯一路径，而它是异步的）。一个同步 factory 无法在自身执行期把"共享设施"从另一个文件取来。因此主入口里「共享设施 + 页面模型（`PromptSettingSection`，3274 行）+ 协议代码」这三块**结构上搬不走**。g-045/g-046 已经把能搬的都搬了（主入口 10249 → 8575，-1674 行）；剩下的 21039 行里，可搬部分已经不多。
+2. **「拆文件」在现有运行期协议下有硬天花板**：浏览器模块加载器里，主 factory 是唯一**同步可达**的模块（`dsh-client-modules/lib/client.js:1352–1390`：`require(spec)` 只认平台 seed、已 materialize 的模块、已注册的 factory；`require.async` 才是加载新文件的唯一路径，而它是异步的）。一个同步 factory 无法在自身执行期把"共享设施"从另一个文件取来。因此主入口里「共享设施 + 页面模型（`PromptSettingSection`，3274 行）+ 协议代码」这三块**结构上搬不走**。g-045/g-046 已经把能搬的都搬了（主入口 10249 → 8575，-1674 行）；剩下的 21047 行里，可搬部分已经不多。
 
 3. **推荐方案：生成期分段（`src/` 源段 + 拼接生成 `client.js`）**。发布物、指纹区间、`CHUNK_STAMPS`、chunk 加载协议、`data-*` 冻结 marker **全部零改动**；改变的只是"人读哪几个文件"。这条路的全部方法论，包里**已经有一个在跑的同类先例**：`locale/*.json` → `client.js` 内联生成段（g-066），配 `--write`/`--check` + `scripts/prepare.mjs` 门禁 + `files` 白名单三件套。照搬即可，不需要发明新机制。
 
@@ -27,7 +27,7 @@
 
 | 文件 | 行数 | 体积 | 说明 |
 |---|---:|---:|---|
-| `client.js` | 21048 | 1197 KB | 主 factory（浏览器侧唯一入口）；段真源 21039（去 9 行生成头注，见 §1.3） |
+| `client.js` | 21056 | 1198 KB | 主 factory（浏览器侧唯一入口）；段真源 21047（去 9 行生成头注，见 §1.3） |
 | `index.js` | 5358 | 238 KB | 宿主侧 ESM 入口 |
 | `core/update.js` | 1812 | — | |
 | `client.history.js` | 1177 | 51 KB | chunk |
@@ -41,20 +41,20 @@
 | `client.overview.js` | 755 | 33 KB | chunk |
 | `client.advanced.js` | 665 | 30 KB | chunk |
 | `client.transfer.js` | 387 | 17 KB | chunk |
-| 上列 14 个文件合计 | **38452** | — | `client.js` + `index.js` + 5 个 client chunk + `core/*.js`，可 `wc -l` 复算 |
+| 上列 14 个文件合计 | **38460** | — | `client.js` + `index.js` + 5 个 client chunk + `core/*.js`，可 `wc -l` 复算 |
 | `scripts/*.mjs` | 2651 | — | `scripts/` 下的脚本（`files` 白名单只含 `scripts`） |
 
-5 个 chunk 合计 **3912** 行；主入口 **21048** 行（段真源 21039）。**本表只写当前工作树的实测值**（体积按 1024 B/KB 取整）；
+5 个 chunk 合计 **3912** 行；主入口 **21056** 行（段真源 21047）。**本表只写当前工作树的实测值**（体积按 1024 B/KB 取整）；
 与基线 `c6bbccb` 的逐项差异见 `NOTES.md` §153（g-073 与 g-074 的记录），此处不再混列基线列。
 
 ### 1.2 注释与代码的构成（可复算）
 
-`client.js`：21048 行 = 空行 **424** + 注释 **5910** + 代码 **14714**（评审 R1-6 订正：原稿 294+4235+7351 加总为 11880，自相矛盾；本组数字按当前工作树重新实测 —— 8 语言词典与 21039 行段真源把三分法整体抬高）。
+`client.js`：21056 行 = 空行 **424** + 注释 **5910** + 代码 **14722**（评审 R1-6 订正：原稿 294+4235+7351 加总为 11880，自相矛盾；本组数字按当前工作树重新实测 —— 8 语言词典与 21047 行段真源把三分法整体抬高）。
 `index.js`：5358 行 = 空行 **152** + 注释 **2414** + 代码 **2792**。
 
 > 复算口径：以「文件按 `\n` 切分后的**实际行**」为准（`strip()==''` 记空行，行首为 `//` / `*` / `/*` 记注释），**不含**末尾换行产生的伪空行。注意 `locale/*.json` 的 5032 行是 `wc -l` 口径，与本节的 split 口径不要混用。
 
-**这组数字直接回应本目标的动机**：「读整个文件消耗过多 token」中，有 **28%–45%** 是注释与契约说明（`client.js` 28.1%、`index.js` 45.1%）；`client.js` 剩下的 14714 行代码里还有约 5016 行是内联词典（8 个 locale 生成段 × 627 行，8 语言 × 623 键，见 §1.3）。也就是说，**读取代价 ≠ 代码复杂度**，其中相当一部分是"文档与生成物混住在同一个文件里"。
+**这组数字直接回应本目标的动机**：「读整个文件消耗过多 token」中，有 **28%–45%** 是注释与契约说明（`client.js` 28.1%、`index.js` 45.1%）；`client.js` 剩下的 14722 行代码里还有约 5024 行是内联词典（8 个 locale 生成段 × 628 行，8 语言 × 624 键，见 §1.3）。也就是说，**读取代价 ≠ 代码复杂度**，其中相当一部分是"文档与生成物混住在同一个文件里"。
 
 ### 1.3 主入口版图（按 region 边界，`client.js`）
 
@@ -62,35 +62,35 @@
 |---|---:|---|---|
 | 1–215 | 215 | 文件头 JSDoc + load 注册 + 指纹区间 + factory guard + `buildPlugin` 头 | 不可拆（协议） |
 | 216–1008 | 793 | launch shape + primitives probe + 常量 | 共享 |
-| 1009–1635 | 627 | locale 生成段（`zh`；0.3.0 起每段 1 语言） | 生成物，见 §4.2 |
-| 1636–2237 | 602 | `token` / `fallbackT` / fallback atoms / `PRIMITIVES_UI` / `tabs` | 共享设施 |
-| 2238–3188 | 951 | pure helpers 前半 | 可拆 |
-| 3189–3800 | 612 | pure helpers 后半（含 `chunkStampMap` / `buildVerdict`） | 可拆 |
-| 3801–4465 | 665 | tree builders + stage 2 helpers 前半 | 部分 |
-| 4466–5112 | 647 | stage 2 helpers 后半 | 部分 |
-| 5113–5854 | 742 | 状态行 / 范围树 / 会话 | 部分 |
-| 5855–6649 | 795 | `scopeTreeElement` / `renderConfirm` | 部分 |
-| 6650–7844 | 1195 | g-062 toaster + 装配状态 + `renderMinePanel` | 跨 tab chrome |
-| 7845–8455 | 611 | chunk boundary（g-045 协议） | 不可拆（协议） |
-| 8456–9096 | 641 | 更新条 + 区域弹窗 + `renderSection` | 跨 tab chrome |
-| 9097–10296 | 1200 | `PromptSettingSection`：JSDoc + hooks/state | 不可拆（页面 root） |
-| 10297–11494 | 1198 | `PromptSettingSection`：fetch / handlers | 不可拆（页面 root） |
-| 11495–12384 | 890 | `PromptSettingSection`：actions / model / root 树 | 不可拆（页面 root） |
-| 12385–13544 | 1160 | `conversation.input.dock` 装配状态栏（g-086） | 可拆（独立段） |
-| 13545–14742 | 1198 | 状态栏动态刷新（g-089）：写广播 / 可见性 / 单飞与节流 | 可拆（独立段） |
-| 14743–15942 | 1200 | 提示词注入面板（g-097；0.3.0 增加 committed / contexts / system-message 视图；g-101 改为四 tab + 常驻结论块） | 可拆（独立段） |
-| 15943–16569 | 627 | locale 生成段（`en`） | 生成物，见 §4.2 |
-| 16570–17196 | 627 | locale 生成段（`ja`） | 生成物，见 §4.2 |
-| 17197–17823 | 627 | locale 生成段（`es`） | 生成物，见 §4.2 |
-| 17824–18450 | 627 | locale 生成段（`fr`） | 生成物，见 §4.2 |
-| 18451–19077 | 627 | locale 生成段（`de`） | 生成物，见 §4.2 |
-| 19078–19704 | 627 | locale 生成段（`ru`） | 生成物，见 §4.2 |
-| 19705–20331 | 627 | locale 生成段（`pt`） | 生成物，见 §4.2 |
-| 20332–21039 | 708 | `renderFailureCard` / 原语错误边界 / `__internals` / `apply` / `degradedPlugin` / boot 返回 | 协议 |
+| 1009–1636 | 628 | locale 生成段（`zh`；0.3.0 起每段 1 语言） | 生成物，见 §4.2 |
+| 1637–2238 | 602 | `token` / `fallbackT` / fallback atoms / `PRIMITIVES_UI` / `tabs` | 共享设施 |
+| 2239–3189 | 951 | pure helpers 前半 | 可拆 |
+| 3190–3801 | 612 | pure helpers 后半（含 `chunkStampMap` / `buildVerdict`） | 可拆 |
+| 3802–4466 | 665 | tree builders + stage 2 helpers 前半 | 部分 |
+| 4467–5113 | 647 | stage 2 helpers 后半 | 部分 |
+| 5114–5855 | 742 | 状态行 / 范围树 / 会话 | 部分 |
+| 5856–6650 | 795 | `scopeTreeElement` / `renderConfirm` | 部分 |
+| 6651–7845 | 1195 | g-062 toaster + 装配状态 + `renderMinePanel` | 跨 tab chrome |
+| 7846–8456 | 611 | chunk boundary（g-045 协议） | 不可拆（协议） |
+| 8457–9097 | 641 | 更新条 + 区域弹窗 + `renderSection` | 跨 tab chrome |
+| 9098–10297 | 1200 | `PromptSettingSection`：JSDoc + hooks/state | 不可拆（页面 root） |
+| 10298–11495 | 1198 | `PromptSettingSection`：fetch / handlers | 不可拆（页面 root） |
+| 11496–12385 | 890 | `PromptSettingSection`：actions / model / root 树 | 不可拆（页面 root） |
+| 12386–13545 | 1160 | `conversation.input.dock` 装配状态栏（g-086） | 可拆（独立段） |
+| 13546–14743 | 1198 | 状态栏动态刷新（g-089）：写广播 / 可见性 / 单飞与节流 | 可拆（独立段） |
+| 14744–15943 | 1200 | 提示词注入面板（g-097；0.3.0 增加 committed / contexts / system-message 视图；g-101 改为四 tab + 常驻结论块） | 可拆（独立段） |
+| 15944–16571 | 628 | locale 生成段（`en`） | 生成物，见 §4.2 |
+| 16572–17199 | 628 | locale 生成段（`ja`） | 生成物，见 §4.2 |
+| 17200–17827 | 628 | locale 生成段（`es`） | 生成物，见 §4.2 |
+| 17828–18455 | 628 | locale 生成段（`fr`） | 生成物，见 §4.2 |
+| 18456–19083 | 628 | locale 生成段（`de`） | 生成物，见 §4.2 |
+| 19084–19711 | 628 | locale 生成段（`ru`） | 生成物，见 §4.2 |
+| 19712–20339 | 628 | locale 生成段（`pt`） | 生成物，见 §4.2 |
+| 20340–21047 | 708 | `renderFailureCard` / 原语错误边界 / `__internals` / `apply` / `degradedPlugin` / boot 返回 | 协议 |
 
-**上表互不重叠、首尾连续，行数合计 = 21039**（0.3.0：locale 改为每段 1 语言、新增 3 个生成段并把 boot 顺延为 `26-boot.js`；面板增加 committed/contexts/system-message 三块后 `18` 段由 826 行增至 1067 行，g-101 的 tab 改造把它推到 1200 行、其后各段整体下移 133 行）。**每个区间都是一个连续的代码切片**——这正是 §5.1 段划分的依据（只重切、不移动）。
+**上表互不重叠、首尾连续，行数合计 = 21047**（0.3.0：locale 改为每段 1 语言、新增 3 个生成段并把 boot 顺延为 `26-boot.js`；面板增加 committed/contexts/system-message 三块后 `18` 段由 826 行增至 1067 行，g-101 的 tab 改造把它推到 1200 行、其后各段整体下移 133 行；g-108 为 8 个 locale 段各加 1 键，累计下移 8 行）。**每个区间都是一个连续的代码切片**——这正是 §5.1 段划分的依据（只重切、不移动）。
 
-**坐标口径**：本表使用**段真源坐标**（`client.js` 去掉 9 行生成头注；生成物行号 = 本表 + 9，文件实际 21048 行）。§5.1 段表、`docs/architecture-map.md` 与 `test/client-source.test.mjs` 的 `SEGMENTS` 同此口径。
+**坐标口径**：本表使用**段真源坐标**（`client.js` 去掉 9 行生成头注；生成物行号 = 本表 + 9，文件实际 21056 行）。§5.1 段表、`docs/architecture-map.md` 与 `test/client-source.test.mjs` 的 `SEGMENTS` 同此口径。
 
 ---
 
@@ -129,14 +129,14 @@
 
 - 主 factory 把跨 chunk 设施收在一个冻结面上：`const CHUNK_FACILITIES = Object.freeze({...})`（`client.js:7981`，区间 `7981–8070` = **90 行**），含 `h`/`token`/`UI`/`fmt`/`tabs`/`cardStyle`/`errorBanner`/`stampOf`/`layerLabel`/`diff*`/`scrimStyle` 等。
 - chunk 侧取用方式：`const shared = require('dsh-prompt-setting').__internals.shared;`（`client.history.js:36`，同一段解构 20+ 个设施名）。
-- 导出面：`client.js:20504–20670`（`__internals: { historyPanelHeight, workspaceRows, shared: CHUNK_FACILITIES, assemblyNotice: {...} }`）。
+- 导出面：`client.js:20512–20678`（`__internals: { historyPanelHeight, workspaceRows, shared: CHUNK_FACILITIES, assemblyNotice: {...} }`）。
 - 设计原则（代码注释明写）：**一份实例，不复制**——"a copy would be a second value that can drift away from the page it renders in"（`client.js:3818–3826`、`client.js:8015–8021`）。测试把这条原则固化成源码断言：chunk 里不得出现 `shared.` 之外的重复定义（`test/client.test.mjs:2479–2501`）。
 
 > 这条原则是**为什么共享设施不能复制到 chunk**，也是 g-061「收敛复用」那批改动净增 601 行的原因之一：收敛的每一步都要先在主入口造门面 + JSDoc。
 
 ### 2.4 chunk 加载 / 失效协议
 
-- 主入口持 5 个 chunk 的内嵌清单 `CHUNK_STAMPS`（`client.js:7964–7970`）。
+- 主入口持 5 个 chunk 的内嵌清单 `CHUNK_STAMPS`（`client.js:7965–7971`）。
 
 ```
 { name: 'client.advanced.js', hash: '20024f50', size: 21859 },
@@ -147,9 +147,9 @@
 ```
 
 - 加载路径：`require.async('./client.history.js')` 包在 `React.lazy` 里（`client.js:8298–8299` 的 `React.lazy` → `8165` 的 `require.async`），由 `loadChunk`（`client.js:8154–8166`）发出。
-- 到达后记录自证摘要：`recordLoadedChunk`（`client.js:8165–8171`）→ `loadedChunkStamps()`（`client.js:8178`）→ 渲染为 `data-build-loaded`（`client.js:9071`）。
-- 失败降级：`chunkFailureComponent`（`client.js:8199`）在该 tab 内渲染可读卡片，不掀翻整页；加载失败对照 `test/client.test.mjs:2105–2112`。
-- 刷新订阅：主页面用 `useSyncExternalStore` 订阅 chunk 到达事件（`client.js:8091–8097`、`client.js:9130`），否则 `data-build-loaded` 会停在"没有 chunk 跑过"。
+- 到达后记录自证摘要：`recordLoadedChunk`（`client.js:8166–8172`）→ `loadedChunkStamps()`（`client.js:8179`）→ 渲染为 `data-build-loaded`（`client.js:9072`）。
+- 失败降级：`chunkFailureComponent`（`client.js:8200`）在该 tab 内渲染可读卡片，不掀翻整页；加载失败对照 `test/client.test.mjs:2105–2112`。
+- 刷新订阅：主页面用 `useSyncExternalStore` 订阅 chunk 到达事件（`client.js:8092–8098`、`client.js:9131`），否则 `data-build-loaded` 会停在"没有 chunk 跑过"。
 - **默认 tab 刻意不做 chunk**：`client.js:8339–8345` 的注释给出理由（首屏二次往返 + 失败即空白默认 tab）。这条决定了「我的 Prompt」那 **449 行**（`renderMinePanel`，`client.js:7396–7844`）**不能**按现有模式迁出。
 
 ### 2.5 指纹与清单机制
@@ -233,7 +233,7 @@ git show <sha>:packages/dsh-prompt-setting/client.js | wc -l
 `client.js:8339–8345` 明确写出理由（首屏二次往返、失败即空白）。于是「我的 Prompt」这条**最活跃、改动最频繁**的线（g-058 / g-055 / g-056 / g-071 都在改它）永久住在主入口：`renderMinePanel` **449 行**（`client.js:7396–7844`）+ 页面模型里对应的大段 state/handler。
 
 **M4｜生成物继续住在主入口。**
-g-066 把文案真源搬到 `locale/*.json`（各 623 键；g-092 起 8 份），但**运行时读不到包内 JSON**，所以词典必须内联回 `client.js`（`src/02-locale.js` 段首注释自述），留下生成段 —— g-092 起是 8 段 / 5016 行。**这是第一个"文件变多了、主文件没变小"的先例**——它同时是本方案 §4.2 的可行性证据与 M4 的直接受害者。
+g-066 把文案真源搬到 `locale/*.json`（各 624 键；g-092 起 8 份），但**运行时读不到包内 JSON**，所以词典必须内联回 `client.js`（`src/02-locale.js` 段首注释自述），留下生成段 —— g-092 起是 8 段 / 5024 行。**这是第一个"文件变多了、主文件没变小"的先例**——它同时是本方案 §4.2 的可行性证据与 M4 的直接受害者。
 
 **M5｜指纹区间覆盖整个 factory body ⇒ 每次改动都动主戳。**
 `test/build.test.mjs:136-171` 要求区间覆盖 factory body 首尾。改主入口任意一行 ⇒ 主戳变 ⇒ 页面与宿主比对结果变。**这不直接导致膨胀，但它让"大文件内的任何小改动"都带有全局语义**，从而鼓励"把改动塞进已有的大函数里"而不是"新开一个模块再更新清单"。
@@ -244,7 +244,7 @@ g-066 把文案真源搬到 `locale/*.json`（各 623 键；g-092 起 8 份）�
 ### 3.3 结论
 
 > **在现有运行期协议下，「继续拆 `client.js`」不是解法。**
-> 理由：可搬的部分（按 tab 归属的整块渲染器）在 g-045/g-046 已基本搬完；剩下的 21039 行中，协议代码（约 700 行）、共享设施（约 1000 行）、页面模型（3274 行）、内联生成段（5016 行）、默认 tab（449 行 + 对应 state）在结构上都不满足 chunk 准入条件。再拆只能靠①新增运行期协议（异步预加载共享模块）或②新增**生成期**分段。
+> 理由：可搬的部分（按 tab 归属的整块渲染器）在 g-045/g-046 已基本搬完；剩下的 21047 行中，协议代码（约 700 行）、共享设施（约 1000 行）、页面模型（3274 行）、内联生成段（5024 行）、默认 tab（449 行 + 对应 state）在结构上都不满足 chunk 准入条件。再拆只能靠①新增运行期协议（异步预加载共享模块）或②新增**生成期**分段。
 > **触发回落的机制**（可直接引用的因果链）：`chunk 准入条件（M1）` × `共享设施只能住主入口（M2）` × `默认 tab 排除（M3）` × `生成物内联（M4）` = 新能力的默认归属是主入口；`指纹区间（M5）` 与 `源码文本断言（M6）` 进一步抬高搬家的边际成本。
 
 ---
@@ -270,12 +270,12 @@ g-066 把文案真源搬到 `locale/*.json`（各 623 键；g-092 起 8 份）�
 
 | 维度 | 评估 |
 |---|---|
-| 可行性 | **高**。包内已有完全同构的先例：`locale/*.json`（真源）→ `client.js` 内联生成段（`client.js:1009–1635`）+ `scripts/locale-pack.mjs --write/--check` + `scripts/prepare.mjs:135-167`（含 `LOCALE-FILES` / `LOCALE-NOT-SHIPPED` 两条门禁）+ `files` 白名单含 `locale`（`package.json:31`） |
+| 可行性 | **高**。包内已有完全同构的先例：`locale/*.json`（真源）→ `client.js` 内联生成段（`client.js:1009–1636`）+ `scripts/locale-pack.mjs --write/--check` + `scripts/prepare.mjs:135-167`（含 `LOCALE-FILES` / `LOCALE-NOT-SHIPPED` 两条门禁）+ `files` 白名单含 `locale`（`package.json:31`） |
 | 硬约束冲突 | ①「零构建包」定位需改口为「零**编译**，但有生成期拼接」——**这是契约级修改，需负责人裁决**；② 生成物与源码段可能漂移（用 `--check` 门禁解决，与 locale 同法）；③ 段序会影响 `test/client.test.mjs:2592` 的顺序断言（把该断言改为"段内断言"或固定段序即可，见 §5.2） |
 | 迁移成本 | 阶段 1（零语义搬家）≈ 1 个生成脚本（150–250 行）+ `files` 加 `src`（1 行）+ `prepare` 加 `inspectClientSource()`（两条 finding，约 40 行）+ 2 个既有测试文件的**同步更新**（`test/host.test.mjs` 的 `files` 列举、`test/prepare.test.mjs` 的两个 fixture）+ 1 个新结构测试（约 40 行）。**产品代码 0 行改动** |
 | 风险 | 低-中。最大风险是"有人直接改 `client.js`"——阶段 1 靠 `--check` 门禁 + prepare 非零退出码拦住。**阶段 1 不写生成物头注**（加头注会改变字节、破坏判据 2，见 §5.2 风险点）；头注推迟到阶段 2，那时本就要重排段边界、不再要求字节等价。与 `locale` 同属一套纪律 |
 | 对 922 用例的影响 | **零**（`client.js` 字节等价，`fingerprintOf` 不变，所有 DOM 与源码文本断言原样通过）。阶段 1 的验收判据正是"生成物与现状字节级一致" |
-| 收益 | 直接命中本目标的真实痛点：**把 21039 行切成 27 个 ≤1200 行的域段**（阶段 1 先按 §1.3 切 24 段、阶段 2 收敛到 17 段，g-086/g-089 各新增 1 段，g-092 把 locale 生成段由 1 段扩为多段、0.3.0 起为 8 段），改一个功能只需读 1 个域段 + 共享设施的接口部分 |
+| 收益 | 直接命中本目标的真实痛点：**把 21047 行切成 27 个 ≤1200 行的域段**（阶段 1 先按 §1.3 切 24 段、阶段 2 收敛到 17 段，g-086/g-089 各新增 1 段，g-092 把 locale 生成段由 1 段扩为多段、0.3.0 起为 8 段），改一个功能只需读 1 个域段 + 共享设施的接口部分 |
 
 ### 4.3 候选 C：扩展运行期协议（异步预加载"共享设施 chunk"）
 
@@ -325,7 +325,7 @@ g-066 把文案真源搬到 `locale/*.json`（各 623 键；g-092 起 8 份）�
 
 ### 5.0 为什么是 B
 
-1. **它解决的是真实痛点**：读取代价由"文件字节数"决定，而不是由"模块数量"决定。B 把 21039 行切成域段，**每一个功能点都能被指到一个 ≤1200 行的文件**（§5.1 目标段表）；而 A/C 受 B1/B2 限制，永远在主入口留下 3274 行的页面模型。
+1. **它解决的是真实痛点**：读取代价由"文件字节数"决定，而不是由"模块数量"决定。B 把 21047 行切成域段，**每一个功能点都能被指到一个 ≤1200 行的文件**（§5.1 目标段表）；而 A/C 受 B1/B2 限制，永远在主入口留下 3274 行的页面模型。
 2. **它对冻结契约零侵入**：发布物仍是同一个 `client.js`，指纹区间、`CHUNK_STAMPS`、chunk 加载、`data-*` marker、922 个用例全部原样有效。相较 A/C，这是**唯一一个"阶段 1 可以用字节等价来验收"**的方案。
 3. **它不需要发明机制**：`locale/*.json` 已经在包里跑着"真源在别处、生成物在 `client.js`、门禁在 prepare、白名单在 files"这一整套（`scripts/prepare.mjs:135-167`、`package.json:31`）。
 4. **它可回滚到零**：删掉 `src/` 与生成脚本，`client.js` 就是唯一真源（回到今天）。
@@ -351,7 +351,7 @@ packages/dsh-prompt-setting/
 3. 由此，**「文件名字典序 = 代码顺序」是段划分规则的自动结果**，不是一条需要单独维护的约定（§9-3）；
 4. 段之间**不共享作用域**：每段都是同一 factory body 的一部分，拼接后共处一个函数作用域 ⇒ **不需要 `import`/`export`，不需要改任何变量可见性**。
 
-> 为什么必须是 ①：被拆的是**同一个函数体内的 21039 行**，跨块移动会改变 `const` 的 TDZ 边界与函数声明的提升可见性，而这类语义变化**没有任何现成测试能证明无害**。方案 ② （允许移动 + 增列 TDZ/提升风险与验证）虽然理论可行，但把一个"零语义变化"的重构变成"需要语义审计"的重构，收益不变而风险显著上升。
+> 为什么必须是 ①：被拆的是**同一个函数体内的 21047 行**，跨块移动会改变 `const` 的 TDZ 边界与函数声明的提升可见性，而这类语义变化**没有任何现成测试能证明无害**。方案 ② （允许移动 + 增列 TDZ/提升风险与验证）虽然理论可行，但把一个"零语义变化"的重构变成"需要语义审计"的重构，收益不变而风险显著上升。
 
 **阶段 2 的目标段划分（示例切点；每个段仍是连续区间，切点按函数边界微调）**
 
@@ -359,33 +359,33 @@ packages/dsh-prompt-setting/
 |---|---|---:|---|
 | `00-entry.js` | 1–215 | 215 | 文件头 + load 注册 + 指纹区间 + factory guard + `buildPlugin` 头 |
 | `01-shared-head.js` | 216–1008 | 793 | launch shape + primitives probe + 常量 |
-| `02-locale.js` | 1009–1635 | 627 | locale 生成段（`zh`），由 `locale-pack.mjs --write` 产出 |
-| `03-facilities.js` | 1636–2237 | 602 | `token` / `fallbackT` / fallback atoms / `PRIMITIVES_UI` / `tabs` |
-| `04-helpers-a.js` | 2238–3188 | 951 | pure helpers 前半 |
-| `05-helpers-b.js` | 3189–3800 | 612 | pure helpers 后半（含 `chunkStampMap` / `buildVerdict`） |
-| `06-tree.js` | 3801–4465 | 665 | tree builders + stage 2 helpers 前半 |
-| `07-stage2.js` | 4466–5112 | 647 | stage 2 helpers 后半 |
-| `08-chrome-a.js` | 5113–5854 | 742 | 状态行 / 范围树 / 会话 |
-| `09-chrome-b.js` | 5855–6649 | 795 | `scopeTreeElement` / `renderConfirm` |
-| `10-toaster-mine.js` | 6650–7844 | 1195 | g-062 toaster + 装配状态 + `renderMinePanel` |
-| `11-chunks.js` | 7845–8455 | 611 | chunk boundary（协议） |
-| `12-update.js` | 8456–9096 | 641 | 更新条 + 区域弹窗 + `renderSection` |
-| `13-page-a.js` | 9097–10296 | 1200 | `PromptSettingSection`：JSDoc + hooks/state |
-| `14-page-b.js` | 10297–11494 | 1198 | `PromptSettingSection`：fetch / handlers |
-| `15-page-c.js` | 11495–12384 | 890 | `PromptSettingSection`：actions / model / root 树 |
-| `16-composer-bar.js` | 12385–13544 | 1160 | g-086 装配状态栏（`conversation.input.dock`） |
-| `17-composer-bar-live.js` | 13545–14742 | 1198 | g-089 状态栏动态刷新 |
-| `18-prompt-inspector.js` | 14743–15942 | 1200 | g-097 提示词注入面板（0.3.0：+ committed / contexts / system-message；g-101：四 tab + 常驻结论块） |
-| `19-locale-b.js` | 15943–16569 | 627 | g-092 locale 生成段（`en`） |
-| `20-locale-c.js` | 16570–17196 | 627 | g-092 locale 生成段（`ja`） |
-| `21-locale-d.js` | 17197–17823 | 627 | g-092 locale 生成段（`es`） |
-| `22-locale-e.js` | 17824–18450 | 627 | g-092 locale 生成段（`fr`） |
-| `23-locale-f.js` | 18451–19077 | 627 | g-092 locale 生成段（`de`） |
-| `24-locale-g.js` | 19078–19704 | 627 | g-092 locale 生成段（`ru`） |
-| `25-locale-h.js` | 19705–20331 | 627 | g-092 locale 生成段（`pt`），末行把本段语言并进 `LOCALE_DICTS` |
-| `26-boot.js` | 20332–21039 | 708 | `renderFailureCard` / 原语错误边界 / `__internals` / `apply` / `degradedPlugin` / 闭合 |
+| `02-locale.js` | 1009–1636 | 628 | locale 生成段（`zh`），由 `locale-pack.mjs --write` 产出 |
+| `03-facilities.js` | 1637–2238 | 602 | `token` / `fallbackT` / fallback atoms / `PRIMITIVES_UI` / `tabs` |
+| `04-helpers-a.js` | 2239–3189 | 951 | pure helpers 前半 |
+| `05-helpers-b.js` | 3190–3801 | 612 | pure helpers 后半（含 `chunkStampMap` / `buildVerdict`） |
+| `06-tree.js` | 3802–4466 | 665 | tree builders + stage 2 helpers 前半 |
+| `07-stage2.js` | 4467–5113 | 647 | stage 2 helpers 后半 |
+| `08-chrome-a.js` | 5114–5855 | 742 | 状态行 / 范围树 / 会话 |
+| `09-chrome-b.js` | 5856–6650 | 795 | `scopeTreeElement` / `renderConfirm` |
+| `10-toaster-mine.js` | 6651–7845 | 1195 | g-062 toaster + 装配状态 + `renderMinePanel` |
+| `11-chunks.js` | 7846–8456 | 611 | chunk boundary（协议） |
+| `12-update.js` | 8457–9097 | 641 | 更新条 + 区域弹窗 + `renderSection` |
+| `13-page-a.js` | 9098–10297 | 1200 | `PromptSettingSection`：JSDoc + hooks/state |
+| `14-page-b.js` | 10298–11495 | 1198 | `PromptSettingSection`：fetch / handlers |
+| `15-page-c.js` | 11496–12385 | 890 | `PromptSettingSection`：actions / model / root 树 |
+| `16-composer-bar.js` | 12386–13545 | 1160 | g-086 装配状态栏（`conversation.input.dock`） |
+| `17-composer-bar-live.js` | 13546–14743 | 1198 | g-089 状态栏动态刷新 |
+| `18-prompt-inspector.js` | 14744–15943 | 1200 | g-097 提示词注入面板（0.3.0：+ committed / contexts / system-message；g-101：四 tab + 常驻结论块；g-108：已销毁标注） |
+| `19-locale-b.js` | 15944–16571 | 628 | g-092 locale 生成段（`en`） |
+| `20-locale-c.js` | 16572–17199 | 628 | g-092 locale 生成段（`ja`） |
+| `21-locale-d.js` | 17200–17827 | 628 | g-092 locale 生成段（`es`） |
+| `22-locale-e.js` | 17828–18455 | 628 | g-092 locale 生成段（`fr`） |
+| `23-locale-f.js` | 18456–19083 | 628 | g-092 locale 生成段（`de`） |
+| `24-locale-g.js` | 19084–19711 | 628 | g-092 locale 生成段（`ru`） |
+| `25-locale-h.js` | 19712–20339 | 628 | g-092 locale 生成段（`pt`），末行把本段语言并进 `LOCALE_DICTS` |
+| `26-boot.js` | 20340–21047 | 708 | `renderFailureCard` / 原语错误边界 / `__internals` / `apply` / `degradedPlugin` / 闭合 |
 
-合计 21039 行，每段 ≤ 1200 行（0.3.0 起 locale 每段 1 语言 ≈627 行；最大段是 `13-page-a.js` 1200 行）。**注意 `13/14/15` 三段切的是同一个函数的函数体内部**——它们拼接后仍是同一个 `PromptSettingSection`，这是"只重切、不移动"能做到的最大粒度。
+合计 21047 行，每段 ≤ 1200 行（0.3.0 起 locale 每段 1 语言 ≈628 行；最大段是 `13-page-a.js` 1200 行）。**注意 `13/14/15` 三段切的是同一个函数的函数体内部**——它们拼接后仍是同一个 `PromptSettingSection`，这是"只重切、不移动"能做到的最大粒度。
 
 
 ### 5.2 分阶段落地
@@ -409,18 +409,18 @@ packages/dsh-prompt-setting/
   - `--write` 写 `client.js`（**仅当内容不同才落盘**，见 §6.2 闸门 5）；无参 `--check` 对比并返回非零退出码。
 - `package.json`：`files` 增加 `"src"`（紧挨 `"client.js"`）；`scripts` 增加 `"client:build"` / `"client:check"`。
 - `scripts/prepare.mjs`：仿 `inspectLocale`（`scripts/prepare.mjs:135-167`）加 `inspectClientSource()`，**三态语义照抄**（R1-3）：
-  - **N/A**：既无 `src/` 目录、`files` 也未声明 `src` ⇒ **通过**并报 `CLIENT-SRC-N/A`（对应 `scripts/prepare.mjs:139-145` 的 `LOCALE-SYNC-N/A`；这是为了不把「合法的无 src 包」判死，`test/prepare.test.mjs:440–485` 的最小 fixture 就是这种包）；
+  - **N/A**：既无 `src/` 目录、`files` 也未声明 `src` ⇒ **通过**并报 `CLIENT-SRC-N/A`（对应 `scripts/prepare.mjs:139-145` 的 `LOCALE-SYNC-N/A`；这是为了不把「合法的无 src 包」判死，`test/prepare.test.mjs:440–493` 的最小 fixture 就是这种包）；
   - `CLIENT-SRC-FILES`：声明了或目录存在，但段文件缺失 ⇒ FAIL；
   - `CLIENT-SRC-NOT-SHIPPED`：`src/` 存在或已声明，却不在 `files` 白名单 ⇒ FAIL（照搬 `scripts/prepare.mjs:150-157` 的 `LOCALE-NOT-SHIPPED` 逻辑）。
 - 新增 `test/client-source.test.mjs`（或并入 `test/build.test.mjs`）：断言 `renderClient()` 的输出与磁盘 `client.js` **逐字节一致**。
 - 既有测试的**同步更新**（预期内，非缺陷）：
-  - `test/host.test.mjs:185–213` 的 `assert.deepEqual(packageJson.files, [...])` 是「发布面精确枚举」守卫，10 项以 `'scripts'` 结尾（`:200-202` 还断言不得含 `test` / `.dsh-graph` / `node_modules`）；加 `src` 必须同项更新（并补注释说明理由，照 g-045/g-066 加白名单项时的写法）；
-  - `test/prepare.test.mjs:487–540` 的 faithful copy 目录列表 `['core','scripts','locale']` 需加 `src`，并同步新增 `src/` 源段文件（否则会因缺段而 FAIL，理由与 g-066 加 `locale` 时完全相同）。
+  - `test/host.test.mjs:185–214` 的 `assert.deepEqual(packageJson.files, [...])` 是「发布面精确枚举」守卫，10 项以 `'scripts'` 结尾（`:211-213` 还断言不得含 `test` / `.dsh-graph` / `node_modules`）；加 `src` 必须同项更新（并补注释说明理由，照 g-045/g-066 加白名单项时的写法）；
+  - `test/prepare.test.mjs:495–548` 的 faithful copy 目录列表 `['core','scripts','locale']` 需加 `src`，并同步新增 `src/` 源段文件（否则会因缺段而 FAIL，理由与 g-066 加 `locale` 时完全相同）。
 
 **可验证判据（阶段 1 的验收门）**
 1. `node scripts/client-build.mjs --check` 退出码 `0`；
 2. `node scripts/client-build.mjs --write && git diff --exit-code packages/dsh-prompt-setting/client.js` 退出码 `0`（**生成物与现状字节等价**；前提是阶段 1 不写头注，见上）；
-3. `node --test test/*.test.mjs` 全绿。**既有断言文本零改动**（R1-2 / R2-D4 订正）：阶段 1 的测试面改动只有三类 —— ①`test/host.test.mjs:185–213` 的 `files` 白名单枚举同步、②`test/prepare.test.mjs` 的两个 fixture 同步、③**新增**结构用例（可并入 `test/build.test.mjs` 或新建 `test/client-source.test.mjs`）。除这三类外，既有断言一行不改（字节等价 ⇒ `fingerprintOf` 与所有 DOM / 源码文本断言原样成立）；
+3. `node --test test/*.test.mjs` 全绿。**既有断言文本零改动**（R1-2 / R2-D4 订正）：阶段 1 的测试面改动只有三类 —— ①`test/host.test.mjs:185–214` 的 `files` 白名单枚举同步、②`test/prepare.test.mjs` 的两个 fixture 同步、③**新增**结构用例（可并入 `test/build.test.mjs` 或新建 `test/client-source.test.mjs`）。除这三类外，既有断言一行不改（字节等价 ⇒ `fingerprintOf` 与所有 DOM / 源码文本断言原样成立）；
 4. `node scripts/prepare.mjs` 退出码 `0`，且输出含 `CLIENT-SRC` 相关 finding；
 5. **幂等判据（已实测，见 §8-U3 与本节"实跑证据"）**：`writeDeclaredStamps(clientSource, clientChunkStamps(pkgDir)) === clientSource` 为 `true` ⇒ 正常状态下 `--write` 产出与磁盘逐字节相同，`git diff` 为空、**不触碰 mtime**（这一点同时是 §6.2 闸门 5 的依据）；
 6. 负向对照：手工改一行 `src/03-facilities.js` 后 `--check` 必须**非零退出**；不改 `src` 只改 `client.js` 后 `--check` 也必须**非零退出**；
@@ -463,7 +463,7 @@ fingerprintOf(加 1 行头注后的同一文件)      = 4d998612 / 567230   # �
 
 其它重点：
 - 把 **3274 行**的 `PromptSettingSection`（`client.js:9111–12384`）在**函数体内部**沿连续区间切成 3 段（`13-page-a/b/c`：JSDoc+hooks/state、fetch/handlers、root 树）——拼接后仍是同一个函数体，不移动任何行；
-- locale 生成段（`02-locale.js` + 7 个 `19–25-locale-*.js`，共 5016 行）与其它段解耦：内容由 `scripts/locale-pack.mjs --write` 产出，生成器原样嵌入；
+- locale 生成段（`02-locale.js` + 7 个 `19–25-locale-*.js`，共 5024 行）与其它段解耦：内容由 `scripts/locale-pack.mjs --write` 产出，生成器原样嵌入；
 - 合并相邻小段（如 §1.3 的 216–902 三段合成 `01-shared-head.js`），把段数从阶段 1 的 24 段收敛到 17 段（g-086 与 g-089 各再加 1 段，g-092 因 8 语言再拆出 3 个 locale 段；g-097 起 inspector 段 + boot 回最后，0.3.0 起 locale 每段 1 语言 —— 现状 27 段）。
 
 **可验证判据**
@@ -472,7 +472,7 @@ fingerprintOf(加 1 行头注后的同一文件)      = 4d998612 / 567230   # �
 3. **新增结构断言**：每个 `src/*.js` 段 ≤ 1200 行；段的「声明行区间」在生成物中**单调递增且无空隙**（机器可验证：逐段记录首行在生成物中的偏移，偏移严格递增、前一段末行 + 1 = 后一段首行）；
 4. 同一功能点的改动**只触及 1 个段**（人工作业纪律，写进 CONTRACT，见 §6.2）；
 5. 头注落在 begin 标记之前：`clientSource.indexOf(头注) < clientSource.indexOf(BEGIN)`（该断言在 `test/build.test.mjs:142`）；
-6. `node docs/check-refs.mjs` 退出码 `0`（含 §5.1 段表的复算：连续、合计 = client.js 段真源行数（21039）、每段 ≤ 1200）。
+6. `node docs/check-refs.mjs` 退出码 `0`（含 §5.1 段表的复算：连续、合计 = client.js 段真源行数（21047）、每段 ≤ 1200）。
 
 **影响文件清单**：`src/*.js`（重切）、新增 `test/client-source.test.mjs` 的结构断言、`CONTRACT.md`（新增客户端源码布局条款）、`README.md`。
 
@@ -515,10 +515,10 @@ fingerprintOf(加 1 行头注后的同一文件)      = 4d998612 / 567230   # �
 | **A. 单域内改动**（tab 视觉/交互、某个 helper） | 800–2000 | 400–1200 | 现状 = `grep` 定位 + 读目标函数 + 读 `CHUNK_FACILITIES` 接口段；目标 = 读 1 个域段 + 设施段接口。**实证**：g-070（`git show --stat a9fa57a`）动 11 个文件 708 行，其中 `client.js +257/−36`、`test/client.test.mjs +245`、`CONTRACT.md +91` |
 | **B. 页面模型内部改动**（state / fetch / handler） | **3274（一个不可分的函数体）** | 600–1200 | `PromptSettingSection`（`client.js:9111–12384`）闭包互相引用，现状无法局部读；目标 = `13/14/15-page-*.js` 三段之一 |
 | **C. 跨段改动 / 共享设施签名变更** | 2000–3500 | **2000–3500（不降）** | 必须 `grep` 全库找调用点，分段**不改变**这一点 |
-| **D. 全量通读**（接手、审计；罕见） | 21039 | ≤1200（最大段）+ 生成器 | 只有这一类是「全量 vs 最大段」；**不得**用它的降幅代表整体收益 |
+| **D. 全量通读**（接手、审计；罕见） | 21047 | ≤1200（最大段）+ 生成器 | 只有这一类是「全量 vs 最大段」；**不得**用它的降幅代表整体收益 |
 | **E. 宿主侧**（另立目标，本方案不实施） | 5358（其中 `mount` 4346 不可分） | ≤800 | 见 §7.2 |
 
-**收益的正确表述**：典型场景是 A 与 B。**B 行的降幅是稳定的**（3274 → 600–1200 = **−63.3%~−81.7%**，因为现状是一个不可分割的函数体）；**A 行的 −40% 只是乐观端**，存在端点交叉（见下方边界 4）。D 的 **−94%** 只在罕见场景成立——`21039 → 最大段 ≤1200` 属于 D 行，**不得**挪用作整体结论。
+**收益的正确表述**：典型场景是 A 与 B。**B 行的降幅是稳定的**（3274 → 600–1200 = **−63.3%~−81.7%**，因为现状是一个不可分割的函数体）；**A 行的 −40% 只是乐观端**，存在端点交叉（见下方边界 4）。D 的 **−94%** 只在罕见场景成立——`21047 → 最大段 ≤1200` 属于 D 行，**不得**挪用作整体结论。
 
 **必须同时披露的四条边界**
 1. **跨段改动不降**（C 行）：调用点仍要靠 `grep` 全库找，共享设施被 5 个 chunk 解构的事实不变（`client.history.js:36` 及另外 4 个 chunk 的同名解构段）。
@@ -537,14 +537,14 @@ fingerprintOf(加 1 行头注后的同一文件)      = 4d998612 / 567230   # �
    | 新增/修改的东西 | 归属（段名见 §5.1 目标段表） |
    |---|---|
    | **指纹标记的书写位置**：`begin`（`client.js:115`） | `00-entry.js`（1–215） |
-   | **指纹标记的书写位置**：`end`（`client.js:21037`） | `26-boot.js`（20332–21039） |
-   | **被两端标记覆盖的区间**（`115–21037`） | **横跨全部 27 段**——它跟随内容走，**不受段划分影响**，不得为它单独建段 |
+   | **指纹标记的书写位置**：`end`（`client.js:21045`） | `26-boot.js`（20340–21047） |
+   | **被两端标记覆盖的区间**（`115–21045`） | **横跨全部 27 段**——它跟随内容走，**不受段划分影响**，不得为它单独建段 |
    | 注册形态（`client.js:107`）/ factory guard（185–198）/ `buildPlugin` 头（212） | `00-entry.js`（**协议，改动等于改契约**） |
    | 某个 tab 的渲染逻辑 | 对应 tab chunk（`client.*.js`） |
    | 默认 tab「我的 Prompt」（`renderMinePanel`） | `10-toaster-mine.js`（含 toaster 与装配状态） |
    | 跨 tab chrome（状态行/范围树/会话/confirm） | `08-chrome-a.js` / `09-chrome-b.js` |
    | 更新条 / 区域弹窗 / `renderSection` | `12-update.js` |
-   | 主入口与 chunk 共用的**设施实现** | **按其实现本身所在的连续区间归段**（不得把实现搬进别的段）：`h`（`client.js:214`）→ `00-entry.js`；`primitives`（`client.js:310`）→ `01-shared-head.js`；`fallbackT`（`client.js:1643`）/`token`（`client.js:1646`）/`UI`（`client.js:1863`）/`tabs`（`client.js:1969`）→ `03-facilities.js`；`fmt`（`client.js:2246`）→ `04-helpers-a.js`；`cardStyle`（`client.js:3805`）/`scrimStyle`（`client.js:3848`）/`errorBanner`（`client.js:4310`）/`stampOf`（`client.js:4451`）→ `06-tree.js`；`layerLabel`（`client.js:4840`）→ `07-stage2.js` |
+   | 主入口与 chunk 共用的**设施实现** | **按其实现本身所在的连续区间归段**（不得把实现搬进别的段）：`h`（`client.js:214`）→ `00-entry.js`；`primitives`（`client.js:310`）→ `01-shared-head.js`；`fallbackT`（`client.js:1644`）/`token`（`client.js:1647`）/`UI`（`client.js:1864`）/`tabs`（`client.js:1970`）→ `03-facilities.js`；`fmt`（`client.js:2247`）→ `04-helpers-a.js`；`cardStyle`（`client.js:3806`）/`scrimStyle`（`client.js:3849`）/`errorBanner`（`client.js:4311`）/`stampOf`（`client.js:4452`）→ `06-tree.js`；`layerLabel`（`client.js:4841`）→ `07-stage2.js` |
    | `CHUNK_FACILITIES` 这份**名字登记**（`client.js:7981`，与 `CHUNK_STAMPS`、加载器同在 chunk 协议区） | **`11-chunks.js`（§5.1 表 = 7845–8455），不得移动** |
    | 页面 state / fetch / handler | `13-page-a.js`（hooks/state）/ `14-page-b.js`（fetch/handler）/ `15-page-c.js`（root 树） |
    | 纯函数 | `04-helpers-a.js` / `05-helpers-b.js` |
@@ -607,7 +607,7 @@ fingerprintOf(加 1 行头注后的同一文件)      = 4d998612 / 567230   # �
 | U2 | `apply(ctx)` 阶段异步预加载共享设施是否安全（React 渲染是否一定在其之后） | 只影响候选 C | 真机 + 失败注入 |
 | U3 | ~~生成器对 `CHUNK_STAMPS` 的写入是否与 `client-chunks.mjs --write` 等价~~ → **已升为已验证**（R1-4，见下「本次返工已实测的事实」） | — | 已实测 |
 | U4 | 宿主 `index.js` 拆分的实际耦合度（闭包共享状态的清单） | 只影响阶段 3 的估工 | 立目标后先做一次"闭包变量 → 归属域"的盘点 |
-| U5 | "零编译但有生成期拼接"是否符合项目对"零构建包"的定位（承诺散落在 `README.md:157` / `README.md:346` / `README.md:351` / `NOTES.md:3635` / `NOTES.md:3679` / `scripts/prepare.mjs:9` / `scripts/prepare.mjs:162`；`CONTRACT.md:8085` 仅顺带提及 "no build step"） | 影响 T8 的契约改口 | **需负责人裁决**（见 §9-1） |
+| U5 | "零编译但有生成期拼接"是否符合项目对"零构建包"的定位（承诺散落在 `README.md:157` / `README.md:346` / `README.md:351` / `NOTES.md:3635` / `NOTES.md:3679` / `scripts/prepare.mjs:9` / `scripts/prepare.mjs:162`；`CONTRACT.md:8210` 仅顺带提及 "no build step"） | 影响 T8 的契约改口 | **需负责人裁决**（见 §9-1） |
 | U6 | 阶段 2 起段文件语法不完整却随包发布，是否改用 `.js.part` / `.seg` 后缀 | 影响阶段 2 的读者体验 | **需负责人裁决**（见 §9-5） |
 
 **本次返工已实测的事实（R1-4，可复算）**
@@ -643,7 +643,7 @@ withHead = '// GENERATED...\n' + src
 
 1. **T8 的契约改口**：是否允许把本包定位从「零构建包」表述为「零**编译**（无 bundler/TS/JSX），但客户端入口为**生成物**（源段在 `src/`）」？
    - 默认建议：**允许**。理由是包里已有同类先例（`locale/*.json` → 内联段，`scripts/prepare.mjs:135-167`），且本方案的阶段 1 可以用"生成物与现状字节等价"来验收，风险封顶。
-   - **改口要同步的位置（R1-8b，实测清点）**：`README.md:157`（"零运行时依赖、零构建步骤"）、`README.md:346` / `README.md:351`（"本包零构建，`prepare` 只做发布自检"）、`NOTES.md:3635`（"本包是**零构建**包：`index.js` / `client.js` / `core/*.js` 本身就是发布入口，没有编译产物"）、`scripts/prepare.mjs:9`（"本包是零构建包（`index.js` / `client.js` / `core/*.js` 本身就是发布入口）"）与 `scripts/prepare.mjs:162`（运行时打印的"本包零构建，不做编译"）。`CONTRACT.md:8085` 只有一句顺带提及 "no build step"，不是承诺条款。改口的准确措辞是「**零编译**（无 bundler / JSX / TypeScript），客户端入口为**生成物**（真源在 `src/`）」，而不是"零构建"。
+   - **改口要同步的位置（R1-8b，实测清点）**：`README.md:157`（"零运行时依赖、零构建步骤"）、`README.md:346` / `README.md:351`（"本包零构建，`prepare` 只做发布自检"）、`NOTES.md:3635`（"本包是**零构建**包：`index.js` / `client.js` / `core/*.js` 本身就是发布入口，没有编译产物"）、`scripts/prepare.mjs:9`（"本包是零构建包（`index.js` / `client.js` / `core/*.js` 本身就是发布入口）"）与 `scripts/prepare.mjs:162`（运行时打印的"本包零构建，不做编译"）。`CONTRACT.md:8210` 只有一句顺带提及 "no build step"，不是承诺条款。改口的准确措辞是「**零编译**（无 bundler / JSX / TypeScript），客户端入口为**生成物**（真源在 `src/`）」，而不是"零构建"。
    - **基线快照注记（g-075 阶段 2 落地后补）**：上面这份清单是基线 `c6bbccb` 的**实测快照**，用途是指明"改哪几处"；阶段 2 实施后，这 6 处（`README.md:157`、`README.md:346`、`README.md:351`、`NOTES.md:3635`、`scripts/prepare.mjs:9`、`scripts/prepare.mjs:162`）的措辞**已按本条款改口**为「零**编译**（无 bundler / JSX / TypeScript），客户端入口为**生成物**（真源在 `src/`）」。改口是**行数中性**的，所以本节所有行号保持原样、无需重算；`docs/check-refs.mjs` 的 `REFS` 期望文本已同步到新措辞 —— 文档描述与脚本断言同时为真，既不是只改脚本，也不是删断言绕开。
 2. **实施边界**：本目标是否只交付本文档（→ 另立实施目标），还是允许在本文档之后**由同一目标继续推进阶段 0/1**？
    - 默认建议：**本目标只交付文档**（符合 directive），阶段 0/1 另立目标，按 §5.2 的判据派工。
@@ -659,7 +659,7 @@ withHead = '// GENERATED...\n' + src
 ## 10. 附：证据索引（按文件）
 
 **`packages/dsh-prompt-setting/client.js`**
-`:107` load 注册 · `:114` factory 头 · `:115` begin 标记 / `:182` `SELF_BUILD` · `:1009-1635` locale 生成段 · `:1704` fallback atoms · `:2238` pure helpers region · `:3228` `chunkStampMap` · `:3266` `buildVerdict` · `:7396` `renderMinePanel` · `:7964` `CHUNK_STAMPS` · `:7981` `CHUNK_FACILITIES` · `:8154` `loadChunk` · `:8165` `recordLoadedChunk` · `:8259` `chunkModule` · `:8298` `HistoryTabChunk` · `:8384` `chunkTab` · `:9071` `data-build-loaded` · `:9111` `PromptSettingSection` · `:20344` `renderFailureCard` · `:20481` `return {`（`:20496` 是 `inject: ['slots', 'locale'],` 行） · `:20504` `__internals` · `:20507` `shared: CHUNK_FACILITIES` · `:20671` `apply(ctx)` · `:20968` `degradedPlugin`
+`:107` load 注册 · `:114` factory 头 · `:115` begin 标记 / `:182` `SELF_BUILD` · `:1009-1636` locale 生成段 · `:1705` fallback atoms · `:2239` pure helpers region · `:3229` `chunkStampMap` · `:3267` `buildVerdict` · `:7397` `renderMinePanel` · `:7965` `CHUNK_STAMPS` · `:7982` `CHUNK_FACILITIES` · `:8155` `loadChunk` · `:8166` `recordLoadedChunk` · `:8260` `chunkModule` · `:8299` `HistoryTabChunk` · `:8385` `chunkTab` · `:9072` `data-build-loaded` · `:9112` `PromptSettingSection` · `:20352` `renderFailureCard` · `:20489` `return {`（`:20504` 是 `inject: ['slots', 'locale'],` 行） · `:20512` `__internals` · `:20515` `shared: CHUNK_FACILITIES` · `:20679` `apply(ctx)` · `:20976` `degradedPlugin`
 
 **`packages/dsh-prompt-setting/index.js`**
 `:232` `CLIENT_BUNDLE_PATH` · `:794-808` `export function apply`（15 行薄守卫） · `:999-5344` `mount`（约 4346 行） · `:2545-3355` history/export/diff/rollback/import handlers · `:5067-5094` ping 响应 · `:5087` `clientBuild: clientBuildInfo(...)` · `:5328` 文件尾 `export { ACTIONS, LAYERS, sameSections }`
@@ -671,7 +671,7 @@ withHead = '// GENERATED...\n' + src
 `client-chunks.mjs:34-36` 清单块锚点 · `:43` `renderStampRows` · `:54` `readDeclaredStamps` · `:77` `writeDeclaredStamps` · `:93` `sameStamps` · `:129` `main` · `prepare.mjs:9` 「零构建包」承诺 · `:86` `inspectClientChunks` · `:135-167` `inspectLocale`（可照搬的三态模板，`:139-145` 是 N/A 分支、`:150-157` 是 NOT-SHIPPED 分支） · `:180-183` findings 接入
 
 **`packages/dsh-prompt-setting/test/`**
-`build.test.mjs:136-171` 指纹区间断言（`:171` 是 `size > 50000`） · `:174-198` chunk 形态断言 · `:200` 清单对账 · `client.test.mjs:2171` 平铺同级断言 · `:2521-2543` 防复制断言 · `:2699-2703` `scrimStyle` 顺序断言（**段序敏感点**） · `boot.test.mjs:56` 读 `client.js` · `host.test.mjs:184-213` `files` 白名单精确枚举（**阶段 1 同步点**） · `prepare.test.mjs:440-485` 最小 fixture（期望 exit 0） · `:487-540` faithful copy（**阶段 1 同步点**）
+`build.test.mjs:136-171` 指纹区间断言（`:171` 是 `size > 50000`） · `:174-198` chunk 形态断言 · `:200` 清单对账 · `client.test.mjs:2171` 平铺同级断言 · `:2521-2543` 防复制断言 · `:2699-2703` `scrimStyle` 顺序断言（**段序敏感点**） · `boot.test.mjs:57` 读 `client.js` · `host.test.mjs:185-214` `files` 白名单精确枚举（**阶段 1 同步点**） · `prepare.test.mjs:440-493` 最小 fixture（期望 exit 0） · `:495-548` faithful copy（**阶段 1 同步点**）
 
 **`packages/dsh-prompt-setting/package.json`**
 `:16` `"type": "module"` · `:20` `exports["./client"]` · `:25-38` `files` 白名单
@@ -703,7 +703,7 @@ node --test test/client.test.mjs # pass 295 / fail 0
 
 **两张版图 / 段表的机器校验（R2-D1 / R2-D2）**
 
-校验规则：①`行数 == 区间长度`；②区间**首尾相接**（无空隙、无重叠）；③合计 `== client.js 的段真源行数（21039）`；④段表每段 `≤ 1200`。做法是从本文档里按表格行正则解析出 `(起始行, 结束行, 行数)`，逐条比对。
+校验规则：①`行数 == 区间长度`；②区间**首尾相接**（无空隙、无重叠）；③合计 `== client.js 的段真源行数（21047）`；④段表每段 `≤ 1200`。做法是从本文档里按表格行正则解析出 `(起始行, 结束行, 行数)`，逐条比对。
 
 ```
 g-097 收口轮实跑结果（2026-11-11，当轮值；当前口径以上方脚本的实跑输出为准）：

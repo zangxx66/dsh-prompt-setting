@@ -159,11 +159,11 @@
 - **界面文案跟随 DSH 的 8 种语言 / UI copy follows all 8 DSH languages** —— DSH 切到中文，这一页就是中文，
   不需要刷新或重启；插件文案覆盖宿主内置的 8 种界面语言（中文、English、日本語、Español、Français、
   Deutsch、Русский、Português），六种新增语言均为完整译文（键集与中文逐键对齐，只替换值）。旧宿主上
-  自动降级为中文/英文，不会白屏。
+  自动降级为中文/英文，不会白屏。0.3.0 起系统提示词里的「替换 / 撤销 / 退休」通知也跟随同一语言：保留段这三句文案来自插件自己的宿主词典（`locale/host/`），宿主没有语言来源时显式回退英文，绝不抛错、不影响装配。
   > Switch DSH to Chinese and this page turns Chinese, with no refresh or restart. The plugin covers all
   > eight interface languages the Host ships — ja/es/fr/de/ru/pt are full translations, key-for-key with
   > Chinese, where only the values differ. An older Host silently degrades to zh/en instead of failing,
-  > so a peer Host that predates the multi-language catalog never shows a blank panel.
+  > so a peer Host that predates the multi-language catalog never shows a blank panel. Since DSH 0.3.0 the reserved section's replacement / retraction / retirement notices follow the same language: the copy lives in the plugin's own host dictionaries (`locale/host/`), the fallback to English is explicit, and a notice never throws or affects assembly.
 - **一级 tab 是纯文字行（含计数与更新红点）/ The top-level bar is a plain-text row (with a count and an update dot)** ——
   六个一级 tab 无底色、无边框、不等分列宽；选中项下方一条短下划线，压在整条栏底部的淡分隔线上；窄容器下
   **单行横向滚动**而不是折行，也不会撑宽页面。「我的预设」显示库条数 `(N)`，数据未读到时**不显示数字**
@@ -331,13 +331,13 @@ zstd -dc "$F" | jq -r 'select(.type=="system/message") | .data.message.content[]
 
 ## 安装 / Install
 
-**首选从 npm 装**（本包已发布，npm 上的 `latest` 为 `0.2.2`；本仓库为 `0.3.1`，发布后两者一致）。需要 DSH
+**首选从 npm 装**（本包已发布，npm 上的 `latest` 为 `0.2.2`；本仓库为 `0.3.2`，发布后两者一致）。需要 DSH
 `>= 0.2.3-0 < 0.4.0-0`：`0.2.3` 的全部预发布（含本版本适配的 `0.2.3-alpha.2`）、`0.2.3` 正式版、**其后整条
 0.2.x 的每个 patch**，以及**整条 0.3.x 线**（含 g-104 审计与真机实测所用的 `0.3.0-alpha.1`）都在范围内。
 **0.2.1 / 0.2.2 不在**：0.3.0 是迁移到 0.2.3 的 `system/message` 准入模型与 `auth` / `admit` 路由契约的
 单一路径版本，没有旧运行时分支。**0.4.0 及以后不在**——下一个 minor 需要重新声明并验证之后才放行。
 
-> **Install from npm** — the primary route (this package is published; npm `latest` is `0.2.2`, this repository is `0.3.1`). Requires
+> **Install from npm** — the primary route (this package is published; npm `latest` is `0.2.2`, this repository is `0.3.2`). Requires
 > DSH `>= 0.2.3-0 < 0.4.0-0`: every `0.2.3` prerelease (including the `0.2.3-alpha.2` runtime this release was
 > built against), the `0.2.3` release, every later `0.2.x` patch, and the **whole `0.3.x` line** (`0.3.0-alpha.1`,
 > the g-104 audited runtime, included). 0.2.1/0.2.2 are out — 0.3.0 is a single-path migration (no old-runtime
@@ -456,13 +456,13 @@ node packages/dsh-prompt-setting/scripts/verify.mjs
 
 - **改文案只改 `locale/*.json` / Copy lives in `locale/*.json`**：`client.js` 里的 8 个语言块
   （`zh`/`en`/`ja`/`es`/`fr`/`de`/`ru`/`pt`）是**生成物**，由 `scripts/locale-pack.mjs --write`
-  从 8 份 JSON 渲染进 8 个生成段（0.3.0 起每段 1 语言，每段 627 行）；`--check` 是门禁（`prepare` 也会跑，
-  测试见 `test/locale.test.mjs`）。JSON 各 623 键/语言（572 主词典 + 51 个 `error.<code>`），是
+  从 8 份 JSON 渲染进 8 个生成段（0.3.0 起每段 1 语言，每段 628 行）；`--check` 是门禁（`prepare` 也会跑，
+  测试见 `test/locale.test.mjs`）。JSON 各 624 键/语言（573 主词典 + 51 个 `error.<code>`），是
   **唯一人工真源**；语言清单的**唯一真源**是 `locale-pack.mjs` 的 `LOCALES`（段名、段数、boot 段序号
   都从它派生，加一种语言只需加一项 + 一份 JSON）。浏览器运行时**不读**这些 JSON —— bundle 是
   classic script、宿主零转译、插件路由不服务子目录 —— 所以词典必须内联，只是不再手工维护
   （`CONTRACT.md` §22）。
-  > Edit copy in `locale/*.json` only (8 files, 623 keys each; `LOCALES` in `scripts/locale-pack.mjs` is
+  > Edit copy in `locale/*.json` only (8 files, 624 keys each; `LOCALES` in `scripts/locale-pack.mjs` is
   > the single truth source for the language list — segment names, segment count and the boot index are
   > derived from it). The eight blocks inside `client.js` are generated into eight `src/` segments by
   > `scripts/locale-pack.mjs --write`; `--check` (also run by `prepare`) fails on any drift. The JSON is

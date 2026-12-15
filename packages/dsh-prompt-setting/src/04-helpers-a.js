@@ -762,7 +762,7 @@
           : t('barSummaryNotAssembled');
         const basis = typeof last.deliveryBasis === 'string' ? fmt(t('assemblyLastBasis'), { basis: last.deliveryBasis }) : '';
         return {
-          text: fmt(t('barLastSummary'), { summary }),
+          text: fmt(t('barLastSummary'), { summary }), short: summary,
           tone: assembled && delivered ? 'normal' : 'warn',
           title: [
             t('assemblyLastTitle'),

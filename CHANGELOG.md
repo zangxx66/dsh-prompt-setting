@@ -10,6 +10,82 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [0.3.2] - 2026-12-16
+
+**装配状态栏移动端改为「单行摘要 + 点开看详情」（g-109 返工）。 /
+Mobile composer assembly bar: a single-line summary with expandable details (g-109 rework).**
+
+- **按容器宽度触发第三档 `mobile`（<480px）**：仍取状态栏根节点 `ResizeObserver`
+  的 `barWidth`（与 g-086 compact 同源），`480–639` 的 compact 与 `>=640` 的 full
+  保持不变。移动端默认折叠为单行摘要：装配/送达结论 + 展开按钮 + 设置入口，surface
+  高度 54px（≤56px），默认不渲染四个明细区；320–430 无横向溢出。**R3**：根 padding
+  与密度解耦（所有档位同一 dock-inset 值），消除 480px 边界的 content-box 自反馈
+  振荡（543–550px 视口稳定）；最新轮次 (`lastAssembly`) 的折叠摘要只用短
+  `barSummary*` verdict，不带「最近一轮」前缀（德语 320px 仍 ≤56px），完整句只在
+  展开明细/桌面显示。**R4**：失败态 (`loadFailed`) 折叠摘要改用短 `errTitle`（德语
+  `Anfrage fehlgeschlagen`），完整失败句只留在展开明细/桌面；8 语言数据驱动单测与
+  320px 真机扫描确认所有折叠可达摘要 ≤2 行、surface ≤56px。 **/ A third
+  `mobile` tier is keyed off the same measured container width; below 480px it
+  collapses to a single summary row (verdict + toggle + settings) with no detail
+  regions rendered, while compact and full are untouched. R3 makes the root
+  padding density-independent (no content-box feedback oscillation at the 480px
+  edge) and uses the bare `barSummary*` verdict for the collapsed last-round
+  summary (the full locale sentence stays in the expanded/desktop region). R4
+  adds the short `errTitle` failure verdict and guards every collapse-reachable
+  summary across all 8 locales (data-driven test + 320px DOM scan).**
+- **展开/收起**：原生 `button` 同步 `aria-expanded` / `aria-controls`，可键盘操作，
+  `aria-label` 复用现有 8 语言 `expand` / `collapse` 键；展开显示四个 `data-region`
+  数据区（label 可见、值完整换行可读）与刷新入口，收起后明细不再渲染（无隐藏焦点）；
+  每次挂载 / 切换会话默认折叠。 **/ The toggle is a native button with synced
+  `aria-expanded` / `aria-controls` and the shipped localized expand/collapse
+  labels; expanding shows the four labelled regions and refresh, collapsing
+  unmounts them, and every mount or session switch starts collapsed.**
+- **触控与语义**：展开/收起、刷新、设置命中区 44×44 CSS px 且 `aria-label` 保留；
+  `role=status`/`aria-live`、`data-tone`/`data-bar-hue` 与数据读取/轮询/开关关闭
+  零请求、设置入口降级行为全部不变；480–639 compact 与 ≥640 full 零回归，无新增
+  依赖、无 host/REST 改动。 **/ All three buttons get 44×44 hit boxes; semantics
+  and data behaviour are unchanged, and compact/full keep their g-086 DOM/styles.**
+- **测试与文档**：`test/client.test.mjs` 的 g-109 用例更新为 11 例（1 阈值边界；
+  2 ResizeObserver 切换；3 折叠默认态与六宽度摘要；4 展开/收起往返与 aria/四区可读；
+  5 44px 触控与 aria-label；6 挂载/会话切换默认折叠；7 根 padding 密度无关的
+  content-box 反馈固定点；8 德语 lastAssembly 短摘要；9 320px de loadFailed 短摘要；
+  10 8 语言折叠可达摘要 ≤2 行数据驱动；11 full/compact 回归）；`CONTRACT.md` §25 与
+  `NOTES.md` §188 记录简化后的移动端形态与阈值；真实浏览器 320×568、390×844、
+  543–550 边界与桌面 1440×900 / compact 600×900 验证，证据见 NOTES §188。
+
+**保留段通知文案本地化：替换 / 撤销 / 退休通知按宿主语言注入（g-106）。 /
+Localized transition notices for the owned prompt section (g-106).**
+
+- **0.3.0 的替换 / 撤销 / 退休通知跟随宿主语言**：文案真源在 `locale/host/{zh,en}.json`，
+  `index.js` / `core/*.js` 不再内联中英文通知句。语言取自宿主 settings 的
+  `locale.preference`（0.3.0-rc.1 **没有**宿主 `locale` 服务，浏览器的 `navigator.languages`
+  也到不了宿主）；preference 缺失、非法或未知语言（含宿主有界面语言但没有本插件宿主词典的
+  `ja/es/fr/de/ru/pt`）一律**显式回退英文** —— 英文与宿主默认逐字节相同，不会给非中文用户
+  塞中文；任何失败都不抛、不影响装配（fail-open）。
+  **/ The reserved section's replacement / retraction / retirement notices now follow the Host's
+  persisted `locale.preference`; `zh`/`en` ship in `locale/host/`, the other six Host languages
+  fall back to English explicitly, and a notice can never throw or affect assembly.**
+- 两条注入路径都覆盖：`customSection()` 的注册定义（getter 在宿主读取时解析语言，退休通知
+  因此按销毁时的语言）与 `system-prompt/assemble` 瀑布（按覆盖后的最终文本选择：空→撤销、
+  非空→替换）。
+- 测试：新增 8 个宿主词典 / 通知单测 + 4 个真实 `@deepseek-ai/dsh-system-prompt` admission
+  用例；既有全量测试全绿且未削弱。
+
+**committed 视图把「清空=已销毁」作为第三态呈现（g-108）。 /
+The committed view reports a cleared section as `revoked` (g-108).**
+
+- 宿主 admission 用 `text.trim()`；trim 后为空时它仍写一条 `active` + 空文本块并保留段名。插件
+  `core/committed.js` 现在把这种记录折叠为 `state: "revoked"`（与 `retired`「注册销毁」区分），
+  `sections[]` 与 `messages[].sections[]` 都带该状态；`text` 保持 `""`，`committedTextOf` 与交付
+  判定口径不变。**/ A blank admitted text now folds to `state: "revoked"` (distinct from
+  `retired`), with `text` still `""` so the delivery comparison is unchanged.**
+- 空白判定就是宿主的 `String.prototype.trim()`：空串、空格、tab、CR/LF、混合空白与全角空格
+  `\u3000` 均判销毁；含任一可见字符仍 `active`。
+- 面板「已提交」tab 对销毁段显示「已销毁」标注（`inspSectionRevoked`，8 语言词典）且不画空文本块；
+  旧快照（无 `state` 字段）继续按 active 读取。
+- 测试：状态机/契约档（空串 / 空格 / tab / CRLF / 混合 / 全角 / 不误标 / `retired` 不变 / 负向对照），
+  同步 `CONTRACT.md` §2.2a 与 `NOTES.md` §186。
+
 ## [0.3.1] - 2026-12-12
 
 **兼容性修复：放行 DSH 0.3 线（g-104）+ Session 同步读取接口弃用兼容（g-103）。 /

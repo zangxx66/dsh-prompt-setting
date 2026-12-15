@@ -619,6 +619,7 @@
       inspMessageMeta: '#{seq} · turn {turn} · step {step} · {op}',
       inspMessageSections: 'источников: {n}',
       inspSectionRetired: 'отозвано',
+      inspSectionRevoked: 'уничтожено',
       inspNotice: 'уведомление',
       inspNoMessages: 'Пока нет system/message',
       inspOrder: 'order {order}',

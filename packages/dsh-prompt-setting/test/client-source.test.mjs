@@ -76,31 +76,31 @@ const packageJson = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'u
 const SEGMENTS = [
   [1, 215, '00-entry.js'],
   [216, 1008, '01-shared-head.js'],
-  [1009, 1635, '02-locale.js'],
-  [1636, 2237, '03-facilities.js'],
-  [2238, 3188, '04-helpers-a.js'],
-  [3189, 3800, '05-helpers-b.js'],
-  [3801, 4465, '06-tree.js'],
-  [4466, 5112, '07-stage2.js'],
-  [5113, 5854, '08-chrome-a.js'],
-  [5855, 6649, '09-chrome-b.js'],
-  [6650, 7844, '10-toaster-mine.js'],
-  [7845, 8455, '11-chunks.js'],
-  [8456, 9096, '12-update.js'],
-  [9097, 10296, '13-page-a.js'],
-  [10297, 11494, '14-page-b.js'],
-  [11495, 12384, '15-page-c.js'],
-  [12385, 13544, '16-composer-bar.js'],
-  [13545, 14742, '17-composer-bar-live.js'],
-  [14743, 15942, '18-prompt-inspector.js'],
-  [15943, 16569, '19-locale-b.js'],
-  [16570, 17196, '20-locale-c.js'],
-  [17197, 17823, '21-locale-d.js'],
-  [17824, 18450, '22-locale-e.js'],
-  [18451, 19077, '23-locale-f.js'],
-  [19078, 19704, '24-locale-g.js'],
-  [19705, 20331, '25-locale-h.js'],
-  [20332, 21039, '26-boot.js'],
+  [1009, 1636, '02-locale.js'],
+  [1637, 2238, '03-facilities.js'],
+  [2239, 3189, '04-helpers-a.js'],
+  [3190, 3801, '05-helpers-b.js'],
+  [3802, 4466, '06-tree.js'],
+  [4467, 5113, '07-stage2.js'],
+  [5114, 5855, '08-chrome-a.js'],
+  [5856, 6650, '09-chrome-b.js'],
+  [6651, 7845, '10-toaster-mine.js'],
+  [7846, 8456, '11-chunks.js'],
+  [8457, 9097, '12-update.js'],
+  [9098, 10297, '13-page-a.js'],
+  [10298, 11495, '14-page-b.js'],
+  [11496, 12385, '15-page-c.js'],
+  [12386, 13545, '16-composer-bar.js'],
+  [13546, 14743, '17-composer-bar-live.js'],
+  [14744, 15943, '18-prompt-inspector.js'],
+  [15944, 16571, '19-locale-b.js'],
+  [16572, 17199, '20-locale-c.js'],
+  [17200, 17827, '21-locale-d.js'],
+  [17828, 18455, '22-locale-e.js'],
+  [18456, 19083, '23-locale-f.js'],
+  [19084, 19711, '24-locale-g.js'],
+  [19712, 20339, '25-locale-h.js'],
+  [20340, 21047, '26-boot.js'],
 ];
 
 /**
@@ -116,7 +116,9 @@ const clientLines = clientBody.split('\n');
 /** 一个一次性包目录：只放 `client-build.mjs` 读得到的东西。 */
 function throwawayPackage(without = []) {
   const root = mkdtempSync(join(tmpdir(), 'dsh-client-build-'));
-  for (const dir of ['core', 'scripts', CLIENT_SRC_DIR]) {
+  // `locale/` is part of the runtime module graph since g-106: `core/host-locale.js`
+  // imports `locale/host/*.json`, and the client-build gate imports `core/`.
+  for (const dir of ['core', 'scripts', 'locale', CLIENT_SRC_DIR]) {
     cpSync(join(packageDir, dir), join(root, dir), { recursive: true });
   }
   for (const name of readdirSync(packageDir)) {
