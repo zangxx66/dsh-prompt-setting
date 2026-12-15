@@ -10,7 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
-## [Unreleased]
+## [0.3.2] - 2026-12-16
 
 **装配状态栏移动端改为「单行摘要 + 点开看详情」（g-109 返工）。 /
 Mobile composer assembly bar: a single-line summary with expandable details (g-109 rework).**
