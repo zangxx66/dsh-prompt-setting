@@ -414,6 +414,35 @@
     }
 
     /**
+     * Whether two session ids resolve to the **same workspace** in the
+     * workspace seat (g-112 review B1). History and「高级」have their own
+     * workspace-shaped scope, whose option value is one representative session
+     * of the workspace; a directory chosen for session A belongs to that
+     * workspace scope, not to another workspace's.
+     * @param items - the workspace seat's items.
+     * @param leftSessionId - first session id.
+     * @param rightSessionId - second session id.
+     * @returns true when both name members of one workspace (or are equal).
+     */
+    function sameWorkspaceScope(items, leftSessionId, rightSessionId) {
+      if (leftSessionId === rightSessionId) return true;
+      if (typeof leftSessionId !== 'string' || leftSessionId.length === 0) return false;
+      if (typeof rightSessionId !== 'string' || rightSessionId.length === 0) return false;
+      const list = Array.isArray(items) ? items : [];
+      const left = list.findIndex(
+        (workspace) =>
+          workspace !== null && workspace !== undefined
+          && Array.isArray(workspace.sessionIds) && workspace.sessionIds.includes(leftSessionId),
+      );
+      if (left < 0) return false;
+      return list.findIndex(
+        (workspace) =>
+          workspace !== null && workspace !== undefined
+          && Array.isArray(workspace.sessionIds) && workspace.sessionIds.includes(rightSessionId),
+      ) === left;
+    }
+
+    /**
      * g-056: the key of the「我的 Prompt」draft — the identity of the **file** a
      * save would write, per layer.
      *

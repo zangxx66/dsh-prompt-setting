@@ -8989,10 +8989,15 @@ directory of the environment the Session actually follows.
 ### 27.1 Source of the directory list
 
 The environment id comes from the Session log's **last** `environment/change`
-record — the Host-only `environment` projection when it is readable (its state
-is `{id}` or `null`), otherwise the last committed `environment/change` event.
-A record whose id is not a non-empty string is a named refusal, never a fallback
-to another environment. With no record, the owning workspace's
+record. On the live path the Host-only `environment` projection is the normal
+reader: `getState('environment')` returning `{value: {id}}` records it, while
+`null` is a registered projection's authoritative "no record" and takes the
+default path below. `undefined` means the key is not registered, so the reader
+falls back to the last committed `environment/change` event — the same
+fallback used when an old host's readonlyView has no state reader. A
+projection read error is `unavailable`, never a silent default. A record
+whose id is not a non-empty string is a named refusal, never a fallback to
+another environment. With no record, the owning workspace's
 `defaultEnvironmentId` environment is used (the same default-follow rule
 `dsh-session-environment` applies).
 
@@ -9120,12 +9125,21 @@ existing user/workspace layer tabs and the main-directory option keep their
 previous behaviour. Drafts are keyed by the selected directory root, and
 switching the session scope resets the selection to the main directory. New UI
 copy uses three locale keys in all eight dictionaries (`workspaceDirHeading`,
-`workspaceDirAria`, `workspaceDirPrimary`). The selected `dir` is also forwarded to the history,
-diff, rollback and「高级」tab's snapshot / overrides / `reset=true` /
-`legacy=true` requests for the workspace layer (`mineDir` null keeps the old
-requests byte-identical), and the history/diff/advanced read caches key on the
-selected directory, so what is listed and what is rolled back or reset is the
-same directory layer.
+`workspaceDirAria`, `workspaceDirPrimary`). The selected `dir` is forwarded
+to the history, diff, rollback and「高级」tab's snapshot / overrides /
+`reset=true` / `legacy=true` requests **only when that tab's own workspace
+scope** (`historyScopeArg` / `advancedScopeArg`, independent of the page's
+「查看范围」session by g-073) names a session of the same workspace as the
+page scope that selected the directory (`sameWorkspaceScope`). In that case
+the scope's layer list contains it; for another workspace, or a global/user
+layer, the request omits `dir` and falls back to that scope's main directory.
+`mineDir === null` keeps the old requests byte-identical. The history / diff /
+advanced read caches key on the effective directory argument
+(`historyDirArg` / `advancedDirArg`), so what is listed and what is rolled
+back or reset is the same directory layer. Selecting a different workspace
+directory calls `resetHistoryView()`, clearing `historyOffset`, `diffSel`,
+`diff`, `previewId` and `historyModal`: a seq or preview chosen against one
+file never survives into another.
 
 ### 27.6 Tests
 
@@ -9145,11 +9159,22 @@ the docs' line tables are re-synchronised to the new 27-segment layout (the
 
 The verdict-round rework closed the non-blocking notes from the review:
 
-- **Client `dir` propagation**: history, diff and rollback now pass the page's
-  `mineDir` to `historyScopeQuery`; the「高级」tab passes it to its snapshot /
-  overrides reads and to `reset=true` / `legacy=true`. `mineDir === null` leaves
-  every request byte-identical to before. The read cache keys (`historyReadRef`,
-  `advancedReadRef`) and effect dependencies include the selected directory.
+- **Client `dir` propagation, conditional on the target workspace scope**:
+  history, diff and rollback pass the page's `mineDir` to `historyScopeQuery`;
+  「高级」passes it to its snapshot / overrides reads and to `reset=true` /
+  `legacy=true`. The `dir` is sent only when the target tab's **own** workspace
+  scope (`historyScopeArg` / `advancedScopeArg`, g-073) names a session of the
+  same workspace as the page scope that selected the directory
+  (`sameWorkspaceScope`); otherwise the request omits `dir` and uses that
+  scope's main directory. `mineDir === null` leaves every request
+  byte-identical to before. The read cache keys (`historyReadRef`,
+  `advancedReadRef`) and effect dependencies use the effective directory
+  argument, so the list, diff, rollback and reset always name one layer.
+- **A directory switch resets the history selection**: selecting another
+  workspace directory calls `resetHistoryView()`, clearing `historyOffset`,
+  `diffSel`, `diff`, `previewId` and `historyModal` just as a layer / scope
+  change does. A seq, offset or preview chosen against one file cannot leak
+  into another.
 - **Notice root matching**: `observeUserAssembly` passes the session's whole
   `workspaceRoots` collection (from `sessionWorkspaceLayers(..., {cacheOnly:
   true})`) and `assembly-watch`'s `writeFor` matches a root-scoped write against
@@ -9170,8 +9195,10 @@ The verdict-round rework closed the non-blocking notes from the review:
 - **Deprecated event reads**: the normal live path reads only
   `readonlyView().getState('environment')`. `snapshotEvents()` / `eventAt()`
   remain only as the fallback for an old host / test double whose readonlyView
-  has no state reader; a registered projection returning `null` is now
-  authoritative and does not re-read the deprecated event stream.
+  has no state reader. A registered projection returning `null` is
+  authoritative and does not re-read the deprecated event stream; returning
+  `undefined` means the projection key is not registered, so the reader still
+  falls back to the last committed `environment/change` event.
 - **Turn start**: `agent/inbox/claimed` still calls `refreshLayers()` before the
   step's `systemPrompt.assemble()`, and the assembly listener itself still does
   no IO (CONTRACT §5.5). A `resources` change is picked up at that next
@@ -9186,13 +9213,24 @@ that leaves the persisted projection one `environment/change` behind may thus
 show the previous record until the cache catches up or misses. The cache miss
 path (`readSession`) reads the actual last event.
 
-The v3 rework tests in `test/route.test.mjs` are: `g-112 rework: a write to an
-additional directory matches the next assembly observation`, `g-112 rework: a
-turn-start refresh indexes session headers linearly, not per session`, `g-112
-rework: a request hydrates only its own cold session; export hydrates every
-member`, `g-112 rework: session/disposed and member removal drop cached cold
-environment records`, and `g-112 rework: the live environment projection uses
-readonlyView.getState, not the old event readers`. `test/client.test.mjs` adds
-`client: g-112 an additional directory also scopes history, diff, rollback and
-advanced reset/legacy`; `test/workspace-directories.test.mjs` adds the shape
+Two pre-existing residuals also remain: the `state.workspaces` layer cache is
+not pruned when a workspace directory leaves the registry (only
+`state.sessionEnvironments` member records are pruned); and when
+`registry.list()` throws, `refreshWorkspaces` returns before re-indexing or
+pruning, so the previous header / environment indexes stay in place until a
+later successful refresh.
+
+The verdict-rework tests in `test/route.test.mjs` are: `g-112 rework: a write in
+session A to an additional directory matches session B next assembly`,
+`g-112 rework: a turn-start refresh indexes session headers linearly, not per
+session`, `g-112 rework: a request hydrates only its own cold session; export
+hydrates every member`, `g-112 rework: session/disposed and member removal drop
+cached cold environment records`, `g-112 rework: the live environment
+projection uses readonlyView.getState, not the old event readers`, and `g-112
+rework: an unregistered environment projection key falls back to the last
+committed event`. `test/client.test.mjs` adds `client: g-112 an additional
+directory also scopes history, diff, rollback and advanced reset/legacy`,
+`client: g-112 a directory is only sent to history/advanced scopes of its own
+workspace`, and `client: g-112 switching the workspace directory clears history
+and diff selection state`; `test/workspace-directories.test.mjs` adds the shape
 dedupe case.

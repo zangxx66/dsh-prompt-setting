@@ -1456,15 +1456,20 @@ function mount(ctx, config, cleanups) {
           reason: `the session environment projection is unreadable: ${error?.message ?? String(error)}`,
         };
       }
-      if (entry === undefined || entry === null) return { kind: 'none', id: null, reason: null };
-      if (entry.meta?.error === true) {
-        return {
-          kind: 'unavailable',
-          id: null,
-          reason: `the session environment projection failed: ${entry.error?.message ?? String(entry.error ?? 'unknown error')}`,
-        };
+      // `null` is the registered projection saying "no record" (authoritative).
+      // `undefined` means the key is not registered at all: the contract's
+      // "otherwise the last committed event" fallback still applies (review N2).
+      if (entry === null) return { kind: 'none', id: null, reason: null };
+      if (entry !== undefined) {
+        if (entry.meta?.error === true) {
+          return {
+            kind: 'unavailable',
+            id: null,
+            reason: `the session environment projection failed: ${entry.error?.message ?? String(entry.error ?? 'unknown error')}`,
+          };
+        }
+        return environmentRecordFromValue(entry.value);
       }
-      return environmentRecordFromValue(entry.value);
     }
     const scanned = lastEnvironmentChangeEvent(session);
     if (scanned.event !== null) return environmentRecordFromEvent(scanned.event);

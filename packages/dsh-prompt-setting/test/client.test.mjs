@@ -21313,3 +21313,152 @@ test('client: g-112 an additional directory also scopes history, diff, rollback 
     'reset layer carries the selected dir',
   );
 });
+
+test('client: g-112 a directory is only sent to history/advanced scopes of its own workspace', async () => {
+  const r0 = '/w/g112-detach-r0';
+  const r1 = '/w/g112-detach-r1';
+  const layers = [
+    { id: r0, root: r0, path: `${r0}/.dsh-prompt-setting/overrides.json`, enabled: true, reason: null, overrides: [], primary: true },
+    { id: r1, root: r1, path: `${r1}/.dsh-prompt-setting/overrides.json`, enabled: true, reason: null, overrides: [], primary: false },
+  ];
+  const snapshot = snapshotFixture();
+  snapshot.layers = {
+    ...snapshot.layers,
+    workspace: { enabled: true, path: layers[0].path, reason: null },
+    workspaceLayers: layers,
+  };
+  const overrides = overridesFixture({
+    workspace: {
+      layer: 'workspace',
+      enabled: true,
+      path: layers[0].path,
+      reason: null,
+      overrides: [{ name: 'project:alpha', action: 'replace', text: 'WS ALPHA' }],
+    },
+    workspaceLayers: layers,
+  });
+  const page = makeOpenPage({
+    useSessions: sessionsHook(WORKSPACE_SESSIONS),
+    useWorkspaces: workspacesHook(workspacesFixture()),
+    responses: defaultResponses({
+      [PATHS.snapshot]: { payload: snapshot },
+      [PATHS.overrides]: { payload: overrides },
+    }),
+  });
+  let tree = await page.flush();
+  const options = collect(
+    tree,
+    (node) => node.props && node.props['data-action'] === 'select-workspace-directory',
+  );
+  clickNode(options[1]);
+  tree = await page.flush();
+  const dirParam = `dir=${encodeURIComponent(r1)}`;
+
+  // History: a1 is the workspace representative of a3's workspace (dir valid),
+  // b1 is another workspace (dir must not be forwarded), then back to a1.
+  tree = await openHistory(page);
+  clickTab(tree, 'history-layer', 'workspace');
+  tree = await page.flush();
+  assert.ok(urlsFor(page, PATHS.history).at(-1).includes(dirParam), 'the same workspace scope carries dir');
+  clickButton(tree, { 'data-action': 'history-scope-toggle' });
+  tree = await page.flush();
+  clickButton(tree, { 'data-role': 'history-scope-option', 'data-history-scope-option': 'b1' });
+  tree = await page.flush();
+  const b1History = urlsFor(page, PATHS.history).at(-1);
+  assert.ok(b1History.includes('workspace=b1'));
+  assert.equal(b1History.includes(dirParam), false, 'another workspace scope does not carry the old dir');
+  clickButton(tree, { 'data-action': 'history-scope-toggle' });
+  tree = await page.flush();
+  clickButton(tree, { 'data-role': 'history-scope-option', 'data-history-scope-option': 'a1' });
+  tree = await page.flush();
+  assert.ok(urlsFor(page, PATHS.history).at(-1).includes(dirParam), 'switching back restores dir');
+
+  // Advanced: its own scope selector obeys the same workspace rule, including
+  // both layer-wide DELETE actions.
+  tree = await openAdvanced(page);
+  let mark = page.router.calls.length;
+  clickButton(tree, { 'data-action': 'advanced-scope-toggle' });
+  tree = await page.flush();
+  clickButton(tree, { 'data-advanced-scope-option': 'b1' });
+  tree = await page.flush();
+  const b1Reads = page.router.calls.slice(mark).filter((call) => call.url.includes('session=b1'));
+  assert.ok(b1Reads.some((call) => call.url.includes(PATHS.snapshot)));
+  assert.equal(b1Reads.some((call) => call.url.includes(dirParam)), false, 'b1 advanced reads drop the foreign dir');
+
+  clickTab(tree, 'advanced-layer', 'workspace');
+  tree = await page.flush();
+  clickButton(tree, { 'data-action': 'reset-layer' });
+  tree = await page.flush();
+  clickButton(oneBy(tree, 'data-region', 'confirm-overlay'), { 'data-action': 'confirm-yes' });
+  tree = await page.flush();
+  let deletes = page.router.calls.filter((call) => call.init && call.init.method === 'DELETE' && call.url.includes('reset=true'));
+  assert.ok(deletes.length > 0);
+  assert.equal(deletes.at(-1).url.includes(dirParam), false, 'b1 reset does not carry the foreign dir');
+  assert.ok(deletes.at(-1).url.includes('session=b1'));
+
+  clickButton(tree, { 'data-action': 'legacy-clear' });
+  tree = await page.flush();
+  clickButton(oneBy(tree, 'data-region', 'confirm-overlay'), { 'data-action': 'confirm-yes' });
+  tree = await page.flush();
+  deletes = page.router.calls.filter((call) => call.init && call.init.method === 'DELETE' && call.url.includes('legacy=true'));
+  assert.equal(deletes.at(-1).url.includes(dirParam), false, 'b1 legacy clear does not carry the foreign dir');
+
+  mark = page.router.calls.length;
+  clickButton(tree, { 'data-action': 'advanced-scope-toggle' });
+  tree = await page.flush();
+  clickButton(tree, { 'data-advanced-scope-option': 'a1' });
+  tree = await page.flush();
+  const back = page.router.calls.slice(mark).filter((call) => call.url.includes('session=a1'));
+  assert.ok(back.some((call) => call.url.includes(PATHS.snapshot) && call.url.includes(dirParam)), 'back on a1 the dir is sent again');
+});
+
+test('client: g-112 switching the workspace directory clears history and diff selection state', async () => {
+  const r0 = '/w/g112-reset-r0';
+  const r1 = '/w/g112-reset-r1';
+  const layers = [
+    { id: r0, root: r0, path: `${r0}/.dsh-prompt-setting/overrides.json`, enabled: true, reason: null, overrides: [], primary: true },
+    { id: r1, root: r1, path: `${r1}/.dsh-prompt-setting/overrides.json`, enabled: true, reason: null, overrides: [], primary: false },
+  ];
+  const snapshot = snapshotFixture();
+  snapshot.layers = {
+    ...snapshot.layers,
+    workspace: { enabled: true, path: layers[0].path, reason: null },
+    workspaceLayers: layers,
+  };
+  const overrides = overridesFixture({
+    workspace: { layer: 'workspace', enabled: true, path: layers[0].path, reason: null, overrides: [] },
+    workspaceLayers: layers,
+  });
+  const page = makeOpenPage({
+    useSessions: sessionsHook(WORKSPACE_SESSIONS),
+    useWorkspaces: workspacesHook(workspacesFixture()),
+    responses: defaultResponses({
+      [PATHS.snapshot]: { payload: snapshot },
+      [PATHS.overrides]: { payload: overrides },
+    }),
+  });
+  let tree = await page.flush();
+  let options = collect(tree, (node) => node.props && node.props['data-action'] === 'select-workspace-directory');
+  clickNode(options[1]);
+  tree = await page.flush();
+
+  tree = await openHistory(page);
+  clickTab(tree, 'history-layer', 'workspace');
+  tree = await page.flush();
+  clickNode(historyRowOf(tree, '2'));
+  tree = await page.flush();
+  clickNode(historyRowOf(tree, '1'));
+  tree = await page.flush();
+  assert.ok(oneBy(tree, 'data-region', 'history-diff-modal'), 'a diff selection is open');
+  assert.deepEqual(selectedHistoryRows(tree).length, 2);
+
+  tree = await openTab(page, 'mine', tree);
+  options = collect(tree, (node) => node.props && node.props['data-action'] === 'select-workspace-directory');
+  clickNode(options[0]);
+  tree = await page.flush();
+
+  tree = await openTab(page, 'history', tree);
+  assert.equal(noHistoryModal(tree), true, 'the old-file modal is gone');
+  assert.deepEqual(selectedHistoryRows(tree), [], 'the old-file selection is cleared');
+  assert.equal(oneBy(tree, 'data-region', 'history-pager').props['data-history-offset'], '0', 'the old offset is reset');
+});

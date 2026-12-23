@@ -5085,7 +5085,7 @@ test('g-112 BLOCK-2: an environment change or resource change reaches the next a
 
 // ───── g-112 verdict rework: notice root, performance guards, cache lifetime ─────
 
-test('g-112 rework: a write to an additional directory matches the next assembly observation', async () => {
+test('g-112 rework: a write in session A to an additional directory matches session B next assembly', async () => {
   const r0 = g112Directory(join(home, 'g112-notice-r0'), []);
   const r1 = g112Directory(join(home, 'g112-notice-r1'), []);
   const environments = g112EnvironmentStore({
@@ -5095,26 +5095,29 @@ test('g-112 rework: a write to an additional directory matches the next assembly
     id: 'g112-notice-ws',
     title: 'g112-notice-ws',
     defaultEnvironmentId: 'g112-notice-env',
-    sessionIds: ['g112-notice-s'],
+    sessionIds: ['g112-notice-a', 'g112-notice-b'],
   };
   const harness = mount({ workspaces: [row], environments });
-  await establishConversation(harness, 'g112-notice-s');
+  await establishConversation(harness, 'g112-notice-a');
+  await establishConversation(harness, 'g112-notice-b');
   const put = await call(harness.route, {
     method: 'PUT',
     url: OVERRIDES_PATH,
     body: JSON.stringify({
       layer: 'workspace',
-      session: 'g112-notice-s',
+      session: 'g112-notice-a',
       dir: r1,
       section: { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'ADDITIONAL DIR PROMPT' },
     }),
   });
   assert.equal(put.statusCode, 200);
+  // Session B never wrote anything: its only match is the directory root the
+  // write carries in the shared workspace-root tier (the regression this pins).
   await harness.ctx.systemPrompt.assemble({
-    agent: { id: 'g112-notice-s' },
+    agent: { id: 'g112-notice-b' },
     scope: { marker: 'g112-notice' },
   });
-  const status = await readStatus(harness.route, 'g112-notice-s');
+  const status = await readStatus(harness.route, 'g112-notice-b');
   assert.equal(status.record.notice?.kind, 'prompt-change');
   assert.equal(status.record.notice?.expected.layer, 'workspace');
 });
@@ -5275,4 +5278,52 @@ test('g-112 rework: the live environment projection uses readonlyView.getState, 
   );
   assert.equal(snapshotCalls, 0, 'deprecated snapshotEvents() is not read on the projection path');
   assert.equal(eventAtCalls, 0, 'deprecated eventAt() is not read on the projection path');
+});
+
+test('g-112 rework: an unregistered environment projection key falls back to the last committed event', async () => {
+  const d0 = g112Directory(join(home, 'g112-unreg-d0'), [
+    { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'UNREG DEFAULT' },
+  ]);
+  const alt = g112Directory(join(home, 'g112-unreg-alt'), [
+    { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'UNREG EVENT ALT' },
+  ]);
+  const environments = g112EnvironmentStore({
+    'g112-unreg-default': [g112Resource(d0)],
+    'g112-unreg-alt': [g112Resource(alt)],
+  });
+  let eventScans = 0;
+  const session = {
+    surface: { systemNodes: [] },
+    readonlyView() {
+      return {
+        getState() {
+          // The `environment` projection key is not registered in this profile.
+          return undefined;
+        },
+        snapshotEvents() {
+          eventScans += 1;
+          return [{ type: 'environment/change', data: { id: 'g112-unreg-alt' } }];
+        },
+      };
+    },
+  };
+  const row = {
+    id: 'g112-unreg-ws',
+    title: 'g112-unreg-ws',
+    defaultEnvironmentId: 'g112-unreg-default',
+    sessionIds: ['g112-unreg-s'],
+  };
+  const { route } = mount({
+    workspaces: [row],
+    environments,
+    sessions: { get: (id) => (id === 'g112-unreg-s' ? session : undefined) },
+  });
+  const snapshot = json(await call(route, { url: `${SNAPSHOT_PATH}?session=g112-unreg-s` }));
+  assert.equal(
+    snapshot.effective.sections.find((section) => section.name === CUSTOM_SECTION_NAME).text,
+    'UNREG EVENT ALT',
+    'undefined means the key is not registered; the last committed event is still read',
+  );
+  assert.ok(eventScans > 0, 'the committed-event fallback ran');
+  assert.deepEqual(snapshot.layers.workspaceLayers.map((layer) => layer.root), [alt]);
 });

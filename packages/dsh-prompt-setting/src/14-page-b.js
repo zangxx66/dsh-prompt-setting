@@ -1,4 +1,24 @@
 // 本文件是 client.js 的片段，不是独立模块，不得单独 parse/lint/执行。
+          : mineStatus.kind === 'saved'
+            ? 'saved'
+            : mineStatus.kind === 'error'
+              ? 'error'
+              : !mineConfigured && mineText.length === 0 && mineMode === RESERVED_SECTION_DEFAULT_MODE
+                ? 'unconfigured'
+                : mineStored !== mineText
+                    || (mineStoredMode ?? RESERVED_SECTION_DEFAULT_MODE) !== mineMode
+                  ? 'dirty'
+                  : 'idle';
+      // ---- Revision 9: the variable-substitution switch, as the host reports
+      // it. `effective` is what this session's assembly will do; the per-layer
+      // value is what the layer itself states, and `null` there means "states
+      // nothing", which is *not* the same as `false` (the workspace layer then
+      // inherits the user layer, §16.1).
+      const mineInterpolateInfo =
+        snapshot && snapshot.layers && snapshot.layers.interpolate ? snapshot.layers.interpolate : null;
+      const mineInterpolateOn = mineInterpolateInfo !== null && mineInterpolateInfo.effective === true;
+      const mineInterpolateStated = mineInterpolateInfo === null ? null : mineInterpolateInfo[mineLayer];
+      const mineInterpolateLocked = mineLayer === 'workspace' && sessionArg === null;
       // Revision 12 (audit F4): the SAME fact as a name, which is what the three
       // state controls select between: `inherit` is the absent key, `on`/`off`
       // are the stated booleans. Deriving it here rather than in the tree keeps
@@ -35,7 +55,7 @@
           return;
         }
         setDiff({ phase: 'loading', data: null, error: null });
-        const query = `${historyScopeQuery(historyLayer, historyScopeArg, mineDir)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
+        const query = `${historyScopeQuery(historyLayer, historyScopeArg, historyDirArg)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
         const result = await requestJson(`${DIFF_PATH}?${query}`);
         setDiff(
           result.ok
@@ -109,7 +129,7 @@
 
       const rollbackTo = async (pending) => {
         setBusy(true);
-        const query = historyScopeQuery(historyLayer, historyScopeArg, mineDir);
+        const query = historyScopeQuery(historyLayer, historyScopeArg, historyDirArg);
         const result = await requestJson(`${ROLLBACK_PATH}?${query}`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -141,7 +161,7 @@
        */
       const resetLayer = async (layer) => {
         setBusy(true);
-        const result = await requestJson(`${OVERRIDES_PATH}?${layerQuery(layer, advancedScopeArg, mineDir)}&reset=true`, { method: 'DELETE' });
+        const result = await requestJson(`${OVERRIDES_PATH}?${layerQuery(layer, advancedScopeArg, advancedDirArg)}&reset=true`, { method: 'DELETE' });
         setBusy(false);
         if (!result.ok) {
           setNotice({ tone: 'error', text: errorText(t, result.error) });
@@ -586,7 +606,7 @@
        */
       const clearLegacy = async (layer) => {
         setBusy(true);
-        const result = await requestJson(`${OVERRIDES_PATH}?${layerQuery(layer, advancedScopeArg, mineDir)}&legacy=true`, { method: 'DELETE' });
+        const result = await requestJson(`${OVERRIDES_PATH}?${layerQuery(layer, advancedScopeArg, advancedDirArg)}&legacy=true`, { method: 'DELETE' });
         setBusy(false);
         if (!result.ok) {
           setNotice({ tone: 'error', text: errorText(t, result.error) });
@@ -1170,23 +1190,3 @@
           // A refused save leaves the dialog **open** with the reason on its own
           // line: closing it would throw the draft away and hide why.
           setPresetStatus({ kind: 'error', error: result.error });
-          return;
-        }
-        const preset = result.payload && result.payload.preset ? result.payload.preset : null;
-        // Keep the written entry as the editor's draft (so a re-open starts from
-        // what the library now holds), and close the dialog: the save is done,
-        // and the refreshed list is what the reader came back for.
-        if (preset !== null) {
-          setPresetDraft({
-            id: preset.id,
-            name: typeof preset.name === 'string' ? preset.name : '',
-            action: preset.action === 'append' ? 'append' : 'replace',
-            text: typeof preset.text === 'string' ? preset.text : '',
-            tagIds: Array.isArray(preset.tagIds) ? preset.tagIds.slice() : [],
-          });
-        }
-        setPresetStatus({ kind: 'saved', error: null });
-        setPresetDialog(null);
-        setNotice({ tone: 'success', text: t('presetSavedNotice') });
-        setReload((value) => value + 1);
-      };
