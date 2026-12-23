@@ -1,4 +1,25 @@
 // 本文件是 client.js 的片段，不是独立模块，不得单独 parse/lint/执行。
+      // Revision 12 (audit F4): the SAME fact as a name, which is what the three
+      // state controls select between: `inherit` is the absent key, `on`/`off`
+      // are the stated booleans. Deriving it here rather than in the tree keeps
+      // one source of truth for "what does this layer say".
+      const mineInterpolateState =
+        mineInterpolateStated === true ? 'on' : mineInterpolateStated === false ? 'off' : 'inherit';
+      // Revision 12 (audit F2/F5): what the host said about the layer the user is
+      // editing. A degraded layer contributes nothing to any assembly, so the
+      // panel has to say so where the text box is — the advanced tab's status
+      // block is one scroll too far for "your prompt is not in the prompt".
+      const mineLayerInfo =
+        snapshot && snapshot.layers
+          ? mineLayer === 'workspace'
+            ? snapshot.layers.workspace
+            : snapshot.layers.user
+          : null;
+      const mineLayerDisabled =
+        mineLayerInfo !== null && mineLayerInfo !== undefined && mineLayerInfo.enabled === false
+        && (mineLayer === 'user' || sessionArg !== null)
+          ? String(mineLayerInfo.reason ? mineLayerInfo.reason : '')
+          : null;
       /**
        * Ask the host for a comparison and store the result. `from`/`to` are a
        * history id or {@link DIFF_CURRENT}; a half-made selection clears the
@@ -307,6 +328,7 @@
         // lives on the three-state control below.
         const body = { enabled: next, layer };
         if (sessionArg !== null) body.session = sessionArg;
+        if (layer === 'workspace' && mineDir !== null) body.dir = mineDir;
         const result = await requestJson(INTERPOLATE_PATH, {
           method: 'PUT',
           headers: { 'content-type': 'application/json' },
@@ -351,6 +373,7 @@
         setBusy(true);
         const body = { state, layer };
         if (sessionArg !== null) body.session = sessionArg;
+        if (layer === 'workspace' && mineDir !== null) body.dir = mineDir;
         const result = await requestJson(INTERPOLATE_PATH, {
           method: 'PUT',
           headers: { 'content-type': 'application/json' },
@@ -455,6 +478,7 @@
           section: { name: RESERVED_SECTION_NAME, action: mineMode, text: mineText },
         };
         if (sessionArg !== null) body.session = sessionArg;
+        if (layer === 'workspace' && mineDir !== null) body.dir = mineDir;
         const result = await requestJson(OVERRIDES_PATH, {
           method: 'PUT',
           headers: { 'content-type': 'application/json' },
@@ -536,7 +560,7 @@
         const layer = mineLayer;
         setMineStatus({ kind: 'saving', error: null });
         setBusy(true);
-        const query = `${layerQuery(layer, sessionArg)}&name=${encodeURIComponent(RESERVED_SECTION_NAME)}`;
+        const query = `${layerQuery(layer, sessionArg, mineDir)}&name=${encodeURIComponent(RESERVED_SECTION_NAME)}`;
         const result = await requestJson(`${OVERRIDES_PATH}?${query}`, { method: 'DELETE' });
         setBusy(false);
         if (!result.ok) {
@@ -1164,36 +1188,6 @@
         setPresetStatus({ kind: 'saved', error: null });
         setPresetDialog(null);
         setNotice({ tone: 'success', text: t('presetSavedNotice') });
-        setReload((value) => value + 1);
-      };
-
-      const deletePreset = async (id) => {
-        setPresetStatus({ kind: 'saving', error: null });
-        setBusy(true);
-        const result = await requestJson(`${PRESETS_PATH}?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
-        setBusy(false);
-        if (!result.ok) {
-          setPresetStatus({ kind: 'error', error: result.error });
-          setNotice({ tone: 'error', text: errorText(t, result.error) });
-          return;
-        }
-        // The editor must not keep pointing at an entry that is gone: it would
-        // send its id on the next save and be answered `404 preset-not-found`.
-        // An open dialog on that entry closes with it (review R3): its subject
-        // no longer exists. (Checked before the draft is cleared, so the editor
-        // dialog is recognised by the id it was opened on.)
-        if (presetDialog !== null && (presetDialog.kind === 'apply' ? presetDialog.presetId === id : presetDraft.id === id)) {
-          setPresetDialog(null);
-        }
-        if (presetDraft.id === id) setPresetDraft({ id: null, name: '', action: 'replace', text: '', tagIds: [] });
-        setPresetStatus({ kind: 'saved', error: null });
-        const restored = result.payload && typeof result.payload.restoredWorkspaces === 'number'
-          ? result.payload.restoredWorkspaces
-          : 0;
-        setNotice({
-          tone: 'success',
-          text: fmt(t(restored > 0 ? 'presetDeletedRestoredNotice' : 'presetDeletedNotice'), { count: restored }),
-        });
         setReload((value) => value + 1);
       };
 

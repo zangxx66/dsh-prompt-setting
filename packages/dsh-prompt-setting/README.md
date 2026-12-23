@@ -520,3 +520,20 @@ node scripts/check-compat.mjs
 
 MIT —— 见 [LICENSE](https://github.com/zangxx66/dsh-prompt-setting/blob/main/LICENSE)
 （`LICENSE` 随本包一起发布 / shipped with the package）。
+
+
+## DSH 0.4 工作区多目录 / Multi-directory workspaces (g-112)
+
+DSH 0.4.0-alpha.1 的 environment 可以有多个有序本地目录。插件按会话日志最后一条
+`environment/change` 指向的 environment 的 `resources` 顺序分层：**用户层 → 目录层**，
+靠后目录覆盖靠前同名普通段；「我的 Prompt」沿用覆盖 / 叠加语义逐层派生。每个目录层都能在
+「查看范围」中单独选中并读写自己的 `.dsh-prompt-setting/overrides.json`（请求参数
+`dir` 是响应 `workspaceLayers[].id`）。缺字段、目录不存在 / 非目录 / 控制字符 / 重复目录
+按 §27 fail-safe，不猜、不跨目录；旧 `workspace.path` 与 0.4 单目录结果不变。
+`GET /prompt-setting/overrides`（顶层）与 `GET /prompt-setting/snapshot`
+（`layers.workspaceLayers`）逐个列出目录层，导出 / 导入与 `presets.applied` 校验同步
+覆盖附加目录 root。
+
+The optional `dir` parameter (body or query) selects one layer from the response's
+`workspaceLayers` — every directory can be read/written in its own overrides file.
+Legacy `workspace.path` and single-directory environments are unchanged. See CONTRACT.md §27.

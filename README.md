@@ -244,6 +244,13 @@ and install, bilingual — is in [`packages/dsh-prompt-setting/README.md`](./pac
   workspace text replace the user text; **Stack** makes the workspace text follow the user text, one
   blank line apart, so both reach the prompt. Handy for "one global set, plus a few extra lines in this
   project".
+- **DSH 0.4 multi-directory workspaces**: a session environment may list several local directories;
+  the "View scope" picker lists every directory layer (`data-workspace-directory`) and each can be
+  selected and edited in its own `.dsh-prompt-setting/overrides.json`. Assembly layers them
+  "user → environment resources order": a later directory overrides an earlier one for the same
+  ordinary section, and "My Prompt" derives layer by layer with the existing cover/stack semantics.
+  Legacy `workspace.path` and single-directory environments keep their previous behaviour; workspaces
+  sharing one directory still share one layer file.
 - **Installed but empty = not installed**: with no text, the section contributes nothing to the final
   prompt and the rendering is byte-for-byte identical.
 - **Where the data lives**: only the plugin's own data directory (one user-level and one workspace-level

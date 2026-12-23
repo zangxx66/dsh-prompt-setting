@@ -215,6 +215,89 @@
     }
 
     /**
+     * g-112: the directory layers of the selected session's environment, as
+     * options inside the「查看范围」picker.
+     *
+     * The list comes from the same `GET /overrides` answer that carries
+     * `workspaceLayers`, so every option is the identifier the Host itself
+     * handed out (`id`). The full root path is the label: two directories of
+     * one workspace must stay distinguishable even when their basenames match.
+     * An unusable layer stays listed (with its reason) but cannot be selected.
+     * @param t - the bound translator.
+     * @param m - the page model.
+     * @param a - the page actions.
+     * @returns the block element, or null when there is nothing to choose.
+     */
+    function scopeDirectoryLayerBlock(t, m, a) {
+      const layers = Array.isArray(m.workspaceDirLayers) ? m.workspaceDirLayers : [];
+      if (layers.length === 0 || m.sessionArg === null) return null;
+      const selected = typeof m.mineDir === 'string' && m.mineDir.length > 0 ? m.mineDir : null;
+      return h(
+        'div',
+        {
+          key: 'workspace-dirs',
+          'data-region': 'workspace-directories',
+          'data-workspace-directories': String(layers.length),
+          style: { marginTop: 6, display: 'flex', flexDirection: 'column', gap: 3 },
+        },
+        h('span', { 'data-role': 'workspace-directories-heading', style: metaStyle }, t('workspaceDirHeading')),
+        h(
+          'div',
+          {
+            role: 'group',
+            'aria-label': t('workspaceDirAria'),
+            style: { display: 'flex', flexDirection: 'column', gap: 2 },
+          },
+          layers.map((layer, index) => {
+            const usable = typeof layer?.id === 'string' && layer.id.length > 0;
+            const primary = layer?.primary === true;
+            const root = typeof layer?.root === 'string' && layer.root.length > 0 ? layer.root : '';
+            const fallback = typeof layer?.path === 'string' && layer.path.length > 0 ? layer.path : `#${index + 1}`;
+            const label = root.length > 0
+              ? (primary ? `${root} · ${t('workspaceDirPrimary')}` : root)
+              : fallback;
+            const active = usable && (primary ? selected === null || selected === layer.id : selected === layer.id);
+            return h(
+              'button',
+              {
+                key: `dir:${usable ? layer.id : `invalid:${index}`}`,
+                type: 'button',
+                'data-action': 'select-workspace-directory',
+                'data-workspace-directory': usable ? layer.id : '',
+                'data-workspace-directory-primary': String(primary),
+                'data-selected': String(active),
+                'aria-pressed': active,
+                disabled: !usable,
+                title: label,
+                onClick: () => {
+                  if (!usable) return;
+                  a.selectWorkspaceDirectory(primary ? null : layer.id);
+                },
+                style: {
+                  font: 'inherit',
+                  fontSize: 12,
+                  lineHeight: '16px',
+                  textAlign: 'left',
+                  padding: '3px 6px',
+                  borderRadius: 6,
+                  border: `1px solid ${active ? token.stateBusiness : 'transparent'}`,
+                  background: active ? token.hoverFill : 'transparent',
+                  color: usable ? token.labelSecondary : token.stateWarn,
+                  cursor: usable ? 'pointer' : 'default',
+                  wordBreak: 'break-all',
+                },
+              },
+              label,
+              layer.enabled === false && typeof layer.reason === 'string' && layer.reason.length > 0
+                ? ` — ${fmt(t('mineLayerDisabledReason'), { reason: layer.reason })}`
+                : null,
+            );
+          }),
+        ),
+      );
+    }
+
+    /**
      * The「查看范围」card and its collapse rule (g-016).
      *
      * The picker used to be spread open above the tab bar: measured in the real
@@ -267,11 +350,13 @@
           m.scopeOpen ? t('scopeCollapse') : t('scopeEdit'),
         ),
       );
+      const bodyParts = Array.isArray(body) ? body : [body];
+      const directoryBlock = m.scopeOpen ? scopeDirectoryLayerBlock(t, m, a) : null;
       return h(
         'section',
         { 'data-region': 'session', 'data-scope-open': String(m.scopeOpen), style: cardStyle },
         h('div', { key: 'summary', 'data-region': 'scope-summary', style: scopeSummaryStyle }, parts),
-        ...(m.scopeOpen ? body : []),
+        ...(m.scopeOpen ? (directoryBlock === null ? bodyParts : [...bodyParts, directoryBlock]) : []),
       );
     }
 

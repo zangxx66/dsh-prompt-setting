@@ -95,6 +95,9 @@
       // no entry shows what is stored, which keeps a fresh load, a layer switch
       // and a post-save reload correct without clobbering typing.
       const [mineLayer, setMineLayer] = React.useState('user');
+      // g-112: the chosen directory layer of the session's environment (`null`
+      // = the main directory, which keeps every pre-g-112 request unchanged).
+      const [mineDir, setMineDir] = React.useState(null);
       const [mineDrafts, setMineDrafts] = React.useState({});
       const [mineStatus, setMineStatus] = React.useState({ kind: 'idle', error: null });
       // Revision 9: the switch's own request state. Kept apart from
@@ -556,10 +559,16 @@
       })();
 
       React.useEffect(() => {
+        if (mineDir === null || ovs.phase !== 'ready' || ovs.data === null) return;
+        const layers = Array.isArray(ovs.data.workspaceLayers) ? ovs.data.workspaceLayers : [];
+        if (!layers.some((layer) => layer !== null && layer !== undefined && layer.id === mineDir)) setMineDir(null);
+      }, [mineDir, ovs]);
+      React.useEffect(() => {
         let cancelled = false;
         setSnap({ phase: 'loading', data: null, error: null });
         setOvs({ phase: 'loading', data: null, error: null });
-        const query = sessionArg === null ? '' : `?session=${encodeURIComponent(sessionArg)}`;
+        const dirQuery = mineDir === null ? '' : `&dir=${encodeURIComponent(mineDir)}`;
+        const query = sessionArg === null ? '' : `?session=${encodeURIComponent(sessionArg)}${dirQuery}`;
         // Stage 1A side channel: the same ping tells the Host which renderer
         // branch this browser actually got (index.js `clientRenderer`). Since
         // Revision 6 it is *consumed* rather than fired and forgotten: its
@@ -676,7 +685,7 @@
         return () => {
           cancelled = true;
         };
-      }, [sessionArg, reload]);
+      }, [sessionArg, mineDir, reload]);
 
       // g-073 (Revision 55): the preset library is **not** read in the page scope
       // any more. It is one global file plus the records each workspace states
@@ -1058,7 +1067,12 @@
       // back restores it rather than losing it — while a「查看范围」change that
       // does not move the target (the same workspace, or any session at all on
       // the user layer) no longer takes the text off the screen.
-      const mineWorkspaceRoot = workspaceRootOfSession(wsSeat.items, sessionArg);
+      // g-112: a directory-layer selection is itself the write target's identity
+      // (drafts are keyed by it, so switching R0/R1 never shows one file's
+      // draft for the other); with no selection the pre-g-112 root stands.
+      const mineWorkspaceRoot = typeof mineDir === 'string' && mineDir.length > 0
+        ? mineDir
+        : workspaceRootOfSession(wsSeat.items, sessionArg);
       const mineKey = mineDraftKeyOf(mineLayer, sessionArg, mineWorkspaceRoot);
       // The draft records the scope it was typed in as **data**, never as
       // localized copy: no key may be produced on the component's own path (a
@@ -1178,24 +1192,3 @@
       const mineInterpolateOn = mineInterpolateInfo !== null && mineInterpolateInfo.effective === true;
       const mineInterpolateStated = mineInterpolateInfo === null ? null : mineInterpolateInfo[mineLayer];
       const mineInterpolateLocked = mineLayer === 'workspace' && sessionArg === null;
-      // Revision 12 (audit F4): the SAME fact as a name, which is what the three
-      // state controls select between: `inherit` is the absent key, `on`/`off`
-      // are the stated booleans. Deriving it here rather than in the tree keeps
-      // one source of truth for "what does this layer say".
-      const mineInterpolateState =
-        mineInterpolateStated === true ? 'on' : mineInterpolateStated === false ? 'off' : 'inherit';
-      // Revision 12 (audit F2/F5): what the host said about the layer the user is
-      // editing. A degraded layer contributes nothing to any assembly, so the
-      // panel has to say so where the text box is — the advanced tab's status
-      // block is one scroll too far for "your prompt is not in the prompt".
-      const mineLayerInfo =
-        snapshot && snapshot.layers
-          ? mineLayer === 'workspace'
-            ? snapshot.layers.workspace
-            : snapshot.layers.user
-          : null;
-      const mineLayerDisabled =
-        mineLayerInfo !== null && mineLayerInfo !== undefined && mineLayerInfo.enabled === false
-        && (mineLayer === 'user' || sessionArg !== null)
-          ? String(mineLayerInfo.reason ? mineLayerInfo.reason : '')
-          : null;

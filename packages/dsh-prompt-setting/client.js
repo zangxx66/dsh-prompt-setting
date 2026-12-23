@@ -1641,6 +1641,9 @@ window.__ModuleLoader__.load({
       inspOrder: 'order {order}',
       assemblyDeliveryBasisCommitted: '已提交文本与本段一致（本步无变化，未重发）',
       inspTabsLabel: '提示词注入视图',
+      workspaceDirHeading: '工作区目录层',
+      workspaceDirAria: '选择工作区目录层',
+      workspaceDirPrimary: '主目录',
     };
     const LOCALE_DICTS = { zh };
 
@@ -4473,9 +4476,12 @@ window.__ModuleLoader__.load({
      * @param sessionArg - the session id, or null.
      * @returns `layer=…&session=…`.
      */
-    function layerQuery(layer, sessionArg) {
+    function layerQuery(layer, sessionArg, directoryId) {
       const parts = [`layer=${encodeURIComponent(layer)}`];
       if (sessionArg !== null) parts.push(`session=${encodeURIComponent(sessionArg)}`);
+      if (layer === 'workspace' && typeof directoryId === 'string' && directoryId.length > 0) {
+        parts.push(`dir=${encodeURIComponent(directoryId)}`);
+      }
       return parts.join('&');
     }
 
@@ -6078,6 +6084,89 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * g-112: the directory layers of the selected session's environment, as
+     * options inside the「查看范围」picker.
+     *
+     * The list comes from the same `GET /overrides` answer that carries
+     * `workspaceLayers`, so every option is the identifier the Host itself
+     * handed out (`id`). The full root path is the label: two directories of
+     * one workspace must stay distinguishable even when their basenames match.
+     * An unusable layer stays listed (with its reason) but cannot be selected.
+     * @param t - the bound translator.
+     * @param m - the page model.
+     * @param a - the page actions.
+     * @returns the block element, or null when there is nothing to choose.
+     */
+    function scopeDirectoryLayerBlock(t, m, a) {
+      const layers = Array.isArray(m.workspaceDirLayers) ? m.workspaceDirLayers : [];
+      if (layers.length === 0 || m.sessionArg === null) return null;
+      const selected = typeof m.mineDir === 'string' && m.mineDir.length > 0 ? m.mineDir : null;
+      return h(
+        'div',
+        {
+          key: 'workspace-dirs',
+          'data-region': 'workspace-directories',
+          'data-workspace-directories': String(layers.length),
+          style: { marginTop: 6, display: 'flex', flexDirection: 'column', gap: 3 },
+        },
+        h('span', { 'data-role': 'workspace-directories-heading', style: metaStyle }, t('workspaceDirHeading')),
+        h(
+          'div',
+          {
+            role: 'group',
+            'aria-label': t('workspaceDirAria'),
+            style: { display: 'flex', flexDirection: 'column', gap: 2 },
+          },
+          layers.map((layer, index) => {
+            const usable = typeof layer?.id === 'string' && layer.id.length > 0;
+            const primary = layer?.primary === true;
+            const root = typeof layer?.root === 'string' && layer.root.length > 0 ? layer.root : '';
+            const fallback = typeof layer?.path === 'string' && layer.path.length > 0 ? layer.path : `#${index + 1}`;
+            const label = root.length > 0
+              ? (primary ? `${root} · ${t('workspaceDirPrimary')}` : root)
+              : fallback;
+            const active = usable && (primary ? selected === null || selected === layer.id : selected === layer.id);
+            return h(
+              'button',
+              {
+                key: `dir:${usable ? layer.id : `invalid:${index}`}`,
+                type: 'button',
+                'data-action': 'select-workspace-directory',
+                'data-workspace-directory': usable ? layer.id : '',
+                'data-workspace-directory-primary': String(primary),
+                'data-selected': String(active),
+                'aria-pressed': active,
+                disabled: !usable,
+                title: label,
+                onClick: () => {
+                  if (!usable) return;
+                  a.selectWorkspaceDirectory(primary ? null : layer.id);
+                },
+                style: {
+                  font: 'inherit',
+                  fontSize: 12,
+                  lineHeight: '16px',
+                  textAlign: 'left',
+                  padding: '3px 6px',
+                  borderRadius: 6,
+                  border: `1px solid ${active ? token.stateBusiness : 'transparent'}`,
+                  background: active ? token.hoverFill : 'transparent',
+                  color: usable ? token.labelSecondary : token.stateWarn,
+                  cursor: usable ? 'pointer' : 'default',
+                  wordBreak: 'break-all',
+                },
+              },
+              label,
+              layer.enabled === false && typeof layer.reason === 'string' && layer.reason.length > 0
+                ? ` — ${fmt(t('mineLayerDisabledReason'), { reason: layer.reason })}`
+                : null,
+            );
+          }),
+        ),
+      );
+    }
+
+    /**
      * The「查看范围」card and its collapse rule (g-016).
      *
      * The picker used to be spread open above the tab bar: measured in the real
@@ -6130,11 +6219,13 @@ window.__ModuleLoader__.load({
           m.scopeOpen ? t('scopeCollapse') : t('scopeEdit'),
         ),
       );
+      const bodyParts = Array.isArray(body) ? body : [body];
+      const directoryBlock = m.scopeOpen ? scopeDirectoryLayerBlock(t, m, a) : null;
       return h(
         'section',
         { 'data-region': 'session', 'data-scope-open': String(m.scopeOpen), style: cardStyle },
         h('div', { key: 'summary', 'data-region': 'scope-summary', style: scopeSummaryStyle }, parts),
-        ...(m.scopeOpen ? body : []),
+        ...(m.scopeOpen ? (directoryBlock === null ? bodyParts : [...bodyParts, directoryBlock]) : []),
       );
     }
 
@@ -9200,6 +9291,9 @@ window.__ModuleLoader__.load({
       // no entry shows what is stored, which keeps a fresh load, a layer switch
       // and a post-save reload correct without clobbering typing.
       const [mineLayer, setMineLayer] = React.useState('user');
+      // g-112: the chosen directory layer of the session's environment (`null`
+      // = the main directory, which keeps every pre-g-112 request unchanged).
+      const [mineDir, setMineDir] = React.useState(null);
       const [mineDrafts, setMineDrafts] = React.useState({});
       const [mineStatus, setMineStatus] = React.useState({ kind: 'idle', error: null });
       // Revision 9: the switch's own request state. Kept apart from
@@ -9661,10 +9755,16 @@ window.__ModuleLoader__.load({
       })();
 
       React.useEffect(() => {
+        if (mineDir === null || ovs.phase !== 'ready' || ovs.data === null) return;
+        const layers = Array.isArray(ovs.data.workspaceLayers) ? ovs.data.workspaceLayers : [];
+        if (!layers.some((layer) => layer !== null && layer !== undefined && layer.id === mineDir)) setMineDir(null);
+      }, [mineDir, ovs]);
+      React.useEffect(() => {
         let cancelled = false;
         setSnap({ phase: 'loading', data: null, error: null });
         setOvs({ phase: 'loading', data: null, error: null });
-        const query = sessionArg === null ? '' : `?session=${encodeURIComponent(sessionArg)}`;
+        const dirQuery = mineDir === null ? '' : `&dir=${encodeURIComponent(mineDir)}`;
+        const query = sessionArg === null ? '' : `?session=${encodeURIComponent(sessionArg)}${dirQuery}`;
         // Stage 1A side channel: the same ping tells the Host which renderer
         // branch this browser actually got (index.js `clientRenderer`). Since
         // Revision 6 it is *consumed* rather than fired and forgotten: its
@@ -9781,7 +9881,7 @@ window.__ModuleLoader__.load({
         return () => {
           cancelled = true;
         };
-      }, [sessionArg, reload]);
+      }, [sessionArg, mineDir, reload]);
 
       // g-073 (Revision 55): the preset library is **not** read in the page scope
       // any more. It is one global file plus the records each workspace states
@@ -10163,7 +10263,12 @@ window.__ModuleLoader__.load({
       // back restores it rather than losing it — while a「查看范围」change that
       // does not move the target (the same workspace, or any session at all on
       // the user layer) no longer takes the text off the screen.
-      const mineWorkspaceRoot = workspaceRootOfSession(wsSeat.items, sessionArg);
+      // g-112: a directory-layer selection is itself the write target's identity
+      // (drafts are keyed by it, so switching R0/R1 never shows one file's
+      // draft for the other); with no selection the pre-g-112 root stands.
+      const mineWorkspaceRoot = typeof mineDir === 'string' && mineDir.length > 0
+        ? mineDir
+        : workspaceRootOfSession(wsSeat.items, sessionArg);
       const mineKey = mineDraftKeyOf(mineLayer, sessionArg, mineWorkspaceRoot);
       // The draft records the scope it was typed in as **data**, never as
       // localized copy: no key may be produced on the component's own path (a
@@ -10612,6 +10717,7 @@ window.__ModuleLoader__.load({
         // lives on the three-state control below.
         const body = { enabled: next, layer };
         if (sessionArg !== null) body.session = sessionArg;
+        if (layer === 'workspace' && mineDir !== null) body.dir = mineDir;
         const result = await requestJson(INTERPOLATE_PATH, {
           method: 'PUT',
           headers: { 'content-type': 'application/json' },
@@ -10656,6 +10762,7 @@ window.__ModuleLoader__.load({
         setBusy(true);
         const body = { state, layer };
         if (sessionArg !== null) body.session = sessionArg;
+        if (layer === 'workspace' && mineDir !== null) body.dir = mineDir;
         const result = await requestJson(INTERPOLATE_PATH, {
           method: 'PUT',
           headers: { 'content-type': 'application/json' },
@@ -10760,6 +10867,7 @@ window.__ModuleLoader__.load({
           section: { name: RESERVED_SECTION_NAME, action: mineMode, text: mineText },
         };
         if (sessionArg !== null) body.session = sessionArg;
+        if (layer === 'workspace' && mineDir !== null) body.dir = mineDir;
         const result = await requestJson(OVERRIDES_PATH, {
           method: 'PUT',
           headers: { 'content-type': 'application/json' },
@@ -10841,7 +10949,7 @@ window.__ModuleLoader__.load({
         const layer = mineLayer;
         setMineStatus({ kind: 'saving', error: null });
         setBusy(true);
-        const query = `${layerQuery(layer, sessionArg)}&name=${encodeURIComponent(RESERVED_SECTION_NAME)}`;
+        const query = `${layerQuery(layer, sessionArg, mineDir)}&name=${encodeURIComponent(RESERVED_SECTION_NAME)}`;
         const result = await requestJson(`${OVERRIDES_PATH}?${query}`, { method: 'DELETE' });
         setBusy(false);
         if (!result.ok) {
@@ -11501,7 +11609,6 @@ window.__ModuleLoader__.load({
         });
         setReload((value) => value + 1);
       };
-
       /**
        * g-082: the library's tag writes.
        *
@@ -11686,6 +11793,13 @@ window.__ModuleLoader__.load({
         ? presetDraft.name.trim().length > 0 || presetDraft.text.length > 0 || presetDraftTagIds.length > 0
         : presetDirty;
 
+      // g-112: moving the session scope also returns the directory-layer choice
+      // to the main directory — the previous session's id belongs to its own
+      // environment and must not be sent for this one.
+      const selectSession = (value) => {
+        setSelection(value);
+        setMineDir(null);
+      };
       const actions = {
         refresh: () => setReload((value) => value + 1),
         // The「更改」switch: the same button opens and shuts the picker (`aria-expanded` reports it).
@@ -11699,6 +11813,15 @@ window.__ModuleLoader__.load({
         setView,
         setMineLayer: (value) => {
           setMineLayer(value === 'workspace' ? 'workspace' : 'user');
+          setMineWarnings([]);
+          setMineStatus({ kind: 'idle', error: null });
+        },
+        // g-112: the「查看范围」picker's directory-layer option — choosing one
+        // also moves the write target to the workspace layer (that directory is
+        // a workspace layer), never to the user layer.
+        selectWorkspaceDirectory: (id) => {
+          setMineLayer('workspace');
+          setMineDir(typeof id === 'string' && id.length > 0 ? id : null);
           setMineWarnings([]);
           setMineStatus({ kind: 'idle', error: null });
         },
@@ -11950,7 +12073,7 @@ window.__ModuleLoader__.load({
             return { ...current, [key]: Math.min(SCOPE_GROUP_MAX, value + SCOPE_GROUP_STEP) };
           }),
         pickSession: (id) => {
-          setSelection(id);
+          selectSession(id);
           // g-047: the box holds the user's own words. Picking a row moves the
           // selection and nothing else — the query keeps filtering the list, and
           // 「当前选中」 is shown by the summary, the `session-current` line and
@@ -11960,7 +12083,7 @@ window.__ModuleLoader__.load({
         },
         useCurrent: () => {
           if (seat.currentId.length === 0) return;
-          setSelection(seat.currentId);
+          selectSession(seat.currentId);
           // g-047: same rule as pickSession — the search box is not a label.
           setSessionActive(-1);
           closeScope();
@@ -11968,7 +12091,7 @@ window.__ModuleLoader__.load({
         useTypedId: () => {
           const id = sessionQuery.trim();
           if (id.length === 0) return;
-          setSelection(id);
+          selectSession(id);
           setSessionActive(-1);
           closeScope();
         },
@@ -11986,7 +12109,7 @@ window.__ModuleLoader__.load({
           if (key === 'Enter') {
             const picked = sessionVisible[sessionActive] || sessionVisible[0];
             if (picked) {
-              setSelection(picked.id);
+              selectSession(picked.id);
               // g-047: as with a click, Enter moves the selection only — the
               // typed query survives, so the next Enter still resolves the row
               // it highlights instead of hunting a title as if it were an id.
@@ -11996,7 +12119,7 @@ window.__ModuleLoader__.load({
             }
             const typed = sessionQuery.trim();
             if (typed.length > 0) {
-              setSelection(typed);
+              selectSession(typed);
               closeScope();
             }
             return;
@@ -12007,11 +12130,11 @@ window.__ModuleLoader__.load({
           }
         },
         applyManual: () => {
-          setSelection(manualId.trim().length > 0 ? manualId.trim() : GLOBAL_SESSION);
+          selectSession(manualId.trim().length > 0 ? manualId.trim() : GLOBAL_SESSION);
           closeScope();
         },
         useGlobal: () => {
-          setSelection(GLOBAL_SESSION);
+          selectSession(GLOBAL_SESSION);
           setSessionQuery('');
           setSessionActive(-1);
           closeScope();
@@ -12221,6 +12344,8 @@ window.__ModuleLoader__.load({
         manualId,
         tab,
         mineLayer,
+        mineDir,
+        workspaceDirLayers: ovs.data && Array.isArray(ovs.data.workspaceLayers) ? ovs.data.workspaceLayers : [],
         mineText,
         // g-058 (Revision 36): the mode the box is showing (`replace` | `append`)
         // and the mode this layer's file stores (`null` = the layer states none).
@@ -16576,6 +16701,9 @@ window.__ModuleLoader__.load({
       inspOrder: 'order {order}',
       assemblyDeliveryBasisCommitted: 'The committed text already matches this section (unchanged step, nothing re-sent)',
       inspTabsLabel: 'Prompt injection views',
+      workspaceDirHeading: 'Workspace directory layers',
+      workspaceDirAria: 'Choose a workspace directory layer',
+      workspaceDirPrimary: 'Main directory',
     };
     Object.assign(LOCALE_DICTS, { en });
     // 生成段：真源 locale/ja.json；改文案跑 node scripts/locale-pack.mjs --write（勿手改本段）。
@@ -17204,6 +17332,9 @@ window.__ModuleLoader__.load({
       inspOrder: 'order {order}',
       assemblyDeliveryBasisCommitted: 'コミット済みのテキストがこのセクションと一致しています（変化なしのステップのため再送なし）',
       inspTabsLabel: 'プロンプト注入ビュー',
+      workspaceDirHeading: 'ワークスペースのディレクトリ層',
+      workspaceDirAria: 'ワークスペースのディレクトリ層を選択',
+      workspaceDirPrimary: 'メインディレクトリ',
     };
     Object.assign(LOCALE_DICTS, { ja });
     // 生成段：真源 locale/es.json；改文案跑 node scripts/locale-pack.mjs --write（勿手改本段）。
@@ -17832,6 +17963,9 @@ window.__ModuleLoader__.load({
       inspOrder: 'order {order}',
       assemblyDeliveryBasisCommitted: 'El texto confirmado ya coincide con esta sección (paso sin cambios, no se reenvió)',
       inspTabsLabel: 'Vistas de inyección de prompt',
+      workspaceDirHeading: 'Capas de directorio del espacio de trabajo',
+      workspaceDirAria: 'Elegir una capa de directorio del espacio de trabajo',
+      workspaceDirPrimary: 'Directorio principal',
     };
     Object.assign(LOCALE_DICTS, { es });
     // 生成段：真源 locale/fr.json；改文案跑 node scripts/locale-pack.mjs --write（勿手改本段）。
@@ -18460,6 +18594,9 @@ window.__ModuleLoader__.load({
       inspOrder: 'order {order}',
       assemblyDeliveryBasisCommitted: 'Le texte validé correspond déjà à cette section (étape inchangée, rien n\'a été renvoyé)',
       inspTabsLabel: 'Vues de l’injection de prompt',
+      workspaceDirHeading: 'Couches de répertoire de l’espace de travail',
+      workspaceDirAria: 'Choisir une couche de répertoire de l’espace de travail',
+      workspaceDirPrimary: 'Répertoire principal',
     };
     Object.assign(LOCALE_DICTS, { fr });
     // 生成段：真源 locale/de.json；改文案跑 node scripts/locale-pack.mjs --write（勿手改本段）。
@@ -19088,6 +19225,9 @@ window.__ModuleLoader__.load({
       inspOrder: 'order {order}',
       assemblyDeliveryBasisCommitted: 'Der bestätigte Text entspricht bereits diesem Abschnitt (unveränderter Schritt, nichts erneut gesendet)',
       inspTabsLabel: 'Ansichten der Prompt-Injektion',
+      workspaceDirHeading: 'Verzeichnisebenen des Arbeitsbereichs',
+      workspaceDirAria: 'Verzeichnisebene des Arbeitsbereichs wählen',
+      workspaceDirPrimary: 'Hauptverzeichnis',
     };
     Object.assign(LOCALE_DICTS, { de });
     // 生成段：真源 locale/ru.json；改文案跑 node scripts/locale-pack.mjs --write（勿手改本段）。
@@ -19716,6 +19856,9 @@ window.__ModuleLoader__.load({
       inspOrder: 'order {order}',
       assemblyDeliveryBasisCommitted: 'Зафиксированный текст уже совпадает с этим разделом (шаг без изменений, повторно не отправлялся)',
       inspTabsLabel: 'Представления инъекции промпта',
+      workspaceDirHeading: 'Слои каталогов рабочей области',
+      workspaceDirAria: 'Выберите слой каталога рабочей области',
+      workspaceDirPrimary: 'Основной каталог',
     };
     Object.assign(LOCALE_DICTS, { ru });
     // 生成段：真源 locale/pt.json；改文案跑 node scripts/locale-pack.mjs --write（勿手改本段）。
@@ -20344,6 +20487,9 @@ window.__ModuleLoader__.load({
       inspOrder: 'order {order}',
       assemblyDeliveryBasisCommitted: 'O texto confirmado já corresponde a esta seção (passo sem alterações, nada foi reenviado)',
       inspTabsLabel: 'Visões de injeção de prompt',
+      workspaceDirHeading: 'Camadas de diretório do espaço de trabalho',
+      workspaceDirAria: 'Escolher uma camada de diretório do espaço de trabalho',
+      workspaceDirPrimary: 'Diretório principal',
     };
     Object.assign(LOCALE_DICTS, { pt });
 

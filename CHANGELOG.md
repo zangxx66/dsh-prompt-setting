@@ -12,6 +12,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+**DSH 0.4 工作区多本地目录分层与逐目录编辑（g-112）。 /
+DSH 0.4 workspace environments: ordered local-directory prompt layers and per-directory editing (g-112).**
+
+- **会话环境**：按会话日志最后一条 `environment/change`（`environment` 投影或已提交事件）
+  取环境 id，读 `environments.get(id).resources` 的有序目录；无记录回退所属 workspace 的
+  `defaultEnvironmentId`；旧运行时的 `mainDirectory` / `workspace.path` 保持 g-111 行为。
+  **/ The last session environment record selects the environment whose ordered
+  `resources` are layered; no record falls back to the workspace default; legacy
+  `workspace.path` / `mainDirectory` keep their g-111 behaviour.**
+- **分层**：用户层 → resources 顺序目录层；后者覆盖前者同名普通段，「我的 Prompt」
+  按既有 append/replace 语义逐层派生。每个目录层都可在「查看范围」中单选并读写自己的
+  `.dsh-prompt-setting/overrides.json`；snapshot / overrides 逐个列出目录层（`id` /
+  `root` / `path` / `enabled` / `reason` / `overrides` / `primary`），带 `dir`（body 或
+  query）的请求只作用于该层。 **/ Each environment directory can be selected in the
+  scope picker and edited in its own `overrides.json`; responses list every layer and
+  the optional `dir` parameter targets exactly one of them.**
+- **失败隔离**：缺字段、`environments.get` 抛错、目录不存在/不是目录/含控制字符/重复时
+  该层不参与装配并点名原因，不猜、不跨目录读写；重复目录只参与一次且顺序稳定；共享同一
+  root 的多个 workspace 仍只有一份层文件。导出 / 导入与 `presets.applied` 的 root
+  校验同步覆盖附加目录。 **/ Bad resources and missing directories fail safe with a
+  named reason, repeated directories participate once in stable order, a shared root is
+  one layer file, and export/import/presets validation covers the added roots.**
+
 **DSH 0.4 线重新声明（`>=0.2.3-0 <0.5.0-0`）与工作区环境 API 适配（g-111）。 /
 DSH 0.4 line re-declared and the workspace environment API adapted (g-111).**
 
