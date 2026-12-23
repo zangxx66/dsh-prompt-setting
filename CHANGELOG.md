@@ -10,7 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
-## [Unreleased]
+## [0.3.3] - 2026-12-24
 
 **DSH 0.4 工作区多本地目录分层与逐目录编辑（g-112）。 /
 DSH 0.4 workspace environments: ordered local-directory prompt layers and per-directory editing (g-112).**

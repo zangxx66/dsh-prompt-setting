@@ -331,13 +331,13 @@ zstd -dc "$F" | jq -r 'select(.type=="system/message") | .data.message.content[]
 
 ## 安装 / Install
 
-**首选从 npm 装**（本包已发布，npm 上的 `latest` 为 `0.2.2`；本仓库为 `0.3.2`，发布后两者一致）。需要 DSH
+**首选从 npm 装**（本包已发布，npm 上的 `latest` 为 `0.2.2`；本仓库为 `0.3.3`，发布后两者一致）。需要 DSH
 `>= 0.2.3-0 < 0.5.0-0`：`0.2.3` 的全部预发布（含本版本适配的 `0.2.3-alpha.2`）、`0.2.3` 正式版、**其后整条
 0.2.x / 0.3.x / 0.4.x 的每个 patch**（含 g-111 审计的 `0.4.0-alpha.1`）都在范围内。**0.2.1 / 0.2.2 不在**：
 0.3.0 是迁移到 0.2.3 的 `system/message` 准入模型与 `auth` / `admit` 路由契约的单一路径版本。**0.5.0 及以后不在**
 ——下一个 minor 需要重新声明并验证之后才放行。
 
-> **Install from npm** — the primary route (this package is published; npm `latest` is `0.2.2`, this repository is `0.3.2`). Requires
+> **Install from npm** — the primary route (this package is published; npm `latest` is `0.2.2`, this repository is `0.3.3`). Requires
 > DSH `>= 0.2.3-0 < 0.5.0-0`: every `0.2.3` prerelease (including the `0.2.3-alpha.2` runtime this release was
 > built against), the `0.2.3` release, every later `0.2.x` / `0.3.x` / `0.4.x` patch (including the g-111 audited
 > `0.4.0-alpha.1`). 0.2.1/0.2.2 are out — 0.3.0 is a single-path migration (no old-runtime branch). **0.5.0 and
