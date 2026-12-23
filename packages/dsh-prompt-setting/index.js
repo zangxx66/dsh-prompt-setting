@@ -55,7 +55,7 @@
  * @module dsh-prompt-setting
  */
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -109,6 +109,7 @@ import {
   describeInterpolateErrors,
   describeWarnings,
   effectiveInterpolate,
+  effectiveInterpolateStack,
   expandPromptText,
   lintPromptText,
   switchStateOf,
@@ -145,6 +146,7 @@ import {
   fail,
   interpolateFlagOf,
   mergeLayers,
+  mergeLayerStack,
   probeConfig,
   renderSections,
   sameSections,
@@ -214,7 +216,7 @@ import {
   resolveMode,
   totalCounts,
 } from './core/transfer.js';
-import { workspaceRootOf } from './core/workspace-root.js';
+import { workspaceDirectoriesOf, workspaceRootOf } from './core/workspace-root.js';
 /** Package name; echoed by the probe so the browser can assert identity. */
 const PLUGIN_NAME = 'dsh-prompt-setting';
 /** Package version; `test/host.test.mjs` asserts it matches package.json. */
@@ -1215,31 +1217,324 @@ function mount(ctx, config, cleanups) {
     }
   }
 
-  /** Resolve the workspace root owning a session: the default environment's
-   * main directory on 0.4.x, else the legacy `workspace.path`. */
-  function workspaceRootFor(sessionId) {
+  /**
+   * The last `environment/change` event of one session's committed log, or
+   * null. The `environment` projection is the primary source (it folds the
+   * same event); reading the events is the fallback for a host/test double that
+   * does not expose the projection state.
+   * @param session - the Session or a session-shaped test double.
+   * @returns the event, or null.
+   */
+  function lastEnvironmentChangeEvent(session) {
+    const readers = [];
+    try {
+      const view = typeof session.readonlyView === 'function' ? session.readonlyView() : null;
+      if (view !== null && view !== undefined) readers.push(view);
+    } catch {
+      // A throwing view must not hide the Session's own synchronous reader.
+    }
+    readers.push(session);
+    for (const reader of readers) {
+      try {
+        if (typeof reader.snapshotEvents === 'function') {
+          const events = reader.snapshotEvents();
+          if (Array.isArray(events)) {
+            for (let index = events.length - 1; index >= 0; index -= 1) {
+              if (events[index]?.type === 'environment/change') return events[index];
+            }
+          }
+        }
+      } catch {
+        // Try the next reader.
+      }
+      try {
+        if (typeof reader.eventAt === 'function' && Number.isInteger(reader.seq) && reader.seq > 0) {
+          for (let seq = reader.seq - 1; seq >= 0; seq -= 1) {
+            const event = reader.eventAt(seq);
+            if (event?.type === 'environment/change') return event;
+          }
+        }
+      } catch {
+        // Try the next reader.
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Which environment the session log says this session follows (g-112).
+   *
+   * DSH 0.4.0-alpha.1 stores the followed environment in the Host-only
+   * `environment` projection, folded from `environment/change` events. The last
+   * record wins. `none` means no record was found (fall back to the workspace's
+   * default environment, as dsh-session-environment does); `invalid` means a
+   * record exists but its id is unusable — that is a named refusal, never a
+   * silent fallback to another environment.
+   * @param sessionId - the session id.
+   * @returns `{kind: 'none'|'recorded'|'invalid', id, reason}`.
+   */
+  function environmentRecordOfSession(sessionId) {
+    let session = null;
+    try {
+      const sessions = sessionsService();
+      if (sessions !== null && typeof sessions.get === 'function') session = sessions.get(sessionId);
+    } catch {
+      session = null;
+    }
+    if (session === null || session === undefined) return { kind: 'none', id: null, reason: null };
+    try {
+      const view = typeof session.readonlyView === 'function' ? session.readonlyView() : null;
+      if (view !== null && view !== undefined && typeof view.getState === 'function') {
+        const entry = view.getState('environment');
+        if (entry !== undefined && entry !== null && entry.meta?.error !== true) {
+          const value = entry.value;
+          if (value === null || value === undefined) {
+            // No record in the projection; still fall through to the event scan
+            // below, which is the same committed log.
+          } else if (typeof value === 'object' && typeof value.id === 'string') {
+            if (value.id.length > 0) return { kind: 'recorded', id: value.id, reason: null };
+            return { kind: 'invalid', id: null, reason: 'the session environment record has an empty id' };
+          } else {
+            return { kind: 'invalid', id: null, reason: 'the session environment record is not an {id:string} object' };
+          }
+        }
+      }
+    } catch {
+      // Fall through to the committed-event reader.
+    }
+    try {
+      const event = lastEnvironmentChangeEvent(session);
+      if (event === null) return { kind: 'none', id: null, reason: null };
+      const id = event.data?.id;
+      if (typeof id === 'string' && id.length > 0) return { kind: 'recorded', id, reason: null };
+      return { kind: 'invalid', id: null, reason: 'the last environment/change event carries no string id' };
+    } catch (error) {
+      return { kind: 'invalid', id: null, reason: `the session environment record is unreadable: ${error?.message ?? String(error)}` };
+    }
+  }
+
+  /**
+   * The filesystem check a 0.4 environment directory needs. It is deliberately
+   * only applied to directories that came from `environments.get(...).resources`
+   * — the legacy `workspace.path` / `mainDirectory` paths keep their exact
+   * g-111 behaviour (a missing config file is an empty enabled layer).
+   * @param root - the resolved directory.
+   * @returns a reason sentence, or null when it is an accessible directory.
+   */
+  function directoryProblemOf(root) {
+    try {
+      const stat = statSync(root);
+      if (stat.isDirectory()) return null;
+      return `the environment directory ${JSON.stringify(root)} is not a directory`;
+    } catch (error) {
+      if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') {
+        return `the environment directory ${JSON.stringify(root)} does not exist`;
+      }
+      return `the environment directory ${JSON.stringify(root)} cannot be inspected: ${error?.message ?? String(error)}`;
+    }
+  }
+
+  /**
+   * Resolve one session's ordered workspace directory layers (g-112).
+   *
+   * Sources, in order: the session log's last `environment/change` id →
+   * `environments.get(id).resources`; with no record, the owning workspace's
+   * `defaultEnvironmentId` environment; with no `environments.get` face (the
+   * 0.2.3–0.3.x shape and the g-111 face), `mainDirectory(id)` and then the
+   * legacy `workspace.path`. The list is the only set this request may read or
+   * write; a bad entry stays listed as an `enabled:false` layer with its reason
+   * and never takes another directory's place.
+   * @param sessionId - the session id, or null.
+   * @param options - `{cacheOnly: true}` for the assembly path: read only the
+   *   in-memory layer cache and perform no IO (CONTRACT §5.5).
+   * @returns `{sessionId, environmentId, source, directories, reason, mainRoot}`.
+   */
+  function sessionWorkspaceLayers(sessionId, options = {}) {
+    const cacheOnly = options.cacheOnly === true;
+    const empty = (reason) => ({
+      sessionId,
+      environmentId: null,
+      source: null,
+      directories: [],
+      reason,
+      mainRoot: null,
+    });
+    if (typeof sessionId !== 'string' || sessionId.length === 0) {
+      return empty('no ?session= was supplied, so the workspace layer is inactive for this view');
+    }
     const registry = workspaceRegistry();
     if (registry === undefined || typeof registry.list !== 'function') {
-      return { root: null, reason: 'the workspaceRegistry service is not available in this profile' };
+      return empty('the workspaceRegistry service is not available in this profile');
     }
     let list;
     try {
       list = registry.list();
     } catch (error) {
-      return { root: null, reason: `workspaceRegistry.list() failed: ${error?.message ?? String(error)}` };
+      return empty(`workspaceRegistry.list() failed: ${error?.message ?? String(error)}`);
     }
     const workspaces = Array.isArray(list) ? list : [];
     const owner = workspaces.find(
       (workspace) => Array.isArray(workspace?.sessionIds) && workspace.sessionIds.includes(sessionId),
     );
-    if (owner === undefined) {
-      return { root: null, reason: `no workspace owns session ${JSON.stringify(sessionId)}` };
+    if (owner === undefined) return empty(`no workspace owns session ${JSON.stringify(sessionId)}`);
+    const record = environmentRecordOfSession(sessionId);
+    if (record.kind === 'invalid') {
+      return empty(`session environment unresolved for session ${JSON.stringify(sessionId)}: ${record.reason}`);
     }
-    const resolved = workspaceRootOf(owner, registry);
-    if (resolved.root === null) {
-      return { root: null, reason: `workspace directory unresolved for session ${JSON.stringify(sessionId)}: ${resolved.reason}` };
+    const resolved = workspaceDirectoriesOf(owner, registry, record.kind === 'recorded' ? record.id : undefined);
+    const directories = resolved.directories.map((entry, index) => {
+      const primary = index === 0;
+      if (entry.problem !== null) {
+        return {
+          id: null,
+          root: entry.root ?? null,
+          path: null,
+          enabled: false,
+          reason: entry.problem,
+          overrides: [],
+          config: null,
+          primary,
+        };
+      }
+      if (cacheOnly && !state.workspaces.has(entry.root)) {
+        return {
+          id: null,
+          root: entry.root,
+          path: null,
+          enabled: false,
+          reason: 'the workspace directory layer is not loaded yet',
+          overrides: [],
+          config: null,
+          primary,
+        };
+      }
+      const problem = !cacheOnly && resolved.source === 'environment' ? directoryProblemOf(entry.root) : null;
+      if (problem !== null) {
+        return {
+          id: null,
+          root: entry.root,
+          path: null,
+          enabled: false,
+          reason: problem,
+          overrides: [],
+          config: null,
+          primary,
+        };
+      }
+      const layer = cacheOnly
+        ? state.workspaces.get(entry.root)
+        : loadWorkspace(entry.root);
+      if (layer === undefined) {
+        return {
+          id: null,
+          root: entry.root,
+          path: null,
+          enabled: false,
+          reason: 'the workspace directory layer is not loaded yet',
+          overrides: [],
+          config: null,
+          primary,
+        };
+      }
+      if (layer.error !== null) {
+        return {
+          id: entry.root,
+          root: entry.root,
+          path: layer.path,
+          enabled: false,
+          reason: `${layer.error.code}: ${layer.error.message}`,
+          overrides: [],
+          config: null,
+          primary,
+        };
+      }
+      return {
+        id: entry.root,
+        root: entry.root,
+        path: layer.path,
+        enabled: true,
+        reason: null,
+        overrides: layer.config?.overrides ?? [],
+        config: layer.config,
+        primary,
+      };
+    });
+    let reason = resolved.reason;
+    const primaryLayer = directories[0] ?? null;
+    if (reason === null && primaryLayer !== null && primaryLayer.enabled === false && directories.length === 1) {
+      reason = primaryLayer.reason;
     }
-    return { root: resolved.root, reason: null };
+    const mainRoot = primaryLayer !== null && primaryLayer.id !== null ? primaryLayer.id : null;
+    return {
+      sessionId,
+      environmentId: resolved.environmentId,
+      source: resolved.source,
+      directories,
+      reason,
+      mainRoot,
+    };
+  }
+
+  /**
+   * The legacy single-root shape over the new ordered directory resolver: the
+   * main directory (resources[0]) this session's environment resolves to. It is
+   * what the assembly-status watch and the preset library's current-root view
+   * still ask for.
+   * @param sessionId - the session id.
+   * @returns `{root, reason}`.
+   */
+  function workspaceRootFor(sessionId) {
+    // Cache-only: this helper is called from the assembly observation path,
+    // which must not touch the filesystem (CONTRACT §5.5). Route handlers run
+    // after `refreshLayers()`, so the cache already holds every loaded layer.
+    const resolved = sessionWorkspaceLayers(sessionId, { cacheOnly: true });
+    if (resolved.mainRoot !== null) return { root: resolved.mainRoot, reason: null };
+    const primaryLayer = resolved.directories[0] ?? null;
+    const reason = primaryLayer?.reason ?? resolved.reason ?? 'cannot resolve a workspace for this session';
+    return { root: null, reason };
+  }
+
+  /**
+   * The public shape of one directory layer. `config` is internal and stays out.
+   * @param layer - one entry of `directories`.
+   * @returns `{id, root, path, enabled, reason, overrides, primary}`.
+   */
+  function publicWorkspaceLayer(layer) {
+    return {
+      id: layer.id,
+      root: layer.root,
+      path: layer.path,
+      enabled: layer.enabled,
+      reason: layer.reason,
+      overrides: layer.overrides,
+      primary: layer.primary === true,
+    };
+  }
+
+  /**
+   * The identifier list of a resolved context, as both snapshot and overrides
+   * responses expose it.
+   * @param workspace - a `workspaceContext(...)` result.
+   * @returns the public layer list.
+   */
+  function workspaceLayersView(workspace) {
+    return (workspace.directories ?? []).map(publicWorkspaceLayer);
+  }
+
+  /**
+   * The directory-layer identifier a request carries (g-112), from the JSON
+   * body or the query string. `dir` is the documented spelling; `directory` is
+   * accepted as an alias. The value is never a path the plugin trusts: it is
+   * only matched against the session's resolved environment directories.
+   * @param url - the request URL, when there is one.
+   * @param body - the parsed JSON body, when there is one.
+   * @returns the identifier, or null for the main directory.
+   */
+  function directoryParamOf(url, body) {
+    const fromBody = body !== null && typeof body === 'object' ? (body.dir ?? body.directory) : undefined;
+    const fromQuery = url?.searchParams?.get('dir') ?? url?.searchParams?.get('directory') ?? null;
+    const raw = fromBody ?? fromQuery;
+    return typeof raw === 'string' && raw.length > 0 ? raw : null;
   }
 
   /**
@@ -1302,10 +1597,12 @@ function mount(ctx, config, cleanups) {
   }
 
   /**
-   * Re-read every known workspace layer, resolving each row to its default
-   * environment main directory (or legacy `workspace.path`); never called from
-   * the assembly path, which only reads the cache.
-   * @returns the number of workspace layers inspected.
+   * Re-read every known workspace directory layer: each workspace's default
+   * environment resources (g-112) plus every environment a session of that
+   * workspace records in its log. This is what keeps a session-followed
+   * non-default environment and its extra directories in the cache the assembly
+   * path reads. Never called from the assembly path, which only reads the cache.
+   * @returns the number of distinct directory layers inspected.
    */
   function refreshWorkspaces() {
     const registry = workspaceRegistry();
@@ -1316,14 +1613,30 @@ function mount(ctx, config, cleanups) {
     } catch {
       return 0;
     }
-    let count = 0;
+    const seen = new Set();
+    const inspect = (resolved) => {
+      for (const entry of resolved.directories) {
+        if (entry.problem !== null) continue;
+        if (resolved.source === 'environment' && directoryProblemOf(entry.root) !== null) continue;
+        if (seen.has(entry.root)) continue;
+        seen.add(entry.root);
+        loadWorkspace(entry.root);
+      }
+    };
     for (const workspace of Array.isArray(list) ? list : []) {
-      const root = workspaceRootOf(workspace, registry).root;
-      if (root === null) continue;
-      loadWorkspace(root);
-      count += 1;
+      inspect(workspaceDirectoriesOf(workspace, registry));
+      const sessionIds = Array.isArray(workspace?.sessionIds) ? workspace.sessionIds : [];
+      const extra = new Set();
+      for (const sessionId of sessionIds) {
+        if (typeof sessionId !== 'string' || sessionId.length === 0) continue;
+        const record = environmentRecordOfSession(sessionId);
+        if (record.kind === 'recorded') extra.add(record.id);
+      }
+      for (const environmentId of extra) {
+        inspect(workspaceDirectoriesOf(workspace, registry, environmentId));
+      }
     }
-    return count;
+    return seen.size;
   }
 
   /**
@@ -1340,7 +1653,7 @@ function mount(ctx, config, cleanups) {
    */
   async function refreshVariables() {
     try {
-      const probed = await probe({ ...probeTarget(null), resolved: mergeLayers(emptyConfig(), null) });
+      const probed = await probe({ ...probeTarget(null), resolved: mergeLayerStack(emptyConfig(), []) });
       const table = probed.variables !== null && typeof probed.variables === 'object' ? probed.variables : {};
       state.variables = table;
       state.variablesError = null;
@@ -1387,20 +1700,18 @@ function mount(ctx, config, cleanups) {
   }
 
   /**
-   * The cached workspace layer that owns one session, or null.
-   *
-   * Pure cache lookup plus the registry's session→workspace index: no file is
-   * read here, so it is safe to call from a response path (and it is what keeps
-   * the write response's `interpolateCustom` a statement about the post-write
-   * cache rather than about a second read of disk).
+   * The validated configs of one session's ordered workspace directory stack
+   * (g-112), lowest first. Invalid/unusable layers are simply absent — they
+   * contribute nothing to the assembly and never fail this read.
    * @param sessionId - the request's session id, or null.
-   * @returns the validated config, or null.
+   * @returns an array of validated configs (possibly empty).
    */
-  function workspaceConfigFor(sessionId) {
-    if (typeof sessionId !== 'string' || sessionId.length === 0) return null;
-    const { root } = workspaceRootFor(sessionId);
-    if (root === null) return null;
-    return state.workspaces.get(root)?.config ?? null;
+  function workspaceConfigsFor(sessionId) {
+    if (typeof sessionId !== 'string' || sessionId.length === 0) return [];
+    const resolved = sessionWorkspaceLayers(sessionId);
+    return resolved.directories
+      .filter((layer) => layer.enabled === true && layer.config !== null)
+      .map((layer) => layer.config);
   }
 
   /**
@@ -1802,10 +2113,12 @@ function mount(ctx, config, cleanups) {
     }
     const user = state.user.config ?? emptyConfig();
     const sessionId = sessionIdOf(context);
-    if (sessionId === undefined) return mergeLayers(user, null);
-    const { root } = workspaceRootFor(sessionId);
-    if (root === null) return mergeLayers(user, null);
-    return mergeLayers(user, state.workspaces.get(root)?.config ?? null);
+    if (sessionId === undefined) return mergeLayerStack(user, []);
+    const resolved = sessionWorkspaceLayers(sessionId, { cacheOnly: true });
+    const configs = resolved.directories
+      .filter((layer) => layer.enabled === true && layer.config !== null)
+      .map((layer) => layer.config);
+    return mergeLayerStack(user, configs);
   }
 
   /**
@@ -2073,29 +2386,44 @@ function mount(ctx, config, cleanups) {
    * one root this view is about (which is also how a root the registry lists
    * but the cache has not seen is picked up).
    * @param sessionId - the `?session=` value, or null.
-   * @returns `{sessionId, path, reason, config}`.
+   * @param directoryId - the selected directory-layer `id`, or null for the
+   *   main directory (g-112). The selection can only name one of this session's
+   *   own environment directories; anything else is a named refusal, never a
+   *   guess at another directory.
+   * @returns `{sessionId, path, root, id, reason, config, directories, ...}`.
    */
-  function workspaceContext(sessionId) {
-    if (sessionId === null || sessionId.length === 0) {
-      return {
-        sessionId: null,
-        path: null,
-        reason: 'no ?session= was supplied, so the workspace layer is inactive for this view',
-        config: null,
-      };
+  function workspaceContext(sessionId, directoryId = null) {
+    const dir = typeof directoryId === 'string' && directoryId.length > 0 ? directoryId : null;
+    const resolved = sessionWorkspaceLayers(sessionId);
+    let selected = null;
+    if (resolved.directories.length > 0) {
+      if (dir === null) selected = resolved.directories[0];
+      else {
+        selected = resolved.directories.find(
+          (layer) => layer.id === dir || (layer.id === null && layer.root === dir),
+        ) ?? null;
+      }
     }
-    const { root, reason } = workspaceRootFor(sessionId);
-    if (root === null) return { sessionId, path: null, reason, config: null };
-    const layer = loadWorkspace(root);
-    if (layer.error !== null) {
-      return {
-        sessionId,
-        path: layer.path,
-        reason: `${layer.error.code}: ${layer.error.message}`,
-        config: null,
-      };
+    let reason;
+    if (dir !== null && selected === null && resolved.directories.length > 0) {
+      reason = `workspace directory ${JSON.stringify(dir)} is not a directory of this session's environment`;
+    } else if (selected !== null) {
+      reason = selected.enabled ? null : selected.reason;
+    } else {
+      reason = resolved.reason;
     }
-    return { sessionId, path: layer.path, reason: null, config: layer.config };
+    return {
+      sessionId: sessionId ?? null,
+      path: selected?.path ?? null,
+      root: selected?.root ?? null,
+      id: selected?.id ?? null,
+      reason,
+      config: selected !== null && selected.enabled ? selected.config : null,
+      directories: resolved.directories,
+      environmentId: resolved.environmentId,
+      source: resolved.source,
+      mainRoot: resolved.mainRoot,
+    };
   }
 
   /**
@@ -2146,11 +2474,26 @@ function mount(ctx, config, cleanups) {
     } catch {
       return null;
     }
-    return new Set(
-      (Array.isArray(list) ? list : [])
-        .map((workspace) => workspaceRootOf(workspace, registry).root)
-        .filter((path) => typeof path === 'string' && path.length > 0),
-    );
+    const roots = new Set();
+    const add = (resolved) => {
+      for (const entry of resolved.directories) {
+        if (entry.problem !== null || entry.root === null) continue;
+        if (resolved.source === 'environment' && directoryProblemOf(entry.root) !== null) continue;
+        roots.add(entry.root);
+      }
+    };
+    for (const workspace of Array.isArray(list) ? list : []) {
+      add(workspaceDirectoriesOf(workspace, registry));
+      const sessionIds = Array.isArray(workspace?.sessionIds) ? workspace.sessionIds : [];
+      const extra = new Set();
+      for (const sessionId of sessionIds) {
+        if (typeof sessionId !== 'string' || sessionId.length === 0) continue;
+        const record = environmentRecordOfSession(sessionId);
+        if (record.kind === 'recorded') extra.add(record.id);
+      }
+      for (const environmentId of extra) add(workspaceDirectoriesOf(workspace, registry, environmentId));
+    }
+    return roots;
   }
 
   /**
@@ -2248,9 +2591,13 @@ function mount(ctx, config, cleanups) {
    */
   async function handleSnapshot(url, res) {
     const sessionId = url.searchParams.get('session');
-    const workspace = workspaceContext(sessionId);
+    const directory = directoryParamOf(url, null);
+    const workspace = workspaceContext(sessionId, directory);
     const userConfig = state.user.config ?? emptyConfig();
-    const resolved = mergeLayers(userConfig, workspace.config);
+    const workspaceConfigs = workspace.directories
+      .filter((layer) => layer.enabled === true && layer.config !== null)
+      .map((layer) => layer.config);
+    const resolved = mergeLayerStack(userConfig, workspaceConfigs);
     const target = probeTarget(sessionId);
 
     // Probe 1 appends one section nothing else would contain. If it is missing
@@ -2336,6 +2683,11 @@ function mount(ctx, config, cleanups) {
           path: workspace.path,
           reason: workspace.config === null ? workspace.reason : null,
         },
+        // g-112: every directory layer of the session's environment, in the
+        // environment's own order. The list is where a client gets the `id` it
+        // may pass back as `dir`; `workspace` above stays the selected layer's
+        // g-111 view (the main directory when no `dir` is given).
+        workspaceLayers: workspaceLayersView(workspace),
         // Revision 9. `effective` is what this session's assembly will do;
         // `user`/`workspace` are the layers' own stated values (`null` when a
         // layer states nothing, which is not the same as `false` and is what
@@ -2343,7 +2695,7 @@ function mount(ctx, config, cleanups) {
         // It lives under `layers` rather than at the top level so a Revision 8
         // client's exact-key assertion on the snapshot body still holds.
         interpolate: {
-          effective: effectiveInterpolate(userConfig, workspace.config),
+          effective: effectiveInterpolateStack(userConfig, workspaceConfigs),
           user: interpolateFlagOf(state.user.config) ?? null,
           workspace: interpolateFlagOf(workspace.config) ?? null,
         },
@@ -2359,13 +2711,19 @@ function mount(ctx, config, cleanups) {
    * @param res - the Node response.
    */
   function handleReadOverrides(url, res) {
-    const workspace = workspaceContext(url.searchParams.get('session'));
+    const workspace = workspaceContext(url.searchParams.get('session'), directoryParamOf(url, null));
     const userConfig = state.user.config ?? emptyConfig();
-    const merged = mergeLayers(userConfig, workspace.config);
+    const workspaceConfigs = workspace.directories
+      .filter((layer) => layer.enabled === true && layer.config !== null)
+      .map((layer) => layer.config);
+    const merged = mergeLayerStack(userConfig, workspaceConfigs);
     sendJson(res, 200, {
       ok: true,
       user: userLayerView(),
       workspace: workspaceLayerView(workspace),
+      // g-112: the ordered directory layers with the identifiers a later
+      // request may select (`dir=<id>`), each with its own content.
+      workspaceLayers: workspaceLayersView(workspace),
       merged: { overrides: merged.overrides },
     });
   }
@@ -2374,10 +2732,11 @@ function mount(ctx, config, cleanups) {
    * Resolve the config path one write targets.
    * @param layer - the requested layer.
    * @param sessionId - the session id from the body or query, or null.
+   * @param directoryId - the selected directory-layer id, or null for the main directory.
    * @returns `{path, root}`; `root` is null for the user layer.
    * @throws {OverrideError} for an unknown layer or an unresolvable workspace.
    */
-  function targetFor(layer, sessionId) {
+  function targetFor(layer, sessionId, directoryId = null) {
     if (!LAYERS.includes(layer)) {
       throw new OverrideError('unknown-layer', `"layer" must be one of ${LAYERS.join(', ')}`);
     }
@@ -2385,8 +2744,11 @@ function mount(ctx, config, cleanups) {
     if (sessionId === null || sessionId.length === 0) {
       throw new OverrideError('workspace-unresolved', 'layer "workspace" requires a "session" id to resolve the workspace root');
     }
-    const { root, reason } = workspaceRootFor(sessionId);
-    if (root === null) throw new OverrideError('workspace-unresolved', reason ?? 'cannot resolve a workspace for this session');
+    const context = workspaceContext(sessionId, directoryId);
+    const root = context.id;
+    if (root === null || root === undefined) {
+      throw new OverrideError('workspace-unresolved', context.reason ?? 'cannot resolve a workspace for this session');
+    }
     // Revision 13 (audit D1): the write target's resolution and the F1 judgement
     // must range over the SAME set of layers. `workspaceRootFor` resolves
     // through `workspaceRegistry.list()`, while {@link armedLayers} ranges over
@@ -2475,11 +2837,12 @@ function mount(ctx, config, cleanups) {
    * Resolve a layer for a read-only stage 2 view (history, diff, export).
    * @param layer - `user` | `workspace`.
    * @param sessionId - the session id, or null.
+   * @param directoryId - the selected directory-layer id, or null for the main directory.
    * @returns `{layer, session, path, config, reason}`; `path` is null when the
    *   layer could not be resolved at all.
    * @throws {OverrideError} for an unknown layer.
    */
-  function layerFor(layer, sessionId) {
+  function layerFor(layer, sessionId, directoryId = null) {
     if (!LAYERS.includes(layer)) {
       throw fail('unknown-layer', `"layer" must be one of ${LAYERS.join(', ')}`);
     }
@@ -2492,7 +2855,7 @@ function mount(ctx, config, cleanups) {
         reason: state.user.error === null ? null : `${state.user.error.code}: ${state.user.error.message}`,
       };
     }
-    const workspace = workspaceContext(sessionId);
+    const workspace = workspaceContext(sessionId, directoryId);
     return {
       layer,
       session: sessionId ?? null,
@@ -2545,7 +2908,7 @@ function mount(ctx, config, cleanups) {
   function handleHistory(url, res) {
     const layer = url.searchParams.get('layer');
     const { sessionFilter, scopeSession } = readScopeOf(url);
-    const view = layerFor(layer, scopeSession);
+    const view = layerFor(layer, scopeSession, directoryParamOf(url, null));
     const history = readLayerHistory(view.path ?? userConfigPath());
     const pageLimit = resolvePageLimit(url.searchParams.get('limit'));
     const pageOffset = resolvePageOffset(url.searchParams.get('offset'));
@@ -2608,7 +2971,7 @@ function mount(ctx, config, cleanups) {
     for (const name of names) {
       if (!LAYERS.includes(name)) throw fail('unknown-layer', `"layer" must be one of ${LAYERS.join(', ')}`);
     }
-    const workspace = workspaceContext(url.searchParams.get('session'));
+    const workspace = workspaceContext(url.searchParams.get('session'), directoryParamOf(url, null));
     const views = { user: userLayerView(), workspace: workspaceLayerView(workspace) };
     // Revision 53: no `customOverridesOnly` pass any more — what the layer view
     // holds is what the document carries. The view's own `path` is *not* copied
@@ -2760,7 +3123,7 @@ function mount(ctx, config, cleanups) {
     if ((fromRaw === null || fromRaw.length === 0) && (toRaw === null || toRaw.length === 0)) {
       throw fail('missing-diff-selector', 'supply ?from= and/or ?to= (a history id or "current")');
     }
-    const view = layerFor(layer, scopeSession);
+    const view = layerFor(layer, scopeSession, directoryParamOf(url, null));
     const history = readLayerHistory(view.path ?? userConfigPath());
     const inputs = { layer, session: sessionFilter, config: view.config, history };
     const from = diffSide(fromRaw, toRaw !== null && toRaw.length > 0, inputs);
@@ -2823,7 +3186,7 @@ function mount(ctx, config, cleanups) {
     const sessionFilter = clean(body?.session) ?? clean(url.searchParams.get('session'));
     const workspaceScope = clean(body?.workspace) ?? clean(url.searchParams.get('workspace'));
     const scopeSession = sessionFilter ?? workspaceScope;
-    const target = targetFor(layer, scopeSession);
+    const target = targetFor(layer, scopeSession, directoryParamOf(url, body));
     const current = writableConfig(target.path);
     const history = readLayerHistory(target.path);
     const { overrides, structure, target: wanted } = rollbackOverrides(
@@ -2980,7 +3343,7 @@ function mount(ctx, config, cleanups) {
       const imported = document.layers[name];
       let target;
       try {
-        target = targetFor(name, sessionId);
+        target = targetFor(name, sessionId, directoryParamOf(url, body));
       } catch (error) {
         if (imported.length === 0 && error instanceof OverrideError) {
           skipped.push({ layer: name, reason: error.message, entries: 0 });
@@ -3977,10 +4340,13 @@ function mount(ctx, config, cleanups) {
    */
   function handleReadInterpolate(url, res) {
     const sessionId = url.searchParams.get('session');
-    const workspace = workspaceContext(sessionId);
+    const workspace = workspaceContext(sessionId, directoryParamOf(url, null));
+    const workspaceConfigs = workspace.directories
+      .filter((layer) => layer.enabled === true && layer.config !== null)
+      .map((layer) => layer.config);
     sendJson(res, 200, {
       ok: true,
-      interpolateCustom: effectiveInterpolate(state.user.config ?? emptyConfig(), workspace.config),
+      interpolateCustom: effectiveInterpolateStack(state.user.config ?? emptyConfig(), workspaceConfigs),
       layers: {
         user: interpolateFlagOf(state.user.config) ?? null,
         workspace: interpolateFlagOf(workspace.config) ?? null,
@@ -4030,7 +4396,7 @@ function mount(ctx, config, cleanups) {
     const sessionId = typeof body?.session === 'string' && body.session.length > 0
       ? body.session
       : url.searchParams.get('session');
-    const target = targetFor(layer, sessionId);
+    const target = targetFor(layer, sessionId, directoryParamOf(url, body));
     const current = writableConfig(target.path);
     const next = withState(current, nextState);
     const resulting = switchStateOf(next);
@@ -4044,9 +4410,9 @@ function mount(ctx, config, cleanups) {
     // (Revision 15: `expandReservedSection` inside `assembleHandler`).
     sendJson(res, 200, withWarnings({
       ok: true,
-      interpolateCustom: effectiveInterpolate(
+      interpolateCustom: effectiveInterpolateStack(
         state.user.config ?? emptyConfig(),
-        workspaceConfigFor(sessionId),
+        workspaceConfigsFor(sessionId),
       ),
       layer,
       state: resulting,
@@ -4118,7 +4484,7 @@ function mount(ctx, config, cleanups) {
     const sessionId = typeof body?.session === 'string' && body.session.length > 0
       ? body.session
       : url.searchParams.get('session');
-    const target = targetFor(layer, sessionId);
+    const target = targetFor(layer, sessionId, directoryParamOf(url, body));
     const current = writableConfig(target.path);
     const at = current.overrides.findIndex((entry) => entry.name === override.name);
     const before = at === -1 ? null : current.overrides[at];
@@ -4189,6 +4555,7 @@ function mount(ctx, config, cleanups) {
   function handleDeleteOverride(url, res) {
     const layer = url.searchParams.get('layer');
     const sessionId = url.searchParams.get('session');
+    const directory = directoryParamOf(url, null);
     // The shape check first, exactly as `PUT` does it: a request that names no
     // layer this plugin has is a 400 whatever else it carries.
     if (!LAYERS.includes(layer)) {
@@ -4203,11 +4570,11 @@ function mount(ctx, config, cleanups) {
       );
     }
     if (reset) {
-      handleResetLayer(layer, sessionId, res);
+      handleResetLayer(layer, sessionId, res, directory);
       return;
     }
     if (legacy) {
-      handleLegacyClear(layer, sessionId, res);
+      handleLegacyClear(layer, sessionId, res, directory);
       return;
     }
     const name = url.searchParams.get('name');
@@ -4218,7 +4585,7 @@ function mount(ctx, config, cleanups) {
       throw new OverrideError('name-too-long', `"name" exceeds ${MAX_NAME_LENGTH} characters`);
     }
     assertDeletableName(name);
-    const target = targetFor(layer, sessionId);
+    const target = targetFor(layer, sessionId, directory);
     const current = writableConfig(target.path);
     const at = current.overrides.findIndex((entry) => entry.name === name);
     const { config, removed } = removeOverride(current, name);
@@ -4266,7 +4633,8 @@ function mount(ctx, config, cleanups) {
    * @param res - the Node response.
    */
   function handleResetLayer(layer, sessionId, res) {
-    const target = targetFor(layer, sessionId);
+    const directory = arguments.length > 3 ? arguments[3] : null;
+    const target = targetFor(layer, sessionId, directory);
     const current = writableConfig(target.path);
     const removed = current.overrides.slice();
     if (removed.length === 0) {
@@ -4343,7 +4711,8 @@ function mount(ctx, config, cleanups) {
    * @param res - the Node response.
    */
   function handleLegacyClear(layer, sessionId, res) {
-    const target = targetFor(layer, sessionId);
+    const directory = arguments.length > 3 ? arguments[3] : null;
+    const target = targetFor(layer, sessionId, directory);
     const current = writableConfig(target.path);
     const { removed, next } = legacyPlan(current.overrides, interpolateFlagOf(current));
     if (removed.length === 0) {
@@ -4839,7 +5208,7 @@ function mount(ctx, config, cleanups) {
     }
     const presetId = validatePresetId(rawPresetId);
     const sessionId = presetSessionOf(body, url);
-    const target = targetFor('workspace', sessionId);
+    const target = targetFor('workspace', sessionId, directoryParamOf(url, body));
     const current = writableConfig(target.path);
     const file = writablePresets();
     const at = new Date().toISOString();
@@ -4954,7 +5323,7 @@ function mount(ctx, config, cleanups) {
     }
     const presetId = validatePresetId(rawPresetId);
     const sessionId = presetSessionOf(body, url);
-    const target = targetFor('workspace', sessionId);
+    const target = targetFor('workspace', sessionId, directoryParamOf(url, body));
     const current = writableConfig(target.path);
     const file = writablePresets();
     const at = new Date().toISOString();

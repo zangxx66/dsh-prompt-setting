@@ -625,5 +625,8 @@
       inspOrder: 'order {order}',
       assemblyDeliveryBasisCommitted: 'El texto confirmado ya coincide con esta sección (paso sin cambios, no se reenvió)',
       inspTabsLabel: 'Vistas de inyección de prompt',
+      workspaceDirHeading: 'Capas de directorio del espacio de trabajo',
+      workspaceDirAria: 'Elegir una capa de directorio del espacio de trabajo',
+      workspaceDirPrimary: 'Directorio principal',
     };
     Object.assign(LOCALE_DICTS, { es });

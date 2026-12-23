@@ -21115,3 +21115,84 @@ test('client g-109: full (>=640) and compact (480–639) keep the g-086 styles b
 });
 
 // #endregion
+
+test('client: g-112 the scope picker lists workspace directory layers and saves to the chosen one', async () => {
+  const r0 = '/w/g112-layer-r0';
+  const r1 = '/w/g112-layer-r1';
+  const layers = [
+    {
+      id: r0,
+      root: r0,
+      path: `${r0}/.dsh-prompt-setting/overrides.json`,
+      enabled: true,
+      reason: null,
+      overrides: [],
+      primary: true,
+    },
+    {
+      id: r1,
+      root: r1,
+      path: `${r1}/.dsh-prompt-setting/overrides.json`,
+      enabled: true,
+      reason: null,
+      overrides: [],
+      primary: false,
+    },
+  ];
+  const snapshot = snapshotFixture();
+  snapshot.layers = {
+    ...snapshot.layers,
+    workspace: { enabled: true, path: layers[0].path, reason: null },
+    workspaceLayers: layers,
+  };
+  const overrides = overridesFixture({
+    workspace: { layer: 'workspace', enabled: true, path: layers[0].path, reason: null, overrides: [] },
+    workspaceLayers: layers,
+  });
+  const page = makeOpenPage({
+    useSessions: sessionsHook(WORKSPACE_SESSIONS),
+    useWorkspaces: workspacesHook(workspacesFixture()),
+    responses: defaultResponses({
+      [PATHS.snapshot]: { payload: snapshot },
+      [PATHS.overrides]: { payload: overrides },
+    }),
+  });
+  let tree = await page.flush();
+  const options = collect(
+    tree,
+    (node) => node.props && node.props['data-action'] === 'select-workspace-directory',
+  );
+  assert.equal(options.length, 2, 'the picker lists every directory layer');
+  assert.deepEqual(
+    options.map((node) => node.props['data-workspace-directory']),
+    [r0, r1],
+    'each option carries the identifier the host returned, not a path invented here',
+  );
+  assert.ok(strings(options[0]).join(' ').includes(r0), 'the label names the first directory');
+  assert.ok(strings(options[1]).join(' ').includes(r1), 'and distinguishes the same workspace\'s other directory');
+  assert.equal(options[0].props['data-selected'], 'true', 'the main directory is the default selection');
+
+  // Selecting the additional directory moves the write target and re-reads with `dir=`.
+  clickNode(options[1]);
+  tree = await page.flush();
+  const selected = collect(
+    tree,
+    (node) => node.props && node.props['data-action'] === 'select-workspace-directory' && node.props['data-selected'] === 'true',
+  );
+  assert.equal(selected.length, 1);
+  assert.equal(selected[0].props['data-workspace-directory'], r1);
+  const lastRead = page.router.calls.filter((call) => call.url.includes(`dir=${encodeURIComponent(r1)}`));
+  assert.ok(lastRead.length >= 2, 'snapshot and overrides were re-read with the selected directory id');
+
+  typeInto(tree, 'mine-text', 'EXTRA DIRECTORY TEXT');
+  tree = await page.flush();
+  clickButton(tree, { 'data-action': 'mine-save' });
+  tree = await page.flush();
+  const put = page.router.calls.filter((call) => call.init && call.init.method === 'PUT');
+  assert.equal(put.length, 1, 'one write');
+  const body = JSON.parse(put[0].init.body);
+  assert.equal(body.layer, 'workspace');
+  assert.equal(body.dir, r1, 'the write names the chosen directory layer');
+  assert.equal(body.session, 'a3');
+  assert.equal(body.section.text, 'EXTRA DIRECTORY TEXT');
+});

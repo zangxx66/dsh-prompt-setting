@@ -99,6 +99,27 @@ export function effectiveInterpolate(userConfig, workspaceConfig) {
 }
 
 /**
+ * The switch's effective value across an **ordered** workspace directory stack
+ * (g-112).
+ *
+ * Same rule as {@link effectiveInterpolate}: the last layer that states a
+ * boolean decides, an unstated layer inherits everything below it, and two
+ * unstated layers read as OFF. With one workspace config this is exactly
+ * {@link effectiveInterpolate}.
+ * @param userConfig - the validated user layer, or null.
+ * @param workspaceConfigs - the workspace directory configs, lowest first.
+ * @returns whether the plugin expands「我的 Prompt」for this assembly.
+ */
+export function effectiveInterpolateStack(userConfig, workspaceConfigs) {
+  let stated = interpolateFlagOf(userConfig);
+  for (const config of Array.isArray(workspaceConfigs) ? workspaceConfigs : []) {
+    const flag = interpolateFlagOf(config);
+    if (flag !== undefined) stated = flag;
+  }
+  return stated === true;
+}
+
+/**
  * The stored「我的 Prompt」text of one layer config, or null.
  *
  * A `hide` entry carries no text and takes the section out of the prompt

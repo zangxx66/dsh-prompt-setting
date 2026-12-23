@@ -1,4 +1,33 @@
 // 本文件是 client.js 的片段，不是独立模块，不得单独 parse/lint/执行。
+      const deletePreset = async (id) => {
+        setPresetStatus({ kind: 'saving', error: null });
+        setBusy(true);
+        const result = await requestJson(`${PRESETS_PATH}?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+        setBusy(false);
+        if (!result.ok) {
+          setPresetStatus({ kind: 'error', error: result.error });
+          setNotice({ tone: 'error', text: errorText(t, result.error) });
+          return;
+        }
+        // The editor must not keep pointing at an entry that is gone: it would
+        // send its id on the next save and be answered `404 preset-not-found`.
+        // An open dialog on that entry closes with it (review R3): its subject
+        // no longer exists. (Checked before the draft is cleared, so the editor
+        // dialog is recognised by the id it was opened on.)
+        if (presetDialog !== null && (presetDialog.kind === 'apply' ? presetDialog.presetId === id : presetDraft.id === id)) {
+          setPresetDialog(null);
+        }
+        if (presetDraft.id === id) setPresetDraft({ id: null, name: '', action: 'replace', text: '', tagIds: [] });
+        setPresetStatus({ kind: 'saved', error: null });
+        const restored = result.payload && typeof result.payload.restoredWorkspaces === 'number'
+          ? result.payload.restoredWorkspaces
+          : 0;
+        setNotice({
+          tone: 'success',
+          text: fmt(t(restored > 0 ? 'presetDeletedRestoredNotice' : 'presetDeletedNotice'), { count: restored }),
+        });
+        setReload((value) => value + 1);
+      };
       /**
        * g-082: the library's tag writes.
        *
@@ -183,6 +212,13 @@
         ? presetDraft.name.trim().length > 0 || presetDraft.text.length > 0 || presetDraftTagIds.length > 0
         : presetDirty;
 
+      // g-112: moving the session scope also returns the directory-layer choice
+      // to the main directory — the previous session's id belongs to its own
+      // environment and must not be sent for this one.
+      const selectSession = (value) => {
+        setSelection(value);
+        setMineDir(null);
+      };
       const actions = {
         refresh: () => setReload((value) => value + 1),
         // The「更改」switch: the same button opens and shuts the picker (`aria-expanded` reports it).
@@ -196,6 +232,15 @@
         setView,
         setMineLayer: (value) => {
           setMineLayer(value === 'workspace' ? 'workspace' : 'user');
+          setMineWarnings([]);
+          setMineStatus({ kind: 'idle', error: null });
+        },
+        // g-112: the「查看范围」picker's directory-layer option — choosing one
+        // also moves the write target to the workspace layer (that directory is
+        // a workspace layer), never to the user layer.
+        selectWorkspaceDirectory: (id) => {
+          setMineLayer('workspace');
+          setMineDir(typeof id === 'string' && id.length > 0 ? id : null);
           setMineWarnings([]);
           setMineStatus({ kind: 'idle', error: null });
         },
@@ -447,7 +492,7 @@
             return { ...current, [key]: Math.min(SCOPE_GROUP_MAX, value + SCOPE_GROUP_STEP) };
           }),
         pickSession: (id) => {
-          setSelection(id);
+          selectSession(id);
           // g-047: the box holds the user's own words. Picking a row moves the
           // selection and nothing else — the query keeps filtering the list, and
           // 「当前选中」 is shown by the summary, the `session-current` line and
@@ -457,7 +502,7 @@
         },
         useCurrent: () => {
           if (seat.currentId.length === 0) return;
-          setSelection(seat.currentId);
+          selectSession(seat.currentId);
           // g-047: same rule as pickSession — the search box is not a label.
           setSessionActive(-1);
           closeScope();
@@ -465,7 +510,7 @@
         useTypedId: () => {
           const id = sessionQuery.trim();
           if (id.length === 0) return;
-          setSelection(id);
+          selectSession(id);
           setSessionActive(-1);
           closeScope();
         },
@@ -483,7 +528,7 @@
           if (key === 'Enter') {
             const picked = sessionVisible[sessionActive] || sessionVisible[0];
             if (picked) {
-              setSelection(picked.id);
+              selectSession(picked.id);
               // g-047: as with a click, Enter moves the selection only — the
               // typed query survives, so the next Enter still resolves the row
               // it highlights instead of hunting a title as if it were an id.
@@ -493,7 +538,7 @@
             }
             const typed = sessionQuery.trim();
             if (typed.length > 0) {
-              setSelection(typed);
+              selectSession(typed);
               closeScope();
             }
             return;
@@ -504,11 +549,11 @@
           }
         },
         applyManual: () => {
-          setSelection(manualId.trim().length > 0 ? manualId.trim() : GLOBAL_SESSION);
+          selectSession(manualId.trim().length > 0 ? manualId.trim() : GLOBAL_SESSION);
           closeScope();
         },
         useGlobal: () => {
-          setSelection(GLOBAL_SESSION);
+          selectSession(GLOBAL_SESSION);
           setSessionQuery('');
           setSessionActive(-1);
           closeScope();
@@ -718,6 +763,8 @@
         manualId,
         tab,
         mineLayer,
+        mineDir,
+        workspaceDirLayers: ovs.data && Array.isArray(ovs.data.workspaceLayers) ? ovs.data.workspaceLayers : [],
         mineText,
         // g-058 (Revision 36): the mode the box is showing (`replace` | `append`)
         // and the mode this layer's file stores (`null` = the layer states none).

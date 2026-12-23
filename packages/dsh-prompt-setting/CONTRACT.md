@@ -8978,3 +8978,145 @@ degradations (missing defaultEnvironmentId / environments / mainDirectory
 throws / mainDirectory returns nothing) and "a broken row never borrows another
 root"; `test/stage2.test.mjs` covers export/import root validation through
 `mainDirectory`. `test/boot.test.mjs` pins `0.4.0-alpha.1` in and `0.5.0-0` out.
+
+## 27. g-112 — DSH 0.4 workspace environments: ordered multi-directory prompt layers
+
+DSH 0.4.0-alpha.1's workspace store v3 lets one Session follow an environment
+whose `resources` array is an **ordered** list of local directories. §26 layered
+only the default environment's main directory; this section layers every
+directory of the environment the Session actually follows.
+
+### 27.1 Source of the directory list
+
+The environment id comes from the Session log's **last** `environment/change`
+record — the Host-only `environment` projection when it is readable (its state
+is `{id}` or `null`), otherwise the last committed `environment/change` event.
+A record whose id is not a non-empty string is a named refusal, never a fallback
+to another environment. With no record, the owning workspace's
+`defaultEnvironmentId` environment is used (the same default-follow rule
+`dsh-session-environment` applies).
+
+`workspaceRegistry.environments.get(id).resources` is read in order (the first
+resource is the main directory). DSH 0.2.3–0.3.x and the g-111 environment face
+have no `get`: `environments.mainDirectory(id)` supplies one directory exactly
+as §26 defined, and a row with neither `defaultEnvironmentId` nor an
+environments face still falls back to `workspace.path`. Those legacy paths are
+byte-for-byte the g-111 results. `workspaceDirectoriesOf(workspace, registry,
+environmentId)` in `core/workspace-root.js` is the one resolver; `workspaceRootOf`
+keeps the g-111 single-root answer (the primary directory).
+
+### 27.2 Layer order and merge
+
+The order, lowest to highest, is **user layer → `resources` order directories**.
+A later directory overrides an earlier one for the same ordinary section name
+(and keeps the position the earlier entry held). The reserved 「我的 Prompt」
+section is folded through the existing append/replace semantics in that same
+order: an `append` at a higher directory stacks after the text derived from
+everything below it, a `replace` takes over, `hide` still wins. The
+interpolation switch follows the same statedness rule: the last layer that
+states a boolean wins, an unstated layer inherits, and no statement is OFF.
+`core/overrides.js` `mergeLayerStack(userConfig, workspaceConfigs)` and
+`core/interpolate.js` `effectiveInterpolateStack` are these two folds; for one
+workspace config they equal `mergeLayers` / `effectiveInterpolate`.
+
+### 27.3 Directory layers in the responses and selecting one
+
+Both read faces list the session environment's **ordered** directory layers:
+
+- `GET /prompt-setting/snapshot` → `layers.workspaceLayers`
+- `GET /prompt-setting/overrides` → `workspaceLayers` (top level)
+
+Each entry is `{id, root, path, enabled, reason, overrides, primary}`: `id` is
+the directory root (an opaque identifier to the client — it is only ever matched
+against this session's resolved list), `root` is the directory, `path` is that
+directory's `.dsh-prompt-setting/overrides.json`, `primary` marks `resources[0]`,
+and `enabled` / `reason` / `overrides` are the layer's own state. `id` is `null`
+for an unusable entry, so a client cannot select it.
+
+The optional **`dir`** request parameter (JSON body or query string; `directory`
+is accepted as an alias) selects one of those entries for the request. Without
+it the main directory (`resources[0]`) is the selected layer — g-111's default
+view. The selection applies uniformly to snapshot, overrides read/write/delete,
+history, diff, rollback, interpolate read/write, import and preset apply /
+unapply. `snapshot.layers.workspace`, `overrides.workspace`,
+`overrides.workspace.path`, `history/diff` layer views and the write target all
+describe the selected directory's own file; a write with `dir` writes only that
+directory's `overrides.json`. An id that is not in the session's current
+directory list is `400 workspace-unresolved` naming the reason and writes
+nothing. `dir` is never a path trusted from the client: it must match an id the
+Host itself just resolved.
+
+The user layer is untouched by `dir`. The legacy `layers.workspace` view stays
+the selected layer's g-111 shape; a client that does not send `dir` and does not
+read `workspaceLayers` sees the previous behaviour exactly. `layers.interpolate`
+keeps `effective` for the stack and states the selected layer's own flag in
+`workspace`; `interpolate`'s read face reports the same.
+
+### 27.4 Failure isolation
+
+Every failure below is reported on the affected entry as `enabled:false` plus a
+`reason`, does not throw, does not contribute to assembly, and never guesses,
+reads or writes another directory:
+
+- `environments.get(id)` throws, returns no environment, or the environment's
+  `resources` is missing/not an array/empty;
+- a resource is not an object, has a `kind` other than `"dir"`, or lacks a
+  non-empty `path`; a path is not absolute, contains `..` or a control character,
+  or names a filesystem root;
+- a 0.4 environment directory does not exist, is not a directory, or cannot be
+  inspected.
+
+The filesystem check applies only to directories that came from
+`environments.get(...).resources`; the legacy `workspace.path` and
+`mainDirectory` paths keep the exact g-111 behaviour (a missing config file is
+an empty enabled layer). A directory repeated in `resources` (also with a
+redundant trailing separator) participates once, at its first position; the
+order is otherwise exactly the environment's order. A throwing `get` does not
+fall back to the legacy row. `workspaceLayerExports` and
+`registeredWorkspaceRoots` cover every environment directory of every listed
+workspace (its default environment and any environment a listed Session
+records), so export returns those roots, import restores them, and
+`presets.applied[].workspaceRoot` validation accepts them. Unregistered roots
+remain skipped by import (with the existing `skipped` explanation) and a
+malformed root is still `400 invalid-workspace-root`; old export documents keep
+importing.
+
+The in-memory layer cache is still keyed by directory root, so two workspaces
+sharing one directory see one layer record and one `.dsh-prompt-setting/
+overrides.json`. `refreshWorkspaces` loads every directory of each workspace's
+default environment plus directories of environments recorded by its Sessions.
+The assembly path (`resolvedFor`) reads that cache only via
+`sessionWorkspaceLayers(sessionId, {cacheOnly: true})` — CONTRACT §5.5 still
+holds: no IO in the waterfall listener.
+
+### 27.5 Client 「查看范围」
+
+When the selected session is on DSH 0.4 and its environment has directory
+layers, the「查看范围」picker body lists one selectable option per layer
+(`data-region="workspace-directories"`, `data-action="select-workspace-directory"`,
+`data-workspace-directory="<id>"`). The option's label is the directory's full
+root path (so two directories of one workspace are distinguishable), with the
+primary option also marked「主目录 / Main directory」. An unusable layer stays
+visible, is disabled, and shows its reason. Selecting an option moves 「我的
+Prompt」's write target to the workspace layer and sends `dir=<id>` on the
+snapshot / overrides reads, the save, restore-default and interpolate writes;
+selecting the primary option returns to the no-`dir` (g-111) requests. The
+existing user/workspace layer tabs and the main-directory option keep their
+previous behaviour. Drafts are keyed by the selected directory root, and
+switching the session scope resets the selection to the main directory. New UI
+copy uses three locale keys in all eight dictionaries (`workspaceDirHeading`,
+`workspaceDirAria`, `workspaceDirPrimary`).
+
+### 27.6 Tests
+
+`test/workspace-directories.test.mjs` covers the pure resolver (order, dedupe,
+malformed resources, explicit-vs-default environment, legacy fallbacks,
+fail-safe reasons) and the two stack folds. `test/route.test.mjs` covers the
+multi-directory snapshot/assembly merge, session-recorded environment selection
+(projection and last-event), directed reads/writes with unknown ids refused, the
+fail-safe resource matrix, a shared directory across two workspaces,
+export/import round-trip and unregistered-root skip. `test/client.test.mjs`
+covers the directory options in「查看范围」, the selected option's `dir` query and
+the `dir` on the save body. `test/client-source.test.mjs`'s segment table and
+the docs' line tables are re-synchronised to the new 27-segment layout (the
+`13/14/15` boundaries were shifted to keep every segment ≤1200 lines).

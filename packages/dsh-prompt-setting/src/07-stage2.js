@@ -1,7 +1,10 @@
 // 本文件是 client.js 的片段，不是独立模块，不得单独 parse/lint/执行。
-    function layerQuery(layer, sessionArg) {
+    function layerQuery(layer, sessionArg, directoryId) {
       const parts = [`layer=${encodeURIComponent(layer)}`];
       if (sessionArg !== null) parts.push(`session=${encodeURIComponent(sessionArg)}`);
+      if (layer === 'workspace' && typeof directoryId === 'string' && directoryId.length > 0) {
+        parts.push(`dir=${encodeURIComponent(directoryId)}`);
+      }
       return parts.join('&');
     }
 

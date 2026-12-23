@@ -30,6 +30,7 @@ const PING_PATH = '/prompt-setting/ping';
 const SNAPSHOT_PATH = '/prompt-setting/snapshot';
 const OVERRIDES_PATH = '/prompt-setting/overrides';
 const IMPORT_PATH = '/prompt-setting/import';
+const EXPORT_PATH = '/prompt-setting/export';
 const UPDATE_CHECK_PATH = '/prompt-setting/update-check';
 const UPDATE_APPLY_PATH = '/prompt-setting/update-apply';
 const UPDATE_APPLY_CANCEL_PATH = '/prompt-setting/update-apply/cancel';
@@ -4288,4 +4289,548 @@ test('assembly-status g-100 resume: terminal unavailable codes are distinguishab
   assert.equal(payload.committed.available, false);
   assert.equal(payload.committed.code, 'no-service');
   assert.notEqual(payload.committed.code, 'not-in-store');
+});
+
+// ───── g-112: DSH 0.4 workspace environments with several local directories ─────
+
+/** Create one directory layer with an optional config file. */
+function g112Directory(root, overrides) {
+  mkdirSync(root, { recursive: true });
+  if (overrides !== undefined) {
+    mkdirSync(join(root, '.dsh-prompt-setting'), { recursive: true });
+    writeFileSync(
+      join(root, '.dsh-prompt-setting', 'overrides.json'),
+      JSON.stringify({ version: 1, overrides }),
+      'utf8',
+    );
+  }
+  return root;
+}
+
+/** One 0.4 `DirectoryResource`. */
+function g112Resource(path) {
+  return { kind: 'dir', path };
+}
+
+/** A minimal 0.4 `workspaceRegistry.environments` double: `get(id)` only. */
+function g112EnvironmentStore(environments) {
+  return {
+    get(id) {
+      if (!Object.prototype.hasOwnProperty.call(environments, id)) return undefined;
+      return {
+        id,
+        resources: environments[id],
+        createdAt: '2024-01-01T00:00:00.000Z',
+        updatedAt: '2024-01-01T00:00:00.000Z',
+      };
+    },
+  };
+}
+
+/** A Session double whose Host-only `environment` projection holds `id`. */
+function g112ProjectionSession(environmentId) {
+  return {
+    surface: { systemNodes: [] },
+    readonlyView() {
+      return {
+        getState(key) {
+          if (key !== 'environment') return undefined;
+          return { value: environmentId === null ? null : { id: environmentId }, meta: {} };
+        },
+        snapshotEvents() {
+          return [];
+        },
+      };
+    },
+  };
+}
+
+/** A Session double that only exposes committed `environment/change` events. */
+function g112EventsSession(events) {
+  return {
+    surface: { systemNodes: [] },
+    readonlyView() {
+      return {
+        snapshotEvents() {
+          return events;
+        },
+      };
+    },
+  };
+}
+
+function g112Alpha(payload) {
+  return payload.effective.sections.find((section) => section.name === ALPHA)?.text;
+}
+
+test('g-112 workspace: ordered environment directories merge user → R0 → R1', async () => {
+  const r0 = g112Directory(join(home, 'g112-order-r0'), [
+    { name: ALPHA, action: 'replace', text: 'R0 ALPHA' },
+    { name: CUSTOM_SECTION_NAME, action: 'append', text: 'R0 MINE' },
+  ]);
+  const r1 = g112Directory(join(home, 'g112-order-r1'), [
+    { name: ALPHA, action: 'replace', text: 'R1 ALPHA' },
+    { name: 'project:beta', action: 'replace', text: 'R1 BETA' },
+    { name: CUSTOM_SECTION_NAME, action: 'append', text: 'R1 MINE' },
+  ]);
+  writeUserConfig([{ name: CUSTOM_SECTION_NAME, action: 'replace', text: 'USER MINE' }]);
+  const environments = g112EnvironmentStore({ 'g112-order-env': [g112Resource(r0), g112Resource(r1)] });
+  const row = {
+    id: 'g112-order-ws',
+    title: 'g112-order-ws',
+    defaultEnvironmentId: 'g112-order-env',
+    sessionIds: ['g112-order-s'],
+  };
+  const harness = mount({ workspaces: [row], environments });
+  const snapshot = json(await call(harness.route, { url: `${SNAPSHOT_PATH}?session=g112-order-s` }));
+  assert.equal(snapshot.layers.workspaceLayers.length, 2);
+  assert.deepEqual(snapshot.layers.workspaceLayers.map((layer) => layer.root), [r0, r1]);
+  assert.deepEqual(snapshot.layers.workspaceLayers.map((layer) => layer.primary), [true, false]);
+  assert.deepEqual(snapshot.layers.workspaceLayers.map((layer) => layer.id), [r0, r1]);
+  assert.deepEqual(snapshot.layers.workspaceLayers.map((layer) => layer.enabled), [true, true]);
+  assert.equal(g112Alpha(snapshot), 'R1 ALPHA', 'a later directory overrides an earlier same-name section');
+  assert.equal(
+    snapshot.effective.sections.find((section) => section.name === 'project:beta').text,
+    'R1 BETA',
+    'an undefeated section from the later directory survives',
+  );
+  assert.equal(
+    snapshot.effective.sections.find((section) => section.name === CUSTOM_SECTION_NAME).text,
+    'USER MINE\n\nR0 MINE\n\nR1 MINE',
+    'the reserved section is derived user → R0 → R1 with the existing append semantics',
+  );
+  assert.equal(
+    snapshot.layers.workspace.path,
+    join(r0, '.dsh-prompt-setting', 'overrides.json'),
+    'the legacy workspace view stays the main (lowest) directory',
+  );
+
+  // The real assembly path (not just the snapshot) resolves the same stack.
+  const assembly = await harness.ctx.systemPrompt.assemble({
+    agent: { id: 'g112-order-s' },
+    scope: { g112: 'scope' },
+  });
+  assert.equal(assembly.sections.find((section) => section.name === ALPHA).text, 'R1 ALPHA');
+  assert.match(
+    assembly.sections.find((section) => section.name === CUSTOM_SECTION_NAME).text,
+    /USER MINE\n\nR0 MINE\n\nR1 MINE/,
+  );
+});
+
+test('g-112 environment: a session environment/change record, not the default, selects the layer stack', async () => {
+  const d0 = g112Directory(join(home, 'g112-def-0'), [{ name: ALPHA, action: 'replace', text: 'DEFAULT R0' }]);
+  const d1 = g112Directory(join(home, 'g112-def-1'), [{ name: ALPHA, action: 'replace', text: 'DEFAULT R1' }]);
+  const a0 = g112Directory(join(home, 'g112-alt-0'), [{ name: ALPHA, action: 'replace', text: 'ALT R0' }]);
+  const a1 = g112Directory(join(home, 'g112-alt-1'), [{ name: ALPHA, action: 'replace', text: 'ALT R1' }]);
+  const environments = g112EnvironmentStore({
+    'g112-def-env': [g112Resource(d0), g112Resource(d1)],
+    'g112-alt-env': [g112Resource(a0), g112Resource(a1)],
+  });
+  const sessions = {
+    get(id) {
+      if (id === 'g112-alt-s') return g112ProjectionSession('g112-alt-env');
+      if (id === 'g112-none-s') return g112ProjectionSession(null);
+      if (id === 'g112-events-s') {
+        return g112EventsSession([
+          { type: 'environment/change', data: { id: 'g112-def-env' } },
+          { type: 'environment/change', data: { id: 'g112-alt-env' } },
+        ]);
+      }
+      return undefined;
+    },
+  };
+  const row = {
+    id: 'g112-env-ws',
+    title: 'g112-env-ws',
+    defaultEnvironmentId: 'g112-def-env',
+    sessionIds: ['g112-alt-s', 'g112-none-s', 'g112-events-s'],
+  };
+  const { route } = mount({ workspaces: [row], environments, sessions });
+
+  const recorded = json(await call(route, { url: `${SNAPSHOT_PATH}?session=g112-alt-s` }));
+  assert.equal(g112Alpha(recorded), 'ALT R1');
+  assert.deepEqual(recorded.layers.workspaceLayers.map((layer) => layer.root), [a0, a1]);
+
+  const fallback = json(await call(route, { url: `${SNAPSHOT_PATH}?session=g112-none-s` }));
+  assert.equal(g112Alpha(fallback), 'DEFAULT R1', 'no record falls back to defaultEnvironmentId');
+  assert.deepEqual(fallback.layers.workspaceLayers.map((layer) => layer.root), [d0, d1]);
+
+  const fromEvents = json(await call(route, { url: `${SNAPSHOT_PATH}?session=g112-events-s` }));
+  assert.equal(g112Alpha(fromEvents), 'ALT R1', 'the last committed environment/change event wins');
+  assert.deepEqual(fromEvents.layers.workspaceLayers.map((layer) => layer.root), [a0, a1]);
+});
+
+test('g-112 selection: a directory `id` reads and writes only that layer', async () => {
+  const r0 = g112Directory(join(home, 'g112-sel-r0'), [
+    { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'R0 MINE' },
+  ]);
+  const r1 = g112Directory(join(home, 'g112-sel-r1'), []);
+  const otherRoot = g112Directory(join(home, 'g112-sel-other'), [
+    { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'OTHER MINE' },
+  ]);
+  const environments = g112EnvironmentStore({
+    'g112-sel-env': [g112Resource(r0), g112Resource(r1)],
+    'g112-sel-other-env': [g112Resource(otherRoot)],
+  });
+  const workspaces = [
+    {
+      id: 'g112-sel-ws',
+      title: 'g112-sel-ws',
+      defaultEnvironmentId: 'g112-sel-env',
+      sessionIds: ['g112-sel-s'],
+    },
+    {
+      id: 'g112-sel-other-ws',
+      title: 'g112-sel-other-ws',
+      defaultEnvironmentId: 'g112-sel-other-env',
+      sessionIds: ['g112-sel-other-s'],
+    },
+  ];
+  const { route } = mount({ workspaces, environments });
+  const r0Path = join(r0, '.dsh-prompt-setting', 'overrides.json');
+  const r1Path = join(r1, '.dsh-prompt-setting', 'overrides.json');
+  const before0 = readFileSync(r0Path, 'utf8');
+  const listing = json(await call(route, { url: `${OVERRIDES_PATH}?session=g112-sel-s` }));
+  assert.deepEqual(listing.workspaceLayers.map((layer) => layer.id), [r0, r1]);
+  const r1Id = listing.workspaceLayers[1].id;
+
+  const saved = await call(route, {
+    method: 'PUT',
+    url: OVERRIDES_PATH,
+    body: JSON.stringify({
+      layer: 'workspace',
+      session: 'g112-sel-s',
+      dir: r1Id,
+      section: { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'R1 MINE' },
+    }),
+  });
+  assert.equal(saved.statusCode, 200);
+  assert.equal(readLayer(r1Path).overrides[0].text, 'R1 MINE');
+  assert.equal(readFileSync(r0Path, 'utf8'), before0, 'the other directory file is byte-identical');
+
+  const read = json(await call(route, {
+    url: `${OVERRIDES_PATH}?session=g112-sel-s&dir=${encodeURIComponent(r1Id)}`,
+  }));
+  assert.equal(read.workspace.path, r1Path);
+  assert.deepEqual(read.workspace.overrides, [
+    { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'R1 MINE' },
+  ]);
+  assert.equal(read.workspaceLayers.length, 2);
+
+  const after = json(await call(route, { url: `${SNAPSHOT_PATH}?session=g112-sel-s` }));
+  assert.equal(
+    after.effective.sections.find((section) => section.name === CUSTOM_SECTION_NAME).text,
+    'R1 MINE',
+    'the selected directory then participates in the next assembly',
+  );
+  assert.equal(after.layers.workspace.path, r0Path, 'without dir the main directory is still the default view');
+
+  // A write without `dir` goes to the main directory, never the selected extra one.
+  const savedMain = await call(route, {
+    method: 'PUT',
+    url: OVERRIDES_PATH,
+    body: JSON.stringify({
+      layer: 'workspace',
+      session: 'g112-sel-s',
+      section: { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'R0 REWRITTEN' },
+    }),
+  });
+  assert.equal(savedMain.statusCode, 200);
+  assert.equal(readLayer(r0Path).overrides[0].text, 'R0 REWRITTEN');
+  assert.equal(readLayer(r1Path).overrides[0].text, 'R1 MINE', 'the extra directory was not overwritten');
+
+  // An unknown id (including another workspace's root) is refused, not guessed.
+  for (const dir of [join(home, 'g112-sel-unknown'), otherRoot]) {
+    const refused = await call(route, {
+      method: 'PUT',
+      url: OVERRIDES_PATH,
+      body: JSON.stringify({
+        layer: 'workspace',
+        session: 'g112-sel-s',
+        dir,
+        section: { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'SHOULD NOT LAND' },
+      }),
+    });
+    assert.equal(refused.statusCode, 400);
+    assert.equal(json(refused).code, 'workspace-unresolved');
+  }
+  assert.equal(existsSync(join(home, 'g112-sel-unknown')), false, 'no guessed directory was created');
+  assert.equal(readLayer(join(otherRoot, '.dsh-prompt-setting', 'overrides.json')).overrides[0].text, 'OTHER MINE');
+});
+
+test('g-112 fail-safe: malformed resources and missing directories do not participate or throw', async () => {
+  const valid = g112Directory(join(home, 'g112-bad-valid'), [
+    { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'VALID MINE' },
+  ]);
+  const missing = join(home, 'g112-bad-missing');
+  const notDir = join(home, 'g112-bad-file');
+  mkdirSync(dirname(notDir), { recursive: true });
+  writeFileSync(notDir, 'not a directory', 'utf8');
+  const control = `${join(home, 'g112-bad-control')}\u0001`;
+  const environments = g112EnvironmentStore({
+    'g112-bad-env': [
+      g112Resource(missing),
+      g112Resource(valid),
+      g112Resource(valid),
+      g112Resource(notDir),
+      g112Resource(control),
+      { kind: 'dir' },
+      { kind: 'file', path: join(home, 'g112-bad-other') },
+    ],
+  });
+  const row = {
+    id: 'g112-bad-ws',
+    title: 'g112-bad-ws',
+    defaultEnvironmentId: 'g112-bad-env',
+    sessionIds: ['g112-bad-s'],
+  };
+  const { route } = mount({ workspaces: [row], environments });
+  const response = await call(route, { url: `${SNAPSHOT_PATH}?session=g112-bad-s` });
+  assert.equal(response.statusCode, 200);
+  const snapshot = json(response);
+  const layers = snapshot.layers.workspaceLayers;
+  assert.equal(layers.filter((layer) => layer.enabled === true).length, 1, 'only the valid directory participates');
+  assert.equal(layers.filter((layer) => layer.root === valid).length, 1, 'a repeated directory is listed once');
+  assert.equal(layers.length, 6, 'missing / not-a-dir / control / malformed resources are still reported');
+  assert.match(layers[0].reason, /does not exist|not a directory/);
+  assert.match(layers.find((layer) => layer.root === notDir).reason, /not a directory/);
+  assert.match(layers.find((layer) => layer.root === null && /control characters/.test(layer.reason ?? '')).reason, /control characters/);
+  assert.equal(
+    snapshot.effective.sections.find((section) => section.name === CUSTOM_SECTION_NAME).text,
+    'VALID MINE',
+    'the remaining valid directory still layers normally',
+  );
+
+  const unchanged = readFileSync(join(valid, '.dsh-prompt-setting', 'overrides.json'), 'utf8');
+  const refused = await call(route, {
+    method: 'PUT',
+    url: OVERRIDES_PATH,
+    body: JSON.stringify({
+      layer: 'workspace',
+      session: 'g112-bad-s',
+      dir: missing,
+      section: { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'SHOULD NOT LAND' },
+    }),
+  });
+  assert.equal(refused.statusCode, 400);
+  assert.equal(json(refused).code, 'workspace-unresolved');
+  assert.match(json(refused).message, /does not exist/);
+  assert.equal(existsSync(missing), false, 'the missing directory was not created');
+  assert.equal(readFileSync(join(valid, '.dsh-prompt-setting', 'overrides.json'), 'utf8'), unchanged);
+});
+
+test('g-112 fail-safe: environments.get throws / resources are missing and no other directory is guessed', async () => {
+  const row = {
+    id: 'g112-throw-ws',
+    title: 'g112-throw-ws',
+    defaultEnvironmentId: 'g112-throw-env',
+    sessionIds: ['g112-throw-s'],
+  };
+  const throwing = mount({
+    workspaces: [row],
+    environments: { get() { throw new Error('environment lookup exploded'); } },
+  });
+  const thrown = json(await call(throwing.route, { url: `${SNAPSHOT_PATH}?session=g112-throw-s` }));
+  assert.equal(thrown.layers.workspace.enabled, false);
+  assert.deepEqual(thrown.layers.workspaceLayers, []);
+  assert.match(thrown.layers.workspace.reason, /environment lookup exploded/);
+  const refused = await call(throwing.route, {
+    method: 'PUT',
+    url: OVERRIDES_PATH,
+    body: JSON.stringify({
+      layer: 'workspace',
+      session: 'g112-throw-s',
+      section: { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'NOPE' },
+    }),
+  });
+  assert.equal(refused.statusCode, 400);
+  assert.equal(json(refused).code, 'workspace-unresolved');
+  assert.equal(readdirSync(home).length, 0, 'a broken environment never falls back to a guessed directory');
+
+  const missingResources = mount({
+    workspaces: [{ ...row, id: 'g112-nores-ws', sessionIds: ['g112-nores-s'] }],
+    environments: {
+      get(id) {
+        return id === 'g112-throw-env' ? { id, createdAt: 'x', updatedAt: 'x' } : undefined;
+      },
+    },
+  });
+  const noResources = json(await call(missingResources.route, { url: `${SNAPSHOT_PATH}?session=g112-nores-s` }));
+  assert.equal(noResources.layers.workspace.enabled, false);
+  assert.deepEqual(noResources.layers.workspaceLayers, []);
+  assert.match(noResources.layers.workspace.reason, /resources is not an array/);
+
+  const unknown = mount({
+    workspaces: [{ ...row, id: 'g112-unknown-ws', sessionIds: ['g112-unknown-s'] }],
+    environments: { get: () => undefined },
+  });
+  const noEnvironment = json(await call(unknown.route, { url: `${SNAPSHOT_PATH}?session=g112-unknown-s` }));
+  assert.equal(noEnvironment.layers.workspace.enabled, false);
+  assert.match(noEnvironment.layers.workspace.reason, /returned no environment/);
+});
+
+test('g-112 shared directory: two workspaces read and write one file', async () => {
+  const shared = g112Directory(join(home, 'g112-shared'), [
+    { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'SHARED MINE' },
+  ]);
+  const wa = g112Directory(join(home, 'g112-shared-a'), []);
+  const wb = g112Directory(join(home, 'g112-shared-b'), []);
+  const environments = g112EnvironmentStore({
+    'g112-shared-env-a': [g112Resource(shared), g112Resource(wa)],
+    'g112-shared-env-b': [g112Resource(shared), g112Resource(wb)],
+  });
+  const workspaces = [
+    {
+      id: 'g112-shared-ws-a',
+      title: 'g112-shared-ws-a',
+      defaultEnvironmentId: 'g112-shared-env-a',
+      sessionIds: ['g112-shared-sa'],
+    },
+    {
+      id: 'g112-shared-ws-b',
+      title: 'g112-shared-ws-b',
+      defaultEnvironmentId: 'g112-shared-env-b',
+      sessionIds: ['g112-shared-sb'],
+    },
+  ];
+  const { route } = mount({ workspaces, environments });
+  const beforeA = json(await call(route, { url: `${OVERRIDES_PATH}?session=g112-shared-sa` }));
+  const beforeB = json(await call(route, { url: `${OVERRIDES_PATH}?session=g112-shared-sb` }));
+  assert.equal(beforeA.workspaceLayers[0].path, beforeB.workspaceLayers[0].path);
+  assert.deepEqual(beforeA.workspaceLayers[0].overrides, beforeB.workspaceLayers[0].overrides);
+
+  const saved = await call(route, {
+    method: 'PUT',
+    url: OVERRIDES_PATH,
+    body: JSON.stringify({
+      layer: 'workspace',
+      session: 'g112-shared-sa',
+      dir: shared,
+      section: { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'SHARED REWRITTEN' },
+    }),
+  });
+  assert.equal(saved.statusCode, 200);
+  const afterB = json(await call(route, { url: `${SNAPSHOT_PATH}?session=g112-shared-sb` }));
+  assert.equal(
+    afterB.effective.sections.find((section) => section.name === CUSTOM_SECTION_NAME).text,
+    'SHARED REWRITTEN',
+    'the other workspace sees the same shared directory file',
+  );
+  const exported = json(await call(route, { url: EXPORT_PATH }));
+  const sharedEntries = exported.workspaces.filter((entry) => entry.root === shared);
+  assert.equal(sharedEntries.length, 1, 'a shared directory is exported once');
+  assert.deepEqual(sharedEntries[0].overrides, [
+    { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'SHARED REWRITTEN' },
+  ]);
+});
+
+test('g-112 export/import: both directory roots round-trip and an unregistered root is still skipped', async () => {
+  const r0 = g112Directory(join(home, 'g112-io-r0'), [
+    { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'R0 IO' },
+  ]);
+  const r1 = g112Directory(join(home, 'g112-io-r1'), [
+    { name: CUSTOM_SECTION_NAME, action: 'append', text: 'R1 IO' },
+  ]);
+  const environments = g112EnvironmentStore({ 'g112-io-env': [g112Resource(r0), g112Resource(r1)] });
+  const row = {
+    id: 'g112-io-ws',
+    title: 'g112-io-ws',
+    defaultEnvironmentId: 'g112-io-env',
+    sessionIds: ['g112-io-s'],
+  };
+  const { route } = mount({ workspaces: [row], environments });
+  const res = await call(route, { url: EXPORT_PATH });
+  assert.equal(res.statusCode, 200);
+  const document = json(res);
+  assert.deepEqual(
+    document.workspaces.map((entry) => entry.root),
+    [r0, r1],
+    'export carries both directory layers',
+  );
+  assert.deepEqual(document.workspaces.map((entry) => entry.overrides), [
+    [{ name: CUSTOM_SECTION_NAME, action: 'replace', text: 'R0 IO' }],
+    [{ name: CUSTOM_SECTION_NAME, action: 'append', text: 'R1 IO' }],
+  ]);
+
+  rmSync(join(r0, '.dsh-prompt-setting'), { recursive: true, force: true });
+  rmSync(join(r1, '.dsh-prompt-setting'), { recursive: true, force: true });
+  const imported = await call(route, {
+    method: 'POST',
+    url: IMPORT_PATH,
+    body: JSON.stringify(document),
+  });
+  assert.equal(imported.statusCode, 200);
+  assert.equal(readLayer(join(r0, '.dsh-prompt-setting', 'overrides.json')).overrides[0].text, 'R0 IO');
+  assert.equal(readLayer(join(r1, '.dsh-prompt-setting', 'overrides.json')).overrides[0].text, 'R1 IO');
+
+  const stranger = join(home, 'g112-io-stranger');
+  const withStranger = {
+    ...document,
+    workspaces: [...document.workspaces, { root: stranger, overrides: [] }],
+  };
+  const skipped = json(await call(route, {
+    method: 'POST',
+    url: IMPORT_PATH,
+    body: JSON.stringify(withStranger),
+  }));
+  assert.equal(skipped.skipped.some((entry) => String(entry.layer).includes(stranger)), true);
+  assert.equal(existsSync(stranger), false, 'an unregistered root is not created');
+
+  const illegal = await call(route, {
+    method: 'POST',
+    url: IMPORT_PATH,
+    body: JSON.stringify({
+      ...document,
+      workspaces: [...document.workspaces, { root: '../g112-illegal', overrides: [] }],
+    }),
+  });
+  assert.equal(illegal.statusCode, 400);
+  assert.equal(json(illegal).code, 'invalid-workspace-root');
+});
+
+test('g-112 compat: a 0.4 single-resource environment resolves the existing overrides.json unchanged', async () => {
+  const root = g112Directory(join(home, 'g112-single'), [
+    { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'SINGLE MINE' },
+  ]);
+  const path = join(root, '.dsh-prompt-setting', 'overrides.json');
+  const environments = g112EnvironmentStore({ 'g112-single-env': [g112Resource(root)] });
+  const row = {
+    id: 'g112-single-ws',
+    title: 'g112-single-ws',
+    defaultEnvironmentId: 'g112-single-env',
+    sessionIds: ['g112-single-s'],
+  };
+  const { route } = mount({ workspaces: [row], environments });
+  const snapshot = json(await call(route, { url: `${SNAPSHOT_PATH}?session=g112-single-s` }));
+  assert.equal(snapshot.layers.workspace.path, path);
+  assert.equal(snapshot.layers.workspace.enabled, true);
+  assert.equal(snapshot.layers.workspace.reason, null);
+  assert.equal(snapshot.layers.workspaceLayers.length, 1);
+  assert.equal(snapshot.layers.workspaceLayers[0].id, root);
+  assert.equal(snapshot.layers.workspaceLayers[0].primary, true);
+  assert.equal(
+    snapshot.effective.sections.find((section) => section.name === CUSTOM_SECTION_NAME).text,
+    'SINGLE MINE',
+  );
+  const read = json(await call(route, { url: `${OVERRIDES_PATH}?session=g112-single-s` }));
+  assert.equal(read.workspace.path, path);
+  assert.deepEqual(read.workspace.overrides, [
+    { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'SINGLE MINE' },
+  ]);
+  const saved = await call(route, {
+    method: 'PUT',
+    url: OVERRIDES_PATH,
+    body: JSON.stringify({
+      layer: 'workspace',
+      session: 'g112-single-s',
+      section: { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'SINGLE ROUNDTRIP' },
+    }),
+  });
+  assert.equal(saved.statusCode, 200);
+  assert.equal(readLayer(path).overrides[0].text, 'SINGLE ROUNDTRIP');
+  const after = json(await call(route, { url: `${SNAPSHOT_PATH}?session=g112-single-s` }));
+  assert.equal(
+    after.effective.sections.find((section) => section.name === CUSTOM_SECTION_NAME).text,
+    'SINGLE ROUNDTRIP',
+  );
 });
