@@ -214,7 +214,7 @@ import {
   resolveMode,
   totalCounts,
 } from './core/transfer.js';
-
+import { workspaceRootOf } from './core/workspace-root.js';
 /** Package name; echoed by the probe so the browser can assert identity. */
 const PLUGIN_NAME = 'dsh-prompt-setting';
 /** Package version; `test/host.test.mjs` asserts it matches package.json. */
@@ -447,35 +447,35 @@ const OWN_MANIFEST_URL = new URL('./package.json', import.meta.url);
  * `peerDependencies['@deepseek-ai/dsh']` in `package.json`, so the two cannot
  * drift apart silently.
  *
- * The range is two comparators, `>=0.2.3-0 <0.4.0-0` (g-104 revision): the
- * lower bound admits the whole `0.2.3` tuple (its prereleases and the release)
- * and every later `0.2.x` / `0.3.x` release, because 0.3.0 adapts to the
- * system/message admission model and the `auth`/`admit` route contract that
- * arrived with 0.2.3; the upper bound shuts out the whole `0.4.0` line
- * (prereleases included). 0.2.1/0.2.2 are deliberately out: one code path,
- * which assumes `source.sections` and a carrier-enforced route auth.
+ * The range is two comparators, `>=0.2.3-0 <0.5.0-0` (g-111 revision): the
+ * lower bound admits the whole `0.2.3` tuple and every later `0.2.x` / `0.3.x` / `0.4.x` release
+ * — 0.4.0-alpha.1 keeps the system/message admission model and route auth contract
+ * 0.2.3 brought, and adapts the workspace directory (store v3 default environment
+ * main directory, legacy `path` fallback) — while the upper bound shuts out the
+ * whole `0.5.0` line. 0.2.1/0.2.2 stay out: one code path, which assumes `source.sections` and a carrier route auth.
  *
- * Why the 0.3 line is admitted (it was not in the 0.3.0 release): the platform's
- * gate reads `engines.dsh` **alone** and *skips the entire bundle* before
- * importing one line of this package, so `<0.3.0-0` silently unloaded the plugin
- * on every 0.3 host — no route, no settings section, not even this self-check's
- * warning. The line was audited against the installed `0.3.0-alpha.1` runtime
- * (NOTES.md §183): every Host/client face used here is unchanged or a superset
- * (additions only), so nothing on the 0.2.3 path broke and the floor stays.
- * The range therefore admits `0.3.x`, and the ceiling moves to the next minor.
+ * Why the 0.4 line is admitted (it was not in the 0.3.x declaration): the
+ * platform's gate reads `engines.dsh` **alone** and *skips the entire bundle*
+ * before importing one line of this package, so `<0.4.0-0` silently unloaded
+ * the plugin on every 0.4 host — no route, no settings section, not even this
+ * self-check's warning. The line was audited against the installed
+ * `0.4.0-alpha.1` runtime (NOTES.md §189): workspace store v3 removed
+ * `Workspace.path`, so `workspaceRootFor` reads the default environment's main
+ * directory via `workspaceRegistry.environments.mainDirectory()` with the legacy
+ * `workspace.path` fallback; every other Host/client face used here is
+ * unchanged or a superset, so nothing on the older path broke.
  *
  * Why an upper bound at all (g-083 had dropped it, NOTES.md §165, §167): semver
  * 0.x says a **minor** bump may be breaking while a patch should not, and the
- * boot gate judges this range *before* this package can self-check. `<0.4.0-0`
- * (the **smallest** `0.4.0` prerelease) keeps every `0.2.x` / `0.3.x` release in
- * range and excludes the next minor until that line is re-declared and audited
- * here. Re-declaring at each new minor is the honest cost of a declared range.
- * The `-0` floor is equally load-bearing: under strict `node-semver` *without*
- * `includePrerelease` a bare `>=0.2.3` would put every `0.2.3` prerelease —
- * `0.2.3-alpha.2` among them — out of range. `-0` admits that whole train while
- * still excluding `0.2.2` and everything below.
+ * boot gate judges this range *before* this package can self-check. `<0.5.0-0`
+ * (the **smallest** `0.5.0` prerelease) keeps every `0.2.x` / `0.3.x` / `0.4.x`
+ * release in range and excludes the next minor until that line is re-declared
+ * and audited here. The `-0` floor is equally load-bearing: under strict
+ * `node-semver` *without* `includePrerelease` a bare `>=0.2.3` would put every
+ * `0.2.3` prerelease — `0.2.3-alpha.2` among them — out of range. `-0` admits
+ * that whole train while still excluding `0.2.2` and everything below.
  */
-export const DSH_PEER_RANGE_FALLBACK = '>=0.2.3-0 <0.4.0-0';
+export const DSH_PEER_RANGE_FALLBACK = '>=0.2.3-0 <0.5.0-0';
 
 /**
  * The DSH range this plugin was tested against, read from its own manifest at
@@ -1215,12 +1215,8 @@ function mount(ctx, config, cleanups) {
     }
   }
 
-  /**
-   * Resolve the workspace root that owns a session, using the Host's own
-   * session index. No client-supplied path is ever consulted.
-   * @param sessionId - the session id to resolve.
-   * @returns `{root, reason}`; `root` is null when it cannot be resolved.
-   */
+  /** Resolve the workspace root owning a session: the default environment's
+   * main directory on 0.4.x, else the legacy `workspace.path`. */
   function workspaceRootFor(sessionId) {
     const registry = workspaceRegistry();
     if (registry === undefined || typeof registry.list !== 'function') {
@@ -1236,10 +1232,14 @@ function mount(ctx, config, cleanups) {
     const owner = workspaces.find(
       (workspace) => Array.isArray(workspace?.sessionIds) && workspace.sessionIds.includes(sessionId),
     );
-    if (owner === undefined || typeof owner.path !== 'string' || owner.path.length === 0) {
+    if (owner === undefined) {
       return { root: null, reason: `no workspace owns session ${JSON.stringify(sessionId)}` };
     }
-    return { root: owner.path, reason: null };
+    const resolved = workspaceRootOf(owner, registry);
+    if (resolved.root === null) {
+      return { root: null, reason: `workspace directory unresolved for session ${JSON.stringify(sessionId)}: ${resolved.reason}` };
+    }
+    return { root: resolved.root, reason: null };
   }
 
   /**
@@ -1302,10 +1302,9 @@ function mount(ctx, config, cleanups) {
   }
 
   /**
-   * Re-read every known workspace layer. Called at mount and at the start of
-   * every route request — never from the assembly path, which only reads the
-   * cache. This is what keeps `assemble` free of IO while still noticing a
-   * workspace created after mount.
+   * Re-read every known workspace layer, resolving each row to its default
+   * environment main directory (or legacy `workspace.path`); never called from
+   * the assembly path, which only reads the cache.
    * @returns the number of workspace layers inspected.
    */
   function refreshWorkspaces() {
@@ -1319,8 +1318,9 @@ function mount(ctx, config, cleanups) {
     }
     let count = 0;
     for (const workspace of Array.isArray(list) ? list : []) {
-      if (typeof workspace?.path !== 'string' || workspace.path.length === 0) continue;
-      loadWorkspace(workspace.path);
+      const root = workspaceRootOf(workspace, registry).root;
+      if (root === null) continue;
+      loadWorkspace(root);
       count += 1;
     }
     return count;
@@ -2148,7 +2148,7 @@ function mount(ctx, config, cleanups) {
     }
     return new Set(
       (Array.isArray(list) ? list : [])
-        .map((workspace) => workspace?.path)
+        .map((workspace) => workspaceRootOf(workspace, registry).root)
         .filter((path) => typeof path === 'string' && path.length > 0),
     );
   }

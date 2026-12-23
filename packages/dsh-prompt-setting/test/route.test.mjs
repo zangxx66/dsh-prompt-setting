@@ -151,6 +151,7 @@ function makeRequest({ method = 'GET', url = PING_PATH, headers = {}, body } = {
  * @param options.sections - registered GLOBAL sections (defaults to {@link DEFAULT_SECTIONS}).
  * @param options.scopes - `[{key, parent?, sections}]` scoped registrations.
  * @param options.workspaces - `list()` rows for the fake workspace registry.
+ * @param options.environments - the 0.4 `workspaceRegistry.environments` double, when a case needs it.
  * @param options.agents - Agent objects (each with an `id`); when omitted, one
  *   is derived for every session id the workspace rows declare.
  * @param options.omitAgents - mount in a profile with no `agents` service.
@@ -190,7 +191,10 @@ function mount(options = {}) {
   const cleanups = [];
   let disposed = 0;
   let sectionsDisposed = 0;
-  const registry = options.workspaces === undefined ? undefined : { list: () => options.workspaces };
+  const registry = options.workspaces === undefined ? undefined : {
+    list: () => options.workspaces,
+    ...(options.environments === undefined ? {} : { environments: options.environments }),
+  };
   const agentRegistry = options.omitAgents === true ? undefined : { get: (id) => agents.get(id) };
 
   const systemPrompt = {
@@ -945,6 +949,160 @@ test('snapshot: the workspace layer is applied and marked with its layer', async
   ]);
   assert.match(payload.rendered, /WS ALPHA/);
   assert.doesNotMatch(payload.rendered, /ALPHA BODY/);
+});
+
+
+/**
+ * One DSH 0.4.0-alpha.1 workspace row: no `path`, only `defaultEnvironmentId`.
+ * Its directory is the default environment's main directory, provided by the
+ * `environments` face of the same registry (workspace store v3).
+ * @param id - the workspace id and directory name.
+ * @param sessionId - the session the workspace owns.
+ * @param environmentId - the default environment id the row points at.
+ * @returns `{row, environments, root}`.
+ */
+function workspaceWithEnvironment(id, sessionId, environmentId = `${id}-env`) {
+  const root = join(home, id);
+  mkdirSync(root, { recursive: true });
+  return {
+    root,
+    row: { id, title: id, defaultEnvironmentId: environmentId, sessionIds: [sessionId] },
+    environments: {
+      mainDirectory(wanted) {
+        if (wanted !== environmentId) throw new Error(`unknown environment ${wanted}`);
+        return root;
+      },
+    },
+  };
+}
+
+test('g-111 snapshot/overrides: a 0.4 row (no path) resolves the default environment main directory and round-trips', async () => {
+  const fixture = workspaceWithEnvironment('ws-env', 's-env');
+  const overridesPath = join(fixture.root, '.dsh-prompt-setting', 'overrides.json');
+  mkdirSync(dirname(overridesPath), { recursive: true });
+  writeFileSync(
+    overridesPath,
+    `${JSON.stringify({ version: 1, overrides: [{ name: CUSTOM_SECTION_NAME, action: 'replace', text: 'ENV MINE' }] }, null, 2)}\n`,
+    'utf8',
+  );
+  const { route } = mount({ workspaces: [fixture.row], environments: fixture.environments });
+
+  const snapshot = json(await call(route, { url: `${SNAPSHOT_PATH}?session=s-env` }));
+  assert.equal(snapshot.layers.workspace.enabled, true);
+  assert.equal(snapshot.layers.workspace.path, overridesPath, 'mainDirectory replaces the removed workspace.path');
+  assert.equal(snapshot.layers.workspace.reason, null);
+  const before = snapshot.effective.sections.find((section) => section.name === CUSTOM_SECTION_NAME);
+  assert.equal(before.text, 'ENV MINE');
+  assert.equal(before.applied, true);
+  assert.equal(before.overrideLayer, 'workspace');
+  assert.match(snapshot.rendered, /ENV MINE/);
+
+  const read = json(await call(route, { url: `${OVERRIDES_PATH}?session=s-env` }));
+  assert.equal(read.workspace.path, overridesPath);
+  assert.deepEqual(read.workspace.overrides, [
+    { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'ENV MINE' },
+  ]);
+  assert.deepEqual(read.merged.overrides.map((entry) => [entry.name, entry.layer, entry.text]), [
+    [CUSTOM_SECTION_NAME, 'workspace', 'ENV MINE'],
+  ]);
+
+  const saved = await call(route, {
+    method: 'PUT',
+    url: OVERRIDES_PATH,
+    body: JSON.stringify({
+      layer: 'workspace',
+      session: 's-env',
+      section: { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'ENV ROUNDTRIP' },
+    }),
+  });
+  assert.equal(saved.statusCode, 200);
+  assert.deepEqual(JSON.parse(readFileSync(overridesPath, 'utf8')).overrides, [
+    { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'ENV ROUNDTRIP' },
+  ]);
+  const afterSnapshot = json(await call(route, { url: `${SNAPSHOT_PATH}?session=s-env` }));
+  assert.equal(
+    afterSnapshot.effective.sections.find((section) => section.name === CUSTOM_SECTION_NAME).text,
+    'ENV ROUNDTRIP',
+  );
+  const afterRead = json(await call(route, { url: `${OVERRIDES_PATH}?session=s-env` }));
+  assert.deepEqual(afterRead.workspace.overrides, [
+    { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'ENV ROUNDTRIP' },
+  ]);
+});
+
+test('g-111 workspace: the legacy workspace.path row still resolves when the 0.4 environments face exists', async () => {
+  const workspace = workspaceWith('ws-legacy', 's-legacy', {
+    version: 1,
+    overrides: [{ name: CUSTOM_SECTION_NAME, action: 'replace', text: 'LEGACY MINE' }],
+  });
+  let calls = 0;
+  const environments = { mainDirectory() { calls += 1; return '/should/not/be/used'; } };
+  const { route } = mount({ workspaces: [workspace], environments });
+  const payload = json(await call(route, { url: `${SNAPSHOT_PATH}?session=s-legacy` }));
+  assert.equal(payload.layers.workspace.enabled, true);
+  assert.equal(payload.layers.workspace.path, join(workspace.path, '.dsh-prompt-setting', 'overrides.json'));
+  assert.equal(calls, 0, 'no defaultEnvironmentId: the new API is never consulted for a legacy row');
+});
+
+test('g-111 workspace: missing defaultEnvironmentId / environments / mainDirectory failures degrade with the cause and write nothing', async () => {
+  const base = { id: 'ws-env', title: 'ws-env', sessionIds: ['s-env'] };
+  const cases = [
+    ['no defaultEnvironmentId', { ...base }, { mainDirectory: () => { throw new Error('must not be called'); } }, /defaultEnvironmentId/],
+    ['no environments face', { ...base, defaultEnvironmentId: 'env-1' }, undefined, /workspaceRegistry\.environments/],
+    ['mainDirectory throws', { ...base, defaultEnvironmentId: 'env-1' }, { mainDirectory: () => { throw new Error('env lookup exploded'); } }, /mainDirectory.*env lookup exploded/],
+    ['mainDirectory returns no directory', { ...base, defaultEnvironmentId: 'env-1' }, { mainDirectory: () => undefined }, /returned no directory/],
+    ['environments has no mainDirectory', { ...base, defaultEnvironmentId: 'env-1' }, {}, /mainDirectory/],
+  ];
+  for (const [label, row, environments, pattern] of cases) {
+    const { route } = mount(environments === undefined ? { workspaces: [row] } : { workspaces: [row], environments });
+    const snapshot = json(await call(route, { url: `${SNAPSHOT_PATH}?session=s-env` }));
+    assert.equal(snapshot.layers.workspace.enabled, false, label);
+    assert.equal(snapshot.layers.workspace.path, null, label);
+    assert.match(snapshot.layers.workspace.reason, pattern, label);
+    const put = await call(route, {
+      method: 'PUT',
+      url: OVERRIDES_PATH,
+      body: JSON.stringify({
+        layer: 'workspace',
+        session: 's-env',
+        section: { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'SHOULD NOT LAND' },
+      }),
+    });
+    assert.equal(put.statusCode, 400, label);
+    assert.equal(json(put).code, 'workspace-unresolved', label);
+    assert.match(json(put).message, pattern, label);
+    assert.equal(existsSync(join(home, 'ws-env', '.dsh-prompt-setting')), false, `${label}: no guessed directory was written`);
+    assert.equal(readdirSync(home).length, 0, `${label}: nothing was created under DSH_HOME`);
+  }
+});
+
+test('g-111 workspace: an unresolved 0.4 row never borrows or writes another registered root', async () => {
+  const other = workspaceWith('ws-other', 's-other', {
+    version: 1,
+    overrides: [{ name: CUSTOM_SECTION_NAME, action: 'replace', text: 'OTHER' }],
+  });
+  const brokenRow = { id: 'ws-broken', title: 'ws-broken', defaultEnvironmentId: 'env-broken', sessionIds: ['s-broken'] };
+  const environments = { mainDirectory() { throw new Error('environment missing'); } };
+  const { route } = mount({ workspaces: [brokenRow, other], environments });
+  const otherPath = join(other.path, '.dsh-prompt-setting', 'overrides.json');
+  const before = readFileSync(otherPath, 'utf8');
+  const snapshot = json(await call(route, { url: `${SNAPSHOT_PATH}?session=s-broken` }));
+  assert.equal(snapshot.layers.workspace.enabled, false);
+  assert.equal(snapshot.layers.workspace.path, null);
+  assert.match(snapshot.layers.workspace.reason, /environment missing/);
+  assert.match(snapshot.rendered, /ALPHA BODY/, 'the other workspace override was not applied');
+  const put = await call(route, {
+    method: 'PUT',
+    url: OVERRIDES_PATH,
+    body: JSON.stringify({
+      layer: 'workspace',
+      session: 's-broken',
+      section: { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'BAD' },
+    }),
+  });
+  assert.equal(put.statusCode, 400);
+  assert.equal(json(put).code, 'workspace-unresolved');
+  assert.equal(readFileSync(otherPath, 'utf8'), before, 'the other workspace layer is byte-identical');
 });
 
 test('snapshot: replace, hide and append all show up in the effective view', async () => {

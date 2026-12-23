@@ -12336,3 +12336,215 @@ compact、≥640 full）与数据层/轮询/开关语义不动。
   551 compact 符合预期。
 - 未验证项：同 R2/R3（未上实体手机；其余 7 语言仅做 320 DOM 文本替换扫描，未逐语言整页截图；
   真机当前正常会话无装配轮次，摘要 `Noch keine`；宿主 composer 移动端布局不在范围）。
+
+## 189. g-111：DSH 0.4 线重新声明（`>=0.2.3-0 <0.5.0-0`）与 0.4.0-alpha.1 工作区环境适配（2026-12-24，基线 `57e9efa`，隔离工作树 `g-111-att-01`）
+
+### 一、现象与根因
+
+负责人环境是 DSH **0.4.0-alpha.1**（web profile）。`plugin_manager list_bundles` 对本包报
+`incompatible-version`（`requirements.engines.dsh = >=0.2.3-0 <0.4.0-0`），整个 bundle 被跳过、一行
+代码都没 import。平台门禁 `@deepseek-ai/dsh-app-boot@0.4.0-alpha.1` `src/plugin-compatibility.ts`
+与 0.3 相同：有 `engines.dsh` 就只看它（忽略 peer），用
+`semver.satisfies(runtime, range, { includePrerelease: true })` 判定；旧上界 `<0.4.0-0` 按 semver
+排除整条 0.4 线（含 `0.4.0-alpha.1`）。同 profile 的 dsh-mcp-firecrawl@0.3.0 / dshmarket@1.88.1 也被挡，
+**本目标不修它们**。
+
+**仅改范围不够的一项**：`workspace` 存储域升到 v3（`@deepseek-ai/dsh-workspace@0.4.0-alpha.1`
+`src/types.ts` / `src/environments.ts`）：`Workspace.path` 与 `Workspace.status()` 被移除，工作区改为
+拥有环境，目录是默认环境的主目录，读法是
+`ctx.workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId)`（未知 id 时
+`EnvironmentUnknownError` 抛出）。本插件 `workspaceRootFor` / `refreshWorkspaces` /
+`registeredWorkspaceRoots` 原来只读 `workspace.path`，在 0.4 上工作区层会解析不到。
+
+### 二、新范围与单一真源
+
+| 文件 | 内容 |
+| --- | --- |
+| `package.json` | `engines.dsh` 与 `peerDependencies['@deepseek-ai/dsh']` 同为 `>=0.2.3-0 <0.5.0-0` |
+| `index.js` | `DSH_PEER_RANGE_FALLBACK` 逐字等于新范围；注释重写（0.4 行放行理由、上界、`-0` 语义） |
+| `core/compat.js` | 模块头与参数注释同步为新范围与新上界语义 |
+| `test/boot.test.mjs` / `test/host.test.mjs` | 范围行为表 / 形状断言 / manifest 正则同步（见 §五） |
+| `scripts/check-compat.mjs` | 上界外示例与文案改为 `0.5.0-0` / 「0.5.0 及以后」「当前放行到 0.4 线（含 0.4.0-alpha.1）」 |
+| `README.md` / `README_zh.md` / 包内 `README.md` | 徽章 + 前置条件改为新范围并写明 0.4 线与 0.4.0-alpha.1 |
+| `CONTRACT.md` | §24.2 行 8、§24.5 同步；新增 §26 描述 g-111 的范围与工作区环境语义 |
+| `CHANGELOG.md` | 新增 Unreleased 段 |
+
+下界保持 `0.2.3-0`：0.4.0-alpha.1 对本插件仍是同一条 `system/message` 准入 + `auth`/`admit` 路由
+契约，唯一的破坏点是工作区目录来源（已适配）；旧形状 `workspace.path` 仍作回退。
+
+**门禁同款实测**（`semver.satisfies(version, engines.dsh, { includePrerelease: true })`，来自 dsh
+依赖树的 semver；manifest 与 peer 逐字相等）：
+
+| 版本 | 判定 | 期望 |
+| --- | --- | --- |
+| `0.4.0-alpha.1`（本机运行时） | true | true |
+| `0.4.0-0` / `0.4.0` / `0.4.9` | true | true |
+| `0.3.0-alpha.1` / `0.2.3-0` | true | true |
+| `0.5.0-0` / `0.5.0` | false | false |
+| `0.2.2` / `1.0.0` | false | false |
+
+单行证据：`evidence: gate=ok runtime=0.4.0-alpha.1 in=0.4.0-alpha.1/0.4.0-0/0.3.0-alpha.1 out=0.5.0-0/0.5.0/0.2.2`
+
+（另把 app-boot 的 `src/plugin-compatibility.ts` 复制到 `/tmp` 并指向同一 semver 后直接调用
+`evaluatePluginCompatibility(manifest, {}, runtime)`：0.4.0-alpha.1 返回 `undefined`（兼容），0.5.0-0 返回
+`{requirements: {'engines.dsh': '>=0.2.3-0 <0.5.0-0'}}`（不兼容）。）
+
+### 三、0.4.0-alpha.1 与 v0.3.0-rc.1..rc.4 upgrade-guide 逐条审计
+
+对照已安装的 `0.4.0-alpha.1` 文档、`src/*.ts` 与本插件**实际调用到的面**逐条核对（「命中」=
+这条变更触碰了本插件实际读取/注册/监听的 API；未命中也要写明为什么不相关）：
+
+#### 3.1 v0.4.0-alpha.1（11 条，逐条）
+
+| # | 条目 | 命中本插件？ | 处置 |
+| --- | --- | --- | --- |
+| 1 | workspace-environment（store v3，`Workspace.path`/`status()` 移除，默认环境 `mainDirectory`） | **命中（破坏）** | **改代码**：新增 `core/workspace-root.js` `workspaceRootOf`；`workspaceRootFor` / `refreshWorkspaces` / `registeredWorkspaceRoots` 统一改用它，新形状优先、旧 `workspace.path` 回退（§四） |
+| 2 | workspace-client-environments（`workspace/follow`、`IWorkspaces`、`UiWorkspace`、目录选择器 slot、`workspace.rename`→`workspace.edit`） | 不命中：本插件不消费 follow 流、不实现 `IWorkspaces`/`UiWorkspace`、不注册目录选择器或右键 action；只用 `useWorkspaces` 的 `items` 读 `WorkspaceView.{workspaceId,title,path,sessionIds}` | 不改；`WorkspaceView.path` 在 0.4 仍存在并等于默认环境主目录（`api-workspace-controller/src/types.ts:38`），客户端读法继续正确 |
+| 3 | workspace-identity-by-id（schedule v3 / webhook / `workspace.rename` 接受同名） | 不命中：不调用 schedule/webhook，不按标题找或改名工作区 | 不改 |
+| 4 | cordis-associate-colon（`remote.x`→`remote:x` 等关联键名） | 不命中：`inject` 为 `webServer/connection/systemPrompt`，`ctx.get()` 只取 `agents`/`sessions`/`workspaceRegistry`/`settings`/`pluginManager` 等**非关联**纯名；无 `remote.*` / `connection.authentication` / `uiSession.*` | 不改 |
+| 5 | cordis-event-options（`ctx.on` 第三参不再接受布尔 `prepend`） | 不命中：四处 `ctx.on`（`system-prompt/assemble`、`agent/pre-step`、`session/event`、`session/disposed`）均只传两个参数 | 不改 |
+| 6 | agent-carrier（`dsh-agent` 不再导出 `agentCarrier`） | 不命中：不 import `dsh-agent`/`agentEvents`，`agent/pre-step` 是 `ctx.on` 直听 | 不改 |
+| 7 | auxiliary-models（标题/时间线/翻译模型配置迁移） | 不命中：无模型/标题/时间线/翻译配置，不碰 `auxiliary-model*` | 不改 |
+| 8 | job-registry-detach（`JobRegistry.detach()` / `'detached'`） | 不命中：无 `@deepseek-ai/dsh-jobs`、无 JobRegistry 子类 | 不改 |
+| 9 | new-file-preview-removal（`newFilePreview` 字段失效） | 不命中：profile / config 里无 `ui-sidebar-documentpreview` 或 `newFilePreview` | 不改 |
+| 10 | pi-ai-1-11-model-catalog（模型目录增删） | 不命中：无 `providers` / `modelOverrides` / 模型目录配置 | 不改 |
+| 11 | subagent-parent-options（`parentAgentOptionsForDelegation` 移除） | 不命中：不使用 subagent API | 不改 |
+
+**除 guide 外另核对的实际调用面（0.4.0-alpha.1 源码）**：`webServer.register(route)` 仍返回移除
+路由的 disposer（`dsh-host-webserver/src/index.ts:515`）；`connection.admit()` 仍在
+（`dsh-client-connection/src/rpc.ts:229`）；`systemPrompt.section()` 返回 disposer 且
+`PromptSection` 字段仍为 `name/order/text/interpolate/complete/replacement/retirement`
+（`dsh-system-prompt/src/index.ts:66`）；`assemble()` 仍为 `(context)` 并返回
+`sections/contexts/variables`；`agent/pre-step` payload 仍带 `agent`（`dsh-agent/src/runtime-types.ts:416`）；
+`session/event` / `session/disposed` 签名不变；`sessions.get`、
+`session.readonlyView().eventAt()`、`surface.systemNodes` 仍在（dsh-session / dsh-session-data）；
+`agents.get(id)` 仍在（`dsh-agent/src/index.ts:544`）；`settings.describe()` 仍在、行仍为
+`{ns, value, …}` 且 locale 行仍 `value.preference`（dsh-settings / dsh-client-locale）；
+`pluginManager.installBundle(spec, options)` / `cancelInstall(requestId)` 仍在
+（`dsh-plugin-manager/src/index.ts:1048` / `:1210`）；客户端 slot
+`settings.section` / `settings.section.icon` / `shell.overlay` / `conversation.input.left` /
+`conversation.input.dock` 均在 slot-catalog；locale 仍 `bind/register/subscribe/getSnapshot`；
+primitives 仍导出 `Button` / `Input` / `Tag` / `Toast` / `writeClipboard` /
+`IconFolderOpenRegular` / `IconFolderCloseRegular` / `IconTriangleRightFillRegular`。
+**结论：guide 11 条中只有 workspace-environment 改变行为；其余 10 条与本插件无关；范围之外未发现新破坏。**
+
+#### 3.2 v0.3.0-rc.1..rc.4（自 0.3.0-alpha.1 之后，30 条，逐条）
+
+| # | 版本 / 条目 | 命中本插件？ | 处置 |
+| --- | --- | --- | --- |
+| 1 | rc.1 cua-bundle-retired | 不命中：不碰自动电脑操作/组合包 | 不改 |
+| 2 | rc.2 agent-testing-register（`AgentRegistry.register`→`registerTestAgent`） | 不命中：测试用自己的 fake host，不调用 AgentRegistry.register | 不改 |
+| 3 | rc.2 chat-session-stats（移除 `ChatSnapshot.legacy`） | 不命中：不读 ChatSnapshot/sessionStats | 不改 |
+| 4 | rc.2 chat-tools（内置聊天预设工具） | 不命中：不注册/修改聊天预设 | 不改 |
+| 5 | rc.2 computer-use-skill | 不命中：不碰 computer-use | 不改 |
+| 6 | rc.2 cua-default-enabled | 不命中：同上 | 不改 |
+| 7 | rc.2 cua-native-cleanup | 不命中：不碰构建产物/原生包 | 不改 |
+| 8 | rc.2 pi-ai-1-10-model-catalog | 不命中：无模型配置 | 不改 |
+| 9 | rc.2 pi-image-dimensions | 不命中：不读图片尺寸/模型目录 | 不改 |
+| 10 | rc.2 session-fork-origin-removed | 不命中：不调用 session.fork | 不改 |
+| 11 | rc.2 session-fork-stored-cut | 不命中：同上 | 不改 |
+| 12 | rc.2 session-persistence-fork-continuation | 不命中：不实现 SessionPersistence | 不改 |
+| 13 | rc.3 exec-host-allowed-hosts | 不命中：不碰 exec-host / allowHostSwitch | 不改 |
+| 14 | rc.3 exec-host-policy-rename | 不命中：不引用 `tool-exec-host` / `exec-host-policy` | 不改 |
+| 15 | rc.3 exec-host-workspaces | 不命中：不配置执行主机 workspace 行 | 不改 |
+| 16 | rc.3 session-history-events（`session/page` 移除） | 不命中：不调用 `session/page`；只经 `sessions.get` 读 session | 不改 |
+| 17 | rc.3 workflow-ralph-removal | 不命中：不使用 workflow/Ralph 工具或组合包 | 不改 |
+| 18 | rc.4 agent-factory-start | 不命中：不实现 Agent 工厂/`createFromData`/`resume` | 不改 |
+| 19 | rc.4 agent-request-finish-event（`agent/request-error`→`agent/request-finish`） | 不命中：没有监听 `agent/request-error`（只监听 `agent/pre-step`） | 不改 |
+| 20 | rc.4 compaction-basic-retain-keys | 不命中：不动 compaction 配置 | 不改 |
+| 21 | rc.4 compaction-summary-output-room | 不命中：同上 | 不改 |
+| 22 | rc.4 credentials-required-at-startup | 不命中：不提供 credentials 条目；本插件无凭据配置 | 不改 |
+| 23 | rc.4 cua-normalized-coordinates | 不命中：不碰 computer-use 坐标 | 不改 |
+| 24 | rc.4 cua-system-input-requests | 不命中：同上 | 不改 |
+| 25 | rc.4 forge-worktree-split | 不命中：不使用 forge 面板/worktree 选项 | 不改 |
+| 26 | rc.4 session-directory-readers（`/client/directories` 移除） | 不命中：客户端不请求该入口，也不走 session controller 的目录读取 | 不改 |
+| 27 | rc.4 session-persistence-deletion-members | 不命中：不实现/继承 SessionPersistence | 不改 |
+| 28 | rc.4 ssh-connect-timeout | 不命中：不配置 SSH 执行主机 | 不改 |
+| 29 | rc.4 subagent-results（移除 `outputSchema`） | 不命中：不使用 subagent | 不改 |
+| 30 | rc.4 tool-registry-selector | 不命中：不使用 `dsh-agent-tool-presentation` / 自定义 preset | 不改 |
+
+**结论：v0.3.0-rc.1..rc.4 全部 30 条均不命中本插件实际调用面，无处置项。** 「仅改范围不够」的项
+只有 0.4.0-alpha.1 的 workspace-environment。
+
+### 四、工作区环境 API 适配
+
+新增纯函数 `core/workspace-root.js` `workspaceRootOf(workspace, registry)`：
+
+- 先看 `workspace.defaultEnvironmentId` 与 `registry.environments.mainDirectory`：字符串非空才用；
+  该目录就是工作区层 `.dsh-prompt-setting/overrides.json` 的根（与 `WorkspaceView.path` 同义）。
+- 回退：行仍有 `workspace.path`（0.2.3–0.3.x 形状）则用它；旧形状在存在 `environments` 的 registry
+  上也走回退（没有 defaultEnvironmentId 就不调用新 API）。
+- 回退也不可用时返回 `{root: null, reason}` 并**点名原因**（`defaultEnvironmentId` 缺失 /
+  `workspaceRegistry.environments` 不可读或缺失 / `mainDirectory` 不是函数 / `mainDirectory(id)`
+  抛错（带 id 与错误消息）/ 返回非字符串或空串 / 行不是对象）；外层 try/catch 保证**永不抛**。
+- 不猜目录：解析失败的行走既有 fail-safe 语义（工作区层关闭、写 400 `workspace-unresolved`），
+  绝不读/写别的目录。
+
+三个宿主调用点统一改用它（`index.js` 行号坐标零漂移，总行数仍 5358）：
+
+- `workspaceRootFor`: owner 存在但解析失败时 reason 形如
+  `workspace directory unresolved for session "<id>": <cause>`；`workspaceContext` 与 `targetFor`
+  原样透传（写接口 400 的 message 里带同一原因）。
+- `refreshWorkspaces`: 逐个 `workspaceRootOf(workspace, registry).root`，`null` 跳过、不计数。
+- `registeredWorkspaceRoots`: `Set` 的成员改为解析得到的 root（仍在 `workspaceRegistry` 缺失时返回
+  `null`），导出的 workspaces[] 与导入/preset 应用的 root 白名单因此同样识别 0.4 形状。
+
+语义与残余：
+
+- 本插件的工作区层属于**默认环境的主目录**（default environment 的第一项资源，由
+  `environments.mainDirectory` 给出，与 `WorkspaceView.path` 一致）。一个环境的**其它目录**、
+  以及任何 **非默认环境**不单独拥有插件层——这是与旧 `Workspace.path` 一一对应的选择。
+- Host 允许**多个工作区共享同一主目录**；它们共享同一份 `.dsh-prompt-setting/overrides.json`
+  （`state.workspaces` 以 root 为键，本来就去重）。`workspaceRootFor` 仍按 session→workspace 的
+  索引定位 owner，再映射到目录。
+- 用户改默认环境（`setResources`）后目录随 `WorkspaceView.path` 一起变；旧目录的层级文件不会被
+  迁移（与 Host 语义一致）。这是已知残余，不改写用户的文件。
+- 客户端 `workspaceRootOfSession` 继续读 `WorkspaceView.path`（0.4 仍提供、值为默认环境主目录），
+  无需改动。
+
+### 五、测试与文档同步
+
+- `test/route.test.mjs` 新增 4 例（mount 增加可选 `environments` 夹具，旧用例不变）：
+  1. 0.4 形状（行无 `path`）：`environments.mainDirectory` 解析到
+     `<mainDirectory>/.dsh-prompt-setting/overrides.json`，snapshot 应用文本、overrides 读取，
+     PUT 落盘后 snapshot/overrides 往返一致；
+  2. 旧 `workspace.path` 形状在 registry 也有 `environments` 时仍解析，且不调用 mainDirectory；
+  3. 五种降级（缺 `defaultEnvironmentId` / 缺 `environments` / 缺 `mainDirectory` 方法 /
+     `mainDirectory` 抛错 / 返回空）不抛、层关闭、path 为 null、reason 点名原因，写请求 400
+     `workspace-unresolved` 且不创建任何目录或文件；
+  4. 解析失败的 0.4 行不借用也不改写另一个已注册 root 的层文件（字节不变、其文本未进装配）。
+- `test/stage2.test.mjs` 新增 1 例：0.4 形状的 export 带出 root、import 按 `mainDirectory` 识别
+  已注册 root 并写回，未知 root 仍跳过且不创建目录。
+- `test/boot.test.mjs`：范围行为表改判 `0.4.0-0` / `0.4.0-alpha.1` / `0.4.0-rc.1` / `0.4.0` /
+  `0.4.9` 为 in，新增 `0.5.0-0` / `0.5.0-alpha.1` / `0.5.0` 为 out；形状断言改为恰两个 comparator
+  `['>=0.2.3-0', '<0.5.0-0']`；真实探针夹具的上界外版本从 `0.4.0-0` 改 `0.5.0-0`，并新增
+  `0.4.0-alpha.1` 被真实探针判 `ok` 的断言。`test/host.test.mjs` manifest 正则/注释同步。
+- `scripts/check-compat.mjs` 文案：上界外示例改 `0.5.0-0`，说明当前放行到 0.4 线（含已实测的
+  0.4.0-alpha.1）。
+- 文档：根 `README.md` / `README_zh.md` 徽章 + 前置条件，包内 `README.md`（行数不变，522 行），
+  `CONTRACT.md`（§24.2 行 8、§24.5、新增 §26），`CHANGELOG.md` Unreleased；客户端
+  `src/07-stage2.js` 的注释同步为「读 `WorkspaceView.path`（默认环境主目录）」（行数不变，client.js 重建）。
+- **既有断言零削弱**：旧形状夹具与全部旧断言保留；`index.js` 仍 5358 行，`docs/check-refs.mjs`
+  仍 `unresolved` / 其它失败均为 0（行号坐标零漂移）；未删/跳过任何测试。
+
+### 六、验证
+
+- `node scripts/verify.mjs`：**6 步 / 0 失败**（check-refs / client-build --check /
+  locale-pack --check / prepare / check-compat / 全量 test）。
+- 全量 `node --test test/*.test.mjs`：**1194 pass / 0 fail**（新增 5 例）。
+- 定向：`node --test test/route.test.mjs` (124) / `test/stage2.test.mjs` (53) /
+  `test/boot.test.mjs` + `test/host.test.mjs` (49) 全绿（新增用例均已运行）。
+- `node scripts/check-compat.mjs`：`自检完成：兼容`。
+- 平台同款 `semver.satisfies(..., { includePrerelease: true })` 门禁：0.4.0-alpha.1 true、
+  0.5.0-0 false（见 §二表）。
+- `node docs/check-refs.mjs`：全部可自动判定引用成立。
+- 单行证据：`evidence: suite=verify passed=1194 failed=0 exit=0 ms=120636`（verify 自身只报
+  6 步；passed 为全量用例数）。
+
+### 七、未做
+
+不升版本（仍 0.3.2）、不 push/tag/npm publish、不改 main；不改
+`~/.dsh/profiles/web/compatibility.json` 与 `node_modules`；不改 dsh-mcp-firecrawl / dshmarket
+等其他 profile 插件；不动根 `.gitignore` 的既有本地修改（`analysis/`）；不做无关功能/样式改动。
+真机 0.4 web 全链路（启动 + 设置页）未在本目标执行；本轮证据为隔离工作树的全量测试与
+平台同款 semver 门禁。

@@ -8695,7 +8695,7 @@ there is **one** code path now — no 0.2.1/0.2.2 compatibility branch.
 | 5 | lastness | `{prepend:true}` keeper moved the section to the array end | keeper and `reservedSectionLast` removed; lastness is `order` alone (`1000000`) |
 | 6 | delivery verdict | any `system/message` in the step ⇒ delivered | committed fold of `source.sections[].contentIndex`; unchanged steps are `delivered` with `basis: "committed"`, never `unconfirmed` |
 | 7 | snapshot/panel | one `effective` view | `effective` + `committed` + `contexts`; the prompt-injection panel renders the cumulative `system/message` list (seq, source, replacement/retirement notices, body, committed active set) |
-| 8 | manifest | peer `>=0.2.1-0 <0.3.0-0`, `dsh-client-runtime` in `inject` | peer and `engines.dsh` `>=0.2.3-0 <0.4.0-0` (g-104 moved the ceiling off the 0.3 line); version 0.3.0; `dsh-client-runtime` removed, `dsh-client-ui-primitives` added |
+| 8 | manifest | peer `>=0.2.1-0 <0.3.0-0`, `dsh-client-runtime` in `inject` | peer and `engines.dsh` `>=0.2.3-0 <0.5.0-0` (g-111 moved the ceiling off the 0.4 line); version 0.3.0; `dsh-client-runtime` removed, `dsh-client-ui-primitives` added |
 
 ### 24.3 Delivery semantics (replaces §21.3's event-count rule)
 
@@ -8735,10 +8735,10 @@ history; the state is reported unknown until a message is observed.
 ### 24.5 Compatibility and packaging
 
 - Supported runtime: `engines.dsh` and `peerDependencies["@deepseek-ai/dsh"]`
-  are both `>=0.2.3-0 <0.4.0-0` (g-104; §24.7); the platform's preflight reads
-  `engines.dsh` first, so 0.2.1/0.2.2 and the `0.4.x` line are refused before a
-  line of this package is imported. Every `0.2.3+`, `0.2.x` and `0.3.x` release
-  (prereleases included, `0.3.0-alpha.1` among them) is in range.
+  are both `>=0.2.3-0 <0.5.0-0` (g-111; §26); the platform's preflight reads
+  `engines.dsh` first, so 0.2.1/0.2.2 and the `0.5.x` line are refused before a
+  line of this package is imported. Every `0.2.3+`, `0.2.x`, `0.3.x` and `0.4.x`
+  release (prereleases included, `0.4.0-alpha.1` among them) is in range.
 - Plugin version: **0.3.2** (`index.js` `PLUGIN_VERSION`, `package.json`).
 - `dsh.client.inject`: `@deepseek-ai/dsh-client-ui-primitives`,
   `@deepseek-ai/dsh-client-connection`, `@deepseek-ai/dsh-client-locale`,
@@ -8934,3 +8934,47 @@ the user agent. Thresholds, with the g-086 values unchanged:
   and the unchanged full/compact styles. `composerBarAsideValue` gained the
   `short` field on its existing return line (both `04-helpers-a.js` and
   `16-composer-bar.js` keep their line counts, 952 and 1161).
+
+## 26. g-111 — DSH 0.4 line re-declared and workspace environments adapted
+
+`engines.dsh` and `peerDependencies["@deepseek-ai/dsh"]` are both
+`>=0.2.3-0 <0.5.0-0` (single source: `package.json`; `index.js`
+`DSH_PEER_RANGE_FALLBACK` is byte-equal and asserted by `test/boot.test.mjs`).
+The audited interval admits the whole `0.3.x` and `0.4.x` line (prereleases
+included; `0.4.0-alpha.1` among them) and refuses the next minor `0.5.0-0`.
+NOTES.md §189 records the 0.4.0-alpha.1 plus v0.3.0-rc.1..rc.4 audit.
+
+Workspace store v3 (DSH 0.4.0-alpha.1) removed `Workspace.path`: a
+`workspaceRegistry.list()` row now carries `defaultEnvironmentId`, and the
+directory is `ctx.workspaceRegistry.environments.mainDirectory(
+workspace.defaultEnvironmentId)` (the same value the Host exposes as
+`WorkspaceView.path`). `core/workspace-root.js` `workspaceRootOf(row, registry)`
+reads that first and falls back to the legacy `workspace.path` row
+(0.2.3–0.3.x) — both shapes share one path. `workspaceRootFor`,
+`refreshWorkspaces` and `registeredWorkspaceRoots` all call it, so session
+assembly, snapshot/overrides reads and writes, export and import root validation
+resolve the same directory.
+
+Semantics and residuals:
+
+- the plugin layer belongs to the **default environment's main directory**
+  (matching `WorkspaceView.path`); additional directories of a multi-directory
+  environment, and any future non-default environment, are not separately
+  layered;
+- several workspaces may share one main directory (the Host allows it); they
+  share that directory's single `.dsh-prompt-setting/overrides.json`;
+- a row whose `defaultEnvironmentId` is missing, whose `environments` face (or
+  `mainDirectory`) is missing, or whose `mainDirectory(id)` throws is skipped:
+  no throw, workspace layer disabled, `layers.workspace.reason` / the
+  `workspace-unresolved` write error names the cause, and no other directory is
+  guessed, read or written;
+- the client half keeps reading `WorkspaceView.path` (still present in 0.4 and
+  now the main directory), so it needs no change.
+
+Tests: `test/route.test.mjs` covers a 0.4 row (no `path`) resolving through
+`environments.mainDirectory` with a snapshot/overrides read + write round-trip,
+a legacy `workspace.path` row alongside an `environments` face, the fail-safe
+degradations (missing defaultEnvironmentId / environments / mainDirectory
+throws / mainDirectory returns nothing) and "a broken row never borrows another
+root"; `test/stage2.test.mjs` covers export/import root validation through
+`mainDirectory`. `test/boot.test.mjs` pins `0.4.0-alpha.1` in and `0.5.0-0` out.

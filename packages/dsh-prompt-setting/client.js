@@ -4856,8 +4856,8 @@ window.__ModuleLoader__.load({
      * seat this page already holds.
      *
      * This is the client half of the Host's own resolution (`index.js`
-     * `workspaceRootFor` → `workspaceRegistry.list()` → `owner.path`): the same
-     * `WorkspaceView.path` field (`dsh-api-workspace-controller`), so both sides
+     * `workspaceRootFor` → the default environment main directory on 0.4): the
+     * same `WorkspaceView.path` field (`dsh-api-workspace-controller`), so both sides
      * name the same directory. `null` when the session belongs to no listed
      * workspace or the workspace hook degraded — the caller then falls back to
      * the session id, which is the **narrower** identity: it can only make two
