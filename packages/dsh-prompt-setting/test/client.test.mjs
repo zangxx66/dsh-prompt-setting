@@ -21196,3 +21196,120 @@ test('client: g-112 the scope picker lists workspace directory layers and saves 
   assert.equal(body.session, 'a3');
   assert.equal(body.section.text, 'EXTRA DIRECTORY TEXT');
 });
+
+test('client: g-112 an additional directory also scopes history, diff, rollback and advanced reset/legacy', async () => {
+  const r0 = '/w/g112-scope-r0';
+  const r1 = '/w/g112-scope-r1';
+  const layers = [
+    {
+      id: r0,
+      root: r0,
+      path: `${r0}/.dsh-prompt-setting/overrides.json`,
+      enabled: true,
+      reason: null,
+      overrides: [],
+      primary: true,
+    },
+    {
+      id: r1,
+      root: r1,
+      path: `${r1}/.dsh-prompt-setting/overrides.json`,
+      enabled: true,
+      reason: null,
+      overrides: [],
+      primary: false,
+    },
+  ];
+  const snapshot = snapshotFixture();
+  snapshot.layers = {
+    ...snapshot.layers,
+    workspace: { enabled: true, path: layers[0].path, reason: null },
+    workspaceLayers: layers,
+  };
+  const overrides = overridesFixture({
+    workspace: {
+      layer: 'workspace',
+      enabled: true,
+      path: layers[0].path,
+      reason: null,
+      overrides: [{ name: 'project:alpha', action: 'replace', text: 'WS ALPHA' }],
+    },
+    workspaceLayers: layers,
+  });
+  const page = makeOpenPage({
+    useSessions: sessionsHook(WORKSPACE_SESSIONS),
+    useWorkspaces: workspacesHook(workspacesFixture()),
+    responses: defaultResponses({
+      [PATHS.snapshot]: { payload: snapshot },
+      [PATHS.overrides]: { payload: overrides },
+    }),
+  });
+  let tree = await page.flush();
+  const options = collect(
+    tree,
+    (node) => node.props && node.props['data-action'] === 'select-workspace-directory',
+  );
+  clickNode(options[1]);
+  tree = await page.flush();
+  const dirParam = `dir=${encodeURIComponent(r1)}`;
+
+  // The history log and its diff follow the selected directory.
+  tree = await openHistory(page);
+  clickTab(tree, 'history-layer', 'workspace');
+  tree = await page.flush();
+  const historyUrls = urlsFor(page, PATHS.history);
+  assert.ok(historyUrls.at(-1).includes(dirParam), 'the workspace history request carries the selected dir');
+  clickNode(historyRowOf(tree, '2'));
+  tree = await page.flush();
+  clickNode(historyRowOf(tree, '1'));
+  tree = await page.flush();
+  assert.ok(
+    urlsFor(page, PATHS.diff).some((url) => url.includes(dirParam)),
+    'the diff request carries the same dir',
+  );
+
+  // Rollback targets the same directory file.
+  clickButton(historyRowOf(tree, '1'), { 'data-action': 'history-rollback', 'data-history-id': '1' });
+  tree = await page.flush();
+  clickButton(oneBy(tree, 'data-region', 'confirm-overlay'), { 'data-action': 'confirm-yes' });
+  tree = await page.flush();
+  assert.ok(
+    urlsFor(page, PATHS.rollback).some((url) => url.includes(dirParam)),
+    'the rollback request carries the same dir',
+  );
+
+  // 「高级」reads and both layer-wide DELETE actions use the same directory.
+  tree = await openAdvanced(page);
+  clickTab(tree, 'advanced-layer', 'workspace');
+  tree = await page.flush();
+  assert.ok(
+    page.router.calls.some((call) => call.url.includes(PATHS.snapshot) && call.url.includes(dirParam)),
+    'the advanced snapshot read carries the dir',
+  );
+  assert.ok(
+    page.router.calls.some((call) => call.url.includes(PATHS.overrides) && call.url.includes(dirParam)),
+    'the advanced overrides read carries the dir',
+  );
+
+  clickButton(tree, { 'data-action': 'legacy-clear' });
+  tree = await page.flush();
+  clickButton(oneBy(tree, 'data-region', 'confirm-overlay'), { 'data-action': 'confirm-yes' });
+  tree = await page.flush();
+  assert.ok(
+    page.router.calls.some(
+      (call) => call.init && call.init.method === 'DELETE' && call.url.includes('legacy=true') && call.url.includes(dirParam),
+    ),
+    'legacy clear carries the selected dir',
+  );
+
+  clickButton(tree, { 'data-action': 'reset-layer' });
+  tree = await page.flush();
+  clickButton(oneBy(tree, 'data-region', 'confirm-overlay'), { 'data-action': 'confirm-yes' });
+  tree = await page.flush();
+  assert.ok(
+    page.router.calls.some(
+      (call) => call.init && call.init.method === 'DELETE' && call.url.includes('reset=true') && call.url.includes(dirParam),
+    ),
+    'reset layer carries the selected dir',
+  );
+});

@@ -20,12 +20,17 @@
      * writes, so one workspace's log is read whole.
      * @param layer - `user` | `workspace`.
      * @param scopeSession - the session id resolving the scope, or ''.
-     * @returns `layer=…[&workspace=…]`.
+     * @param directoryId - the selected directory-layer id, or null/undefined
+     *   for the main directory (g-112; only sent for the workspace layer).
+     * @returns `layer=…[&workspace=…][&dir=…]`.
      */
-    function historyScopeQuery(layer, scopeSession) {
+    function historyScopeQuery(layer, scopeSession, directoryId) {
       const parts = [`layer=${encodeURIComponent(layer)}`];
       if (layer === 'workspace' && typeof scopeSession === 'string' && scopeSession.length > 0) {
         parts.push(`workspace=${encodeURIComponent(scopeSession)}`);
+      }
+      if (layer === 'workspace' && typeof directoryId === 'string' && directoryId.length > 0) {
+        parts.push(`dir=${encodeURIComponent(directoryId)}`);
       }
       return parts.join('&');
     }

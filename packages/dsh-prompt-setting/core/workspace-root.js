@@ -140,15 +140,24 @@ export function workspaceRootOf(workspace, registry) {
 /**
  * The order-stable dedupe key of one directory path.
  *
- * A trailing separator (or several of them) spells the same directory; keeping
- * the first spelling is what makes `resources` order the only order the layer
- * list can have. This is deliberately not `fs.realpath`: the kernel is pure and
- * a symlink's identity is a filesystem fact, not a shape fact.
+ * g-112 rework: normalise the **shape** — both separators, repeated separators,
+ * trailing separators, `.` segments and the case of a Windows drive letter —
+ * so `/a//b/`, `/a/./b` and `/a/b` count once while the first spelling stays
+ * the layer's root. This is deliberately not `fs.realpath`/`fs.stat`: the
+ * kernel is pure, and symlink or case-insensitive-filesystem identity is a
+ * filesystem fact, not a shape fact. DSH stores environment resources as
+ * physical paths, so real duplicates are normally already identical in shape.
  * @param path - one directory path.
  * @returns the dedupe key.
  */
 function directoryKeyOf(path) {
-  return path.replace(/[\\/]+$/, '');
+  const forward = path.replace(/\\/g, '/');
+  const unc = forward.startsWith('//');
+  const absolute = forward.startsWith('/');
+  const parts = forward.split('/').filter((part) => part.length > 0 && part !== '.');
+  let value = `${unc ? '//' : absolute ? '/' : ''}${parts.join('/')}`;
+  if (/^[A-Za-z]:/.test(value)) value = value[0].toLowerCase() + value.slice(1);
+  return value.length > 0 ? value : '/';
 }
 
 /**

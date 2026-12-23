@@ -4497,12 +4497,17 @@ window.__ModuleLoader__.load({
      * writes, so one workspace's log is read whole.
      * @param layer - `user` | `workspace`.
      * @param scopeSession - the session id resolving the scope, or ''.
-     * @returns `layer=…[&workspace=…]`.
+     * @param directoryId - the selected directory-layer id, or null/undefined
+     *   for the main directory (g-112; only sent for the workspace layer).
+     * @returns `layer=…[&workspace=…][&dir=…]`.
      */
-    function historyScopeQuery(layer, scopeSession) {
+    function historyScopeQuery(layer, scopeSession, directoryId) {
       const parts = [`layer=${encodeURIComponent(layer)}`];
       if (layer === 'workspace' && typeof scopeSession === 'string' && scopeSession.length > 0) {
         parts.push(`workspace=${encodeURIComponent(scopeSession)}`);
+      }
+      if (layer === 'workspace' && typeof directoryId === 'string' && directoryId.length > 0) {
+        parts.push(`dir=${encodeURIComponent(directoryId)}`);
       }
       return parts.join('&');
     }
@@ -9967,14 +9972,17 @@ window.__ModuleLoader__.load({
       const advancedReadRef = React.useRef(null);
       React.useEffect(() => {
         if (tab !== 'advanced') return undefined;
-        const scopeKey = advancedScopeArg === null ? '' : advancedScopeArg;
+        const scopeKey = `${advancedScopeArg === null ? '' : advancedScopeArg}|${mineDir ?? ''}`;
         const read = advancedReadRef.current;
         if (read !== null && read.scope === scopeKey && read.reload === reload) return undefined;
         const sameScope = read !== null && read.scope === scopeKey;
         let cancelled = false;
         setAdvancedOvs((current) => ({ phase: 'loading', data: sameScope ? current.data : null, error: null }));
         setAdvancedSnap((current) => ({ phase: 'loading', data: sameScope ? current.data : null, error: null }));
-        const query = scopeKey === '' ? '' : `?session=${encodeURIComponent(scopeKey)}`;
+        const queryParts = [];
+        if (advancedScopeArg !== null) queryParts.push(`session=${encodeURIComponent(advancedScopeArg)}`);
+        if (mineDir !== null) queryParts.push(`dir=${encodeURIComponent(mineDir)}`);
+        const query = queryParts.length === 0 ? '' : `?${queryParts.join('&')}`;
         const run = async () => {
           const overrides = await requestJson(`${OVERRIDES_PATH}${query}`);
           if (cancelled) return;
@@ -9996,7 +10004,7 @@ window.__ModuleLoader__.load({
         return () => {
           cancelled = true;
         };
-      }, [tab, advancedScopeArg, reload]);
+      }, [tab, advancedScopeArg, mineDir, reload]);
 
       // The assembly-status read belongs to 「高级」: since g-065 that tab owns
       // the two-layer observation block (its own chunk renders it), so the read
@@ -10151,12 +10159,12 @@ window.__ModuleLoader__.load({
           setHist({ phase: 'idle', data: null, error: null });
           return undefined;
         }
-        const readKey = `${historyLayer}|${historyScopeArg}|${historyOffset}`;
+        const readKey = `${historyLayer}|${historyScopeArg}|${historyOffset}|${mineDir ?? ''}`;
         const read = historyReadRef.current;
         if (read !== null && read.key === readKey && read.reload === reload) return undefined;
         let cancelled = false;
         setHist((current) => ({ ...current, phase: 'loading' }));
-        const query = `${historyScopeQuery(historyLayer, historyScopeArg)}&offset=${historyOffset}`;
+        const query = `${historyScopeQuery(historyLayer, historyScopeArg, mineDir)}&offset=${historyOffset}`;
         const run = async () => {
           const result = await requestJson(`${HISTORY_PATH}?${query}`);
           if (cancelled) return;
@@ -10171,7 +10179,7 @@ window.__ModuleLoader__.load({
         return () => {
           cancelled = true;
         };
-      }, [tab, historyLayer, historyScopeArg, historyOffset, reload]);
+      }, [tab, historyLayer, historyScopeArg, historyOffset, mineDir, reload]);
 
       const snapshot = snap.data;
       // g-038: the paging numbers of the last log read (the host's own page
@@ -10424,7 +10432,7 @@ window.__ModuleLoader__.load({
           return;
         }
         setDiff({ phase: 'loading', data: null, error: null });
-        const query = `${historyScopeQuery(historyLayer, historyScopeArg)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
+        const query = `${historyScopeQuery(historyLayer, historyScopeArg, mineDir)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
         const result = await requestJson(`${DIFF_PATH}?${query}`);
         setDiff(
           result.ok
@@ -10498,7 +10506,7 @@ window.__ModuleLoader__.load({
 
       const rollbackTo = async (pending) => {
         setBusy(true);
-        const query = historyScopeQuery(historyLayer, historyScopeArg);
+        const query = historyScopeQuery(historyLayer, historyScopeArg, mineDir);
         const result = await requestJson(`${ROLLBACK_PATH}?${query}`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -10530,7 +10538,7 @@ window.__ModuleLoader__.load({
        */
       const resetLayer = async (layer) => {
         setBusy(true);
-        const result = await requestJson(`${OVERRIDES_PATH}?${layerQuery(layer, advancedScopeArg)}&reset=true`, { method: 'DELETE' });
+        const result = await requestJson(`${OVERRIDES_PATH}?${layerQuery(layer, advancedScopeArg, mineDir)}&reset=true`, { method: 'DELETE' });
         setBusy(false);
         if (!result.ok) {
           setNotice({ tone: 'error', text: errorText(t, result.error) });
@@ -10975,7 +10983,7 @@ window.__ModuleLoader__.load({
        */
       const clearLegacy = async (layer) => {
         setBusy(true);
-        const result = await requestJson(`${OVERRIDES_PATH}?${layerQuery(layer, advancedScopeArg)}&legacy=true`, { method: 'DELETE' });
+        const result = await requestJson(`${OVERRIDES_PATH}?${layerQuery(layer, advancedScopeArg, mineDir)}&legacy=true`, { method: 'DELETE' });
         setBusy(false);
         if (!result.ok) {
           setNotice({ tone: 'error', text: errorText(t, result.error) });
@@ -11579,7 +11587,6 @@ window.__ModuleLoader__.load({
         setNotice({ tone: 'success', text: t('presetSavedNotice') });
         setReload((value) => value + 1);
       };
-
       const deletePreset = async (id) => {
         setPresetStatus({ kind: 'saving', error: null });
         setBusy(true);

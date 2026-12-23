@@ -5082,3 +5082,197 @@ test('g-112 BLOCK-2: an environment change or resource change reaches the next a
   const afterResources = await harness.ctx.systemPrompt.assemble(context);
   assert.equal(afterResources.sections.find((section) => section.name === ALPHA).text, 'ALT A2');
 });
+
+// ───── g-112 verdict rework: notice root, performance guards, cache lifetime ─────
+
+test('g-112 rework: a write to an additional directory matches the next assembly observation', async () => {
+  const r0 = g112Directory(join(home, 'g112-notice-r0'), []);
+  const r1 = g112Directory(join(home, 'g112-notice-r1'), []);
+  const environments = g112EnvironmentStore({
+    'g112-notice-env': [g112Resource(r0), g112Resource(r1)],
+  });
+  const row = {
+    id: 'g112-notice-ws',
+    title: 'g112-notice-ws',
+    defaultEnvironmentId: 'g112-notice-env',
+    sessionIds: ['g112-notice-s'],
+  };
+  const harness = mount({ workspaces: [row], environments });
+  await establishConversation(harness, 'g112-notice-s');
+  const put = await call(harness.route, {
+    method: 'PUT',
+    url: OVERRIDES_PATH,
+    body: JSON.stringify({
+      layer: 'workspace',
+      session: 'g112-notice-s',
+      dir: r1,
+      section: { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'ADDITIONAL DIR PROMPT' },
+    }),
+  });
+  assert.equal(put.statusCode, 200);
+  await harness.ctx.systemPrompt.assemble({
+    agent: { id: 'g112-notice-s' },
+    scope: { marker: 'g112-notice' },
+  });
+  const status = await readStatus(harness.route, 'g112-notice-s');
+  assert.equal(status.record.notice?.kind, 'prompt-change');
+  assert.equal(status.record.notice?.expected.layer, 'workspace');
+});
+
+test('g-112 rework: a turn-start refresh indexes session headers linearly, not per session', async () => {
+  const sessionIds = Array.from({ length: 300 }, (_, index) => `g112-perf-s${index}`);
+  let headerCalls = 0;
+  const row = {
+    id: 'g112-perf-ws',
+    title: 'g112-perf-ws',
+    sessionIds,
+    getSessionHeaders() {
+      headerCalls += 1;
+      return sessionIds.map((id) => ({ id }));
+    },
+  };
+  const harness = mount({ workspaces: [row] });
+  headerCalls = 0;
+  harness.emit('agent/inbox/claimed', {
+    agent: { id: sessionIds[0] },
+    message: {},
+    turn: 1,
+  });
+  // The old lookup called getSessionHeaders() once per session (300 here);
+  // the index + id union calls it a constant number of times per workspace.
+  assert.ok(headerCalls <= 4, `header access should be linear (got ${headerCalls} calls for 300 sessions)`);
+});
+
+test('g-112 rework: a request hydrates only its own cold session; export hydrates every member', async () => {
+  const ids = Array.from({ length: 12 }, (_, index) => `g112-only-cold-${index}`);
+  const r0 = g112Directory(join(home, 'g112-only-cold-r0'), []);
+  const r1 = g112Directory(join(home, 'g112-only-cold-r1'), []);
+  const environments = g112EnvironmentStore({
+    'g112-only-default': [g112Resource(r0)],
+    'g112-only-alt': [g112Resource(r1)],
+  });
+  const row = {
+    id: 'g112-only-ws',
+    title: 'g112-only-ws',
+    defaultEnvironmentId: 'g112-only-default',
+    sessionIds: ids,
+    getSessionHeaders() {
+      return ids.map((id) => ({ id }));
+    },
+  };
+  const reads = [];
+  const sessionQuery = {
+    async readSession(id) {
+      reads.push(id);
+      return { session: { id }, events: [{ type: 'environment/change', data: { id: 'g112-only-alt' } }] };
+    },
+  };
+  const { route } = mount({ workspaces: [row], environments, sessionQuery });
+  reads.length = 0;
+
+  await call(route, { url: `${SNAPSHOT_PATH}?session=${ids[0]}` });
+  assert.deepEqual(reads, [ids[0]], 'only the session named by the snapshot is read');
+  await call(route, { url: `${OVERRIDES_PATH}?session=${ids[0]}` });
+  assert.deepEqual(reads, [ids[0]], 'its hydrated record is cached for the next request');
+
+  await call(route, { url: EXPORT_PATH });
+  assert.deepEqual([...new Set(reads)].sort(), [...ids].sort(), 'export (a full-root entry) hydrates every cold member');
+});
+
+test('g-112 rework: session/disposed and member removal drop cached cold environment records', async () => {
+  const ids = ['g112-cache-s-a', 'g112-cache-s-b'];
+  const r0 = g112Directory(join(home, 'g112-cache-r0'), []);
+  const r1 = g112Directory(join(home, 'g112-cache-r1'), []);
+  const environments = g112EnvironmentStore({
+    'g112-cache-default': [g112Resource(r0)],
+    'g112-cache-alt': [g112Resource(r1)],
+  });
+  const row = {
+    id: 'g112-cache-ws',
+    title: 'g112-cache-ws',
+    defaultEnvironmentId: 'g112-cache-default',
+    sessionIds: ids,
+    getSessionHeaders() {
+      return ids.map((id) => ({ id }));
+    },
+  };
+  const reads = [];
+  const sessionQuery = {
+    async readSession(id) {
+      reads.push(id);
+      return { session: { id }, events: [{ type: 'environment/change', data: { id: 'g112-cache-alt' } }] };
+    },
+  };
+  const harness = mount({ workspaces: [row], environments, sessionQuery });
+  reads.length = 0;
+
+  await call(harness.route, { url: `${SNAPSHOT_PATH}?session=g112-cache-s-a` });
+  assert.equal(reads.length, 1);
+  await call(harness.route, { url: `${SNAPSHOT_PATH}?session=g112-cache-s-a` });
+  assert.equal(reads.length, 1, 'the cached record is reused');
+
+  harness.emit('session/disposed', { id: 'g112-cache-s-a' });
+  await call(harness.route, { url: `${SNAPSHOT_PATH}?session=g112-cache-s-a` });
+  assert.equal(reads.length, 2, 'session/disposed dropped the cached environment record');
+
+  ids.splice(0, 1);
+  await call(harness.route, { url: `${PING_PATH}?renderer=fallback` });
+  ids.push('g112-cache-s-a');
+  await call(harness.route, { url: `${SNAPSHOT_PATH}?session=g112-cache-s-a` });
+  assert.equal(reads.length, 3, 'a member removed by the registry refresh is dropped as well');
+});
+
+test('g-112 rework: the live environment projection uses readonlyView.getState, not the old event readers', async () => {
+  const d0 = g112Directory(join(home, 'g112-proj-d0'), [
+    { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'PROJECTION DEFAULT' },
+  ]);
+  const alt = g112Directory(join(home, 'g112-proj-alt'), [
+    { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'EVENT ONLY ALT' },
+  ]);
+  const environments = g112EnvironmentStore({
+    'g112-proj-default': [g112Resource(d0)],
+    'g112-proj-alt': [g112Resource(alt)],
+  });
+  let snapshotCalls = 0;
+  let eventAtCalls = 0;
+  const session = {
+    surface: { systemNodes: [] },
+    readonlyView() {
+      return {
+        getState(key) {
+          if (key !== 'environment') return undefined;
+          // A registered projection with no record. Under the new rule this is
+          // authoritative: the deprecated event readers are not consulted.
+          return { value: null, meta: {} };
+        },
+        snapshotEvents() {
+          snapshotCalls += 1;
+          return [{ type: 'environment/change', data: { id: 'g112-proj-alt' } }];
+        },
+        eventAt() {
+          eventAtCalls += 1;
+          return undefined;
+        },
+      };
+    },
+  };
+  const row = {
+    id: 'g112-proj-ws',
+    title: 'g112-proj-ws',
+    defaultEnvironmentId: 'g112-proj-default',
+    sessionIds: ['g112-proj-s'],
+  };
+  const { route } = mount({
+    workspaces: [row],
+    environments,
+    sessions: { get: (id) => (id === 'g112-proj-s' ? session : undefined) },
+  });
+  const snapshot = json(await call(route, { url: `${SNAPSHOT_PATH}?session=g112-proj-s` }));
+  assert.equal(
+    snapshot.effective.sections.find((section) => section.name === CUSTOM_SECTION_NAME).text,
+    'PROJECTION DEFAULT',
+    'a null projection state is authoritative, so the default environment is used',
+  );
+  assert.equal(snapshotCalls, 0, 'deprecated snapshotEvents() is not read on the projection path');
+  assert.equal(eventAtCalls, 0, 'deprecated eventAt() is not read on the projection path');
+});

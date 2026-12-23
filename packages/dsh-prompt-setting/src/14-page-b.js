@@ -35,7 +35,7 @@
           return;
         }
         setDiff({ phase: 'loading', data: null, error: null });
-        const query = `${historyScopeQuery(historyLayer, historyScopeArg)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
+        const query = `${historyScopeQuery(historyLayer, historyScopeArg, mineDir)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
         const result = await requestJson(`${DIFF_PATH}?${query}`);
         setDiff(
           result.ok
@@ -109,7 +109,7 @@
 
       const rollbackTo = async (pending) => {
         setBusy(true);
-        const query = historyScopeQuery(historyLayer, historyScopeArg);
+        const query = historyScopeQuery(historyLayer, historyScopeArg, mineDir);
         const result = await requestJson(`${ROLLBACK_PATH}?${query}`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -141,7 +141,7 @@
        */
       const resetLayer = async (layer) => {
         setBusy(true);
-        const result = await requestJson(`${OVERRIDES_PATH}?${layerQuery(layer, advancedScopeArg)}&reset=true`, { method: 'DELETE' });
+        const result = await requestJson(`${OVERRIDES_PATH}?${layerQuery(layer, advancedScopeArg, mineDir)}&reset=true`, { method: 'DELETE' });
         setBusy(false);
         if (!result.ok) {
           setNotice({ tone: 'error', text: errorText(t, result.error) });
@@ -586,7 +586,7 @@
        */
       const clearLegacy = async (layer) => {
         setBusy(true);
-        const result = await requestJson(`${OVERRIDES_PATH}?${layerQuery(layer, advancedScopeArg)}&legacy=true`, { method: 'DELETE' });
+        const result = await requestJson(`${OVERRIDES_PATH}?${layerQuery(layer, advancedScopeArg, mineDir)}&legacy=true`, { method: 'DELETE' });
         setBusy(false);
         if (!result.ok) {
           setNotice({ tone: 'error', text: errorText(t, result.error) });
@@ -1190,4 +1190,3 @@
         setNotice({ tone: 'success', text: t('presetSavedNotice') });
         setReload((value) => value + 1);
       };
-
