@@ -331,6 +331,65 @@ export function mergeLayers(userConfig, workspaceConfig) {
 }
 
 /**
+ * Merge the user layer with an **ordered stack** of workspace directory layers.
+ *
+ * g-112: a DSH 0.4 environment carries several local directories, and each one
+ * can hold its own `.dsh-prompt-setting/overrides.json`. The order is the
+ * environment's `resources` order: a later directory overrides an earlier one
+ * for the same ordinary section name, exactly like a workspace layer overrides
+ * the user layer. The reserved「我的 Prompt」section is folded layer by layer
+ * through {@link resolveReservedSection}, so `append` keeps stacking above the
+ * text derived so far and `replace` takes over; the fold's first step is the
+ * user layer.
+ *
+ * With no (or one) workspace config this is byte-for-byte {@link mergeLayers};
+ * it exists as a separate function so the two-layer entry point and every
+ * existing caller keep their exact contract.
+ * @param userConfig - the user layer (already validated), or null.
+ * @param workspaceConfigs - the workspace directory configs, lowest first.
+ * @returns `{version, overrides}` exactly shaped like {@link mergeLayers}'s.
+ */
+export function mergeLayerStack(userConfig, workspaceConfigs) {
+  const configs = Array.isArray(workspaceConfigs) ? workspaceConfigs : [];
+  const user = toOverrides(userConfig, 'user');
+  let reserved = user.find((entry) => entry.name === CUSTOM_SECTION_NAME) ?? null;
+  const merged = [];
+  let reservedSlot = null;
+  for (const entry of user) {
+    if (entry.name === CUSTOM_SECTION_NAME) {
+      reservedSlot = merged.length;
+      continue;
+    }
+    merged.push(entry);
+  }
+  let stated = interpolateFlagOf(userConfig);
+  for (const config of configs) {
+    const layer = toOverrides(config, 'workspace');
+    for (const entry of layer) {
+      if (entry.name === CUSTOM_SECTION_NAME) {
+        reserved = resolveReservedSection(reserved, entry);
+        continue;
+      }
+      const at = merged.findIndex((candidate) => candidate.name === entry.name);
+      if (at === -1) merged.push(entry);
+      else merged[at] = entry;
+    }
+    const flag = interpolateFlagOf(config);
+    if (flag !== undefined) stated = flag;
+  }
+  if (reserved !== null && reserved.action === 'append') {
+    // Nothing above this layer stated a reserved entry: an append with no
+    // lower text to stack after is the plain replacement it always was.
+    reserved = { name: CUSTOM_SECTION_NAME, action: 'replace', text: reserved.text, layer: reserved.layer };
+  }
+  if (reserved !== null) {
+    if (reservedSlot !== null) merged.splice(reservedSlot, 0, reserved);
+    else merged.push(reserved);
+  }
+  return withInterpolate({ version: CONFIG_VERSION, overrides: merged }, stated);
+}
+
+/**
  * Resolve the reserved「我的 Prompt」section across the two layers (Revision 36).
  *
  * The vocabulary is the point. For the reserved name only, `action` says what a

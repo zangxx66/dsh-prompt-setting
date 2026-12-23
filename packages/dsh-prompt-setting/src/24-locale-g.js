@@ -625,5 +625,8 @@
       inspOrder: 'order {order}',
       assemblyDeliveryBasisCommitted: 'Зафиксированный текст уже совпадает с этим разделом (шаг без изменений, повторно не отправлялся)',
       inspTabsLabel: 'Представления инъекции промпта',
+      workspaceDirHeading: 'Слои каталогов рабочей области',
+      workspaceDirAria: 'Выберите слой каталога рабочей области',
+      workspaceDirPrimary: 'Основной каталог',
     };
     Object.assign(LOCALE_DICTS, { ru });

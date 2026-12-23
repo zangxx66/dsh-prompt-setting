@@ -114,7 +114,7 @@ function appendProbeKeys(root, count) {
  */
 const ERROR_KEY_COUNT = 51;
 /**
- * The main dictionary's own key count (522) — the two numbers must add to 573.
+ * The main dictionary's own key count (576) — the two numbers must add to 627.
  *
  * g-070 (Revision 51) added one more: `tabUpdateBadge`, the readable description
  * the「高级」tab's red dot carries (`title` / `aria-label`). The count suffix on
@@ -172,8 +172,10 @@ const ERROR_KEY_COUNT = 51;
  * g-102 added `inspTabsLabel` (the inspector tablist's own label): 572 main keys / 623 total.
  * g-108 added `inspSectionRevoked` (the「已销毁」marker the committed view draws for
  * a section whose admitted text is blank): 573 main keys / 624 total.
+ * g-112 added three directory-layer labels (`workspaceDirHeading`,
+ * `workspaceDirAria`, `workspaceDirPrimary`): 576 main keys / 627 total.
  */
-const MAIN_KEY_COUNT = 573;
+const MAIN_KEY_COUNT = 576;
 /** The full key count both files must hold, in the same order. */
 const TOTAL_KEY_COUNT = MAIN_KEY_COUNT + ERROR_KEY_COUNT;
 
@@ -181,7 +183,7 @@ test('locale: both JSON files are valid, key-aligned dictionaries', () => {
   const { dictionaries, keys } = readDictionaries(packageRoot);
   assert.deepEqual(Object.keys(dictionaries), Object.keys(LOCALES));
   assert.equal(keys.length, TOTAL_KEY_COUNT);
-  assert.equal(keys.length, 624);
+  assert.equal(keys.length, 627);
   for (const name of Object.keys(LOCALES)) {
     const dict = dictionaries[name];
     assert.equal(Object.keys(dict).length, TOTAL_KEY_COUNT, `${name}: ${TOTAL_KEY_COUNT} keys`);
@@ -195,7 +197,7 @@ test('locale: both JSON files are valid, key-aligned dictionaries', () => {
 test('locale: every dictionary carries the plugin-page meta block (0.2.2)', () => {
   // The settings → Plugins page reads `meta.title` / `meta.description` from
   // each locale file directly (dsh-app-boot's `readPluginMeta`); these fields are
-  // display metadata, not dictionary entries, so they must not disturb the 624.
+  // display metadata, not dictionary entries, so they must not disturb the 627.
   for (const name of Object.keys(LOCALES)) {
     const meta = readLocaleMeta(packageRoot, name);
     assert.ok(meta, `${name}.json: a meta block`);
@@ -224,7 +226,7 @@ test('locale: a malformed meta block is rejected, not silently dropped (negative
   }
 });
 
-test('locale: the 624 keys split into 573 main entries and 51 error codes', () => {
+test('locale: the 627 keys split into 576 main entries and 51 error codes', () => {
   const { dictionaries, keys } = readDictionaries(packageRoot);
   const errorKeys = keys.filter((key) => key.startsWith('error.'));
   assert.equal(errorKeys.length, ERROR_KEY_COUNT);
@@ -514,13 +516,13 @@ test('locale: adding a key to the JSON still lets --write locate the segment', (
 test('locale: a batch of +80 keys still lets --write locate the segment (U1)', () => {
   // 返工 U1：用 max 作分母时，纯加 N 键的得分是 S/(S+N)，带基线键数时 +66 就掉到 90% 以下
   // ⇒ --write 报「真源缺失」，而基线在同样副本里 exit 0（行为回归）。改用 min 分母后，
-  // 纯加键恒为 100%。这里用评审实测的 +80 键钉住它（g-100 resume 起基线是 622 键；g-102 起 623 键；g-108 起 624 键）。
+  // 纯加键恒为 100%。这里用评审实测的 +80 键钉住它（g-100 resume 起基线是 622 键；g-102 起 623 键；g-108 起 624 键；g-112 起 627 键）。
   const root = throwawayPackage();
   try {
     appendProbeKeys(root, 80);
     const write = run(root, 'scripts/locale-pack.mjs', '--write');
     assert.equal(write.status, 0, `加 80 键后的 --write 必须仍能定位真源\n${write.stdout}\n${write.stderr}`);
-    assert.match(write.stdout, /704 键\/语言/, '--write 要按 624+80=704 键写');
+    assert.match(write.stdout, /707 键\/语言/, '--write 要按 627+80=707 键写');
     const segmentText = readdirSync(join(root, CLIENT_SRC_DIR))
       .filter((name) => /-locale[.-]/.test(name))
       .map((name) => readFileSync(join(root, CLIENT_SRC_DIR, name), 'utf8'))

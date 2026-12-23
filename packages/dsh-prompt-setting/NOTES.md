@@ -2523,9 +2523,9 @@ primitives 渲染分支、渲染失败卡片。
 
 | # | 位置 | 现象（en 渲染实测文本） | 修法 |
 | --- | --- | --- | --- |
-| 1 | `client.js:3383` 会话选择器「当前」胶囊 | 硬编码**全角冒号**，en 下渲染 `Current：Second` | 复用既有模板 `sessionCurrentLabel`（`fmt(t('sessionCurrentLabel'), { label })`）；**zh 输出逐字节不变** |
-| 2 | `client.js:3941` 编辑面板「保存层」标签 | 硬编码**全角括号**，en 下渲染 `workspace layer（Disabled）` | 新增键 `ovWorkspaceDisabled`（zh `工作区级（未启用）` / en `workspace layer (disabled)`）；**zh 输出逐字节不变** |
-| 3 | `client.js:3865` 编辑面板「可覆盖」**值** | 值取自 `fYes`/`fNo`，与同行标签 `editOverridableLabel` **同词** ⇒ `Overridable  Overridable`（zh 同样 `可覆盖  可覆盖`）。**负责人真机发现** | 新增**仅供该行**的 `fYesShort`/`fNoShort`（zh `是`/`否`、en `Yes`/`No`）；`fYes`/`fNo` **不动**（段列表行 Tag 用它们是正确的） |
+| 1 | `client.js:3386` 会话选择器「当前」胶囊 | 硬编码**全角冒号**，en 下渲染 `Current：Second` | 复用既有模板 `sessionCurrentLabel`（`fmt(t('sessionCurrentLabel'), { label })`）；**zh 输出逐字节不变** |
+| 2 | `client.js:3944` 编辑面板「保存层」标签 | 硬编码**全角括号**，en 下渲染 `workspace layer（Disabled）` | 新增键 `ovWorkspaceDisabled`（zh `工作区级（未启用）` / en `workspace layer (disabled)`）；**zh 输出逐字节不变** |
+| 3 | `client.js:3868` 编辑面板「可覆盖」**值** | 值取自 `fYes`/`fNo`，与同行标签 `editOverridableLabel` **同词** ⇒ `Overridable  Overridable`（zh 同样 `可覆盖  可覆盖`）。**负责人真机发现** | 新增**仅供该行**的 `fYesShort`/`fNoShort`（zh `是`/`否`、en `Yes`/`No`）；`fYes`/`fNo` **不动**（段列表行 Tag 用它们是正确的） |
 
 - 新增键共 **6 个**（zh/en 各 3）：`fYesShort`、`fNoShort`、`ovWorkspaceDisabled`。
   独立复算：zh 262→265、en 262→265，**既有键的文案 0 处改动、0 处删除**，两套键集仍完全相等（各 265 + 36 个 `error.CODE`）。
@@ -2603,7 +2603,7 @@ evidence: pack=files 14 / test-hits 0
 ## 90. 编辑已有段改为**行内就地展开**（g-012，2026-09-29，基线 `v0.1.0-test@aed9bc8`）
 
 **缺口（负责人真机报的 UX 问题）**：`renderSection` 把 `editor-slot` 插在视图页签之后、主面板之前
-（原 `client.js:4993-4994`），于是点段列表**下面**某一行的「编辑」后，表单渲染在**视口之上**——
+（原 `client.js:5033-5034`），于是点段列表**下面**某一行的「编辑」后，表单渲染在**视口之上**——
 列表越长越糟，用户必须手动滚回顶部才看得到自己刚点开的表单。
 
 **一、改动点（函数级；只动 `client.js` / `test/client.test.mjs` / 本文 / 包 `README.md`）**
@@ -2622,7 +2622,7 @@ evidence: pack=files 14 / test-hits 0
 **二、与 brief / goal.md 的三处差异（都按代码事实办，不按 brief 字面办）**
 
 1. **`edit-override` 不是覆盖视图的入口——brief 的事实错误。** brief 与验收项 2/4 假定
-   「覆盖视图的『编辑本覆盖』= `data-editor-entry="edit-override"`（约 `client.js:4926`）」。
+   「覆盖视图的『编辑本覆盖』= `data-editor-entry="edit-override"`（约 `client.js:4966`）」。
    实际：`:4926` 是覆盖条目的 `data-action="reset-section"`（「恢复默认」）；全仓**只有**一个编辑入口——
    `sectionRow` 的 `data-action="edit"`（原 `:3693-3701`），开哪个 entry 由 `editorRoute`（`:2035`）决定：
    段名在装配里 ⇒ `edit`，只是我们自己的覆盖 ⇒ `edit-override`。两者**都是段列表里的行**，而覆盖视图
@@ -4139,7 +4139,7 @@ node --input-type=module -e "import {satisfiesRange} from './core/compat.js'; im
 `SystemPrompt.assemble` 在 waterfall **返回之后**把 `sections` 强制替换为 `[completeSection]`，
 因此这类会话里本插件写入的自定义段**必然不进最终 prompt**（平台事实，本插件无法反制，见 §15.4）。
 
-面板此前只渲染一行 `data-warning="mine-frozen"`（`client.js:4965-4974` 旧版），而保存按钮的
+面板此前只渲染一行 `data-warning="mine-frozen"`（`client.js:5005-5014` 旧版），而保存按钮的
 `disabled` 只绑 `m.busy`、成功文案也无条件 —— 用户点击保存 → 主机照常写盘 → 界面显示
 「已保存到…，下一轮生效」，于是「保存成功」被读成「已生效」。这正是负责人报障「未生效」的必现场景之一。
 
@@ -4579,8 +4579,8 @@ issue #1（真机 0.2.0-rc.2 desktop + 本插件 0.1.1，commit `800a6c7`）：�
   保留段 `prompt-setting:custom-prompt` **每次装配都注册**，所以「刚装好、未配置」必然命中这一分支。
 - **契约文本把同一字段升格成冻结证据**：§2.4 的 certainty 定义与 §13.1 都写着「`frozen: true`，
   **或**保留段以 `applied: false` 到达」—— 漏了 `reason` 非 null 这个限定。客户端照着写。
-- **客户端（旧 `client.js:5940-5947`）**：`reservedEffective.applied === false` 即判「确定冻结」，
-  并把 `reason` 为 `null` 转成空串 `''`；下游用 `reason !== null` 判冻结（`client.js:5136`），
+- **客户端（旧 `client.js:5980-5987`）**：`reservedEffective.applied === false` 即判「确定冻结」，
+  并把 `reason` 为 `null` 转成空串 `''`；下游用 `reason !== null` 判冻结（`client.js:5176`），
   于是**空串也算冻结**并走确定冻结文案。三处叠加 = 未配置即红字。
 - 时序解释了「为什么第一次使用就撞上」：用户一写并生效后 `applied` 变 `true`，红字自行消失——
   误报恰好出现在最需要信任的那一次打开。
@@ -4669,7 +4669,7 @@ return null;
 
 ### 二、根因：确认卡渲染在页面流里，且固定挂在面板之前
 
-- 触发按钮在「我的 Prompt」的按钮行（`client.js:5474-5483`），而「我的 Prompt」是全页最长的面板
+- 触发按钮在「我的 Prompt」的按钮行（`client.js:5514-5523`），而「我的 Prompt」是全页最长的面板
   （状态行 + 文本框 + 变量开关 + 说明 + 冻结块）；
 - 确认卡被 push 进整页 `children`（tabs 之后、`panel` 之前），样式只有 `{...cardStyle}`，
   **没有 position** ⇒ 它是文档流内的一张卡；
@@ -5480,7 +5480,7 @@ if (installed.length !== 1 || target === void 0) throw new ManagementFailure("am
 ## 109. 时间戳按读者时区渲染：「快照生成时间」、版本历史的 `at` 与导出文件名（Revision 18，2026-10-05，基线 `1ce4444` 工作区）
 
 ### 一、问题（负责人 2026-10-05 提出，分两条指令）
-- 宿主存与答的一律是 **UTC ISO 8601**（`new Date().toISOString()`）：`snapshot.generatedAt`（`index.js:1695`）、
+- 宿主存与答的一律是 **UTC ISO 8601**（`new Date().toISOString()`）：`snapshot.generatedAt`（`index.js:2410`）、
   历史记录 `at`（`index.js` 五处写点：2856 / 2931 / 2975 / 3039 / 导入 2187）、`exportedAt`、`checkedAt`、
   安装的 `startedAt` / `finishedAt`；
 - 客户端此前**原样回显**：`stampOf()` 只做 `T`→空格、去毫秒（保留 `Z`），`generatedAt` 连毫秒一起显示；
@@ -5562,7 +5562,7 @@ if (installed.length !== 1 || target === void 0) throw new ManagementFailure("am
 
 ### 二、白名单判断依据（一律未动）
 - `CHANGELOG.md` 的 `[0.1.2]` 及更早历史段、`NOTES.md` 历史叙述、`.dsh-graph/**`、`docs/prompt-variables.md`：历史记录；
-- `core/update.js:138/283`、`core/install.js:128`、`CONTRACT.md:3174/3328`：`v0.1.2` / `0.1.2` 在这里是
+- `core/update.js:138/283`、`core/install.js:128`、`CONTRACT.md:3187/3328`：`v0.1.2` / `0.1.2` 在这里是
   **tag 形态与 canonicalize 的语法举例**（`v0.1.2` → `0.1.2`），不是「本包当前版本」；
 - `core/install.js:172` 的「announce `0.1.3` and install `0.1.2`」：**故意让两个版本号不同**才说明
   「宣布的版本与安装的版本必须同源」；改成同一个数反而失去示例意义 ⇒ 保留；
@@ -5662,7 +5662,7 @@ if (installed.length !== 1 || target === void 0) throw new ManagementFailure("am
   （`app.relaunch` 只用于崩溃恢复），macOS 关窗不退出 ⇒ 必须 Cmd+Q 完全退出再重开。cli 文案含
   「重新运行 `dsh web`」（en：`restart dsh web`），桌面端组经测试断言**不含** `dsh web`。
 - 客户端另在根容器发布 `data-launch-kind="cli|desktop|unknown"`，真机核验读一个属性即可，不必匹配句子。
-- `CONTRACT.md:2569`（§15 里「running `dsh web` must be restarted…」）与 `README` 的开发段落属**另一个
+- `CONTRACT.md:2582`（§15 里「running `dsh web` must be restarted…」）与 `README` 的开发段落属**另一个
   语境**（宿主进程级事实，非「更新后提示」），本轮未改，仅把 README 维护者段的口径扩成「重启宿主（两种
   形态各怎么做）」。
 
@@ -6946,7 +6946,7 @@ npm 读取、下载区域）、`### Changed 变更` 2 条（客户端按需分�
 
 - 未在真实浏览器 + 真实 Host 下目视复现（本树只跑离线测试）；
 - **另有一条与本次缺陷无关、但可复现的「已输入文本变空」路径**（只读探针证据，未在本轮修）：
-  `mineKey` 含 `sessionArg`（`client.js:7136`），输入之后若 `sessionArg` 变化（会话数据到达 /
+  `mineKey` 含 `sessionArg`（`client.js:7287`），输入之后若 `sessionArg` 变化（会话数据到达 /
   「查看范围」切换），草稿失配、编辑框回落到该层 stored；此时点保存，PUT body 的 `section.text`
   就是空串。探针实测：sessionArg 由 `s2` 变 `global` 后框值 `""`、状态 `unconfigured`，保存请求为
   `{"layer":"user","section":{"name":"prompt-setting:custom-prompt","action":"replace","text":""}}`。
@@ -6972,9 +6972,9 @@ npm 读取、下载区域）、`### Changed 变更` 2 条（客户端按需分�
 
 ### 三、键该绑什么：`targetFor`/`workspaceRootFor` 核实结论
 
-- `index.js:1880` `if (layer === 'user') return { path: userConfigPath(), root: null }` —— **完全忽略
+- `index.js:2589` `if (layer === 'user') return { path: userConfigPath(), root: null }` —— **完全忽略
   session**，整个 profile 只有一份用户层文件 ⇒ user 层草稿**不含会话身份**；
-- `index.js:1876-1898` workspace 层走 `workspaceRootFor(sessionId)` →
+- `index.js:2585-2607` workspace 层走 `workspaceRootFor(sessionId)` →
   `workspaceRegistry.list()` 里 `sessionIds.includes(sessionId)` 的 `owner.path` →
   `workspaceConfigPath(root)`；**同一 workspace 内任何 session 解析到同一份文件** ⇒ 决定写哪份文件的
   是 workspace root，不是会话；客户端 `wsSeat.items`（`useWorkspaces` 的 `WorkspaceView.path`，
@@ -7239,10 +7239,10 @@ note 文案与提色、CONTRACT 措辞、冻结标记、chunk、版本号/CHANGE
   的组装步骤（而不是合并循环里）是关键：一条层的空值规则因此在「只有一层」和「两层都有」时行为一致，
   也自然覆盖「工作区层独有空条目」的情形（旧行为会把它带进 `merged` 并施加一次无意义的替换）；
 - **调用点核对（全部自动获得新语义，无需逐点改动）**：
-  - `index.js:1185` `refreshVariables()` 探针 = `mergeLayers(emptyConfig(), null)`，无保留段条目 ⇒ 不受影响；
-  - `index.js:1529/1531/1532` `resolvedFor()` = 真实回合的解析入口（user+workspace 或 user+null）⇒ 生效；
-  - `index.js:1775` `handleSnapshot()` 的 override 探针 ⇒ 生效（`effective.sections` 因此反映新语义）；
-  - `index.js:1860` `GET /overrides` 的 `merged` ⇒ 生效。`merged` 的定义本就是「装配会应用的那份列表」
+  - `index.js:1199` `refreshVariables()` 探针 = `mergeLayers(emptyConfig(), null)`，无保留段条目 ⇒ 不受影响；
+  - `index.js:2244/1531/1532` `resolvedFor()` = 真实回合的解析入口（user+workspace 或 user+null）⇒ 生效；
+  - `index.js:2493` `handleSnapshot()` 的 override 探针 ⇒ 生效（`effective.sections` 因此反映新语义）；
+  - `index.js:2569` `GET /overrides` 的 `merged` ⇒ 生效。`merged` 的定义本就是「装配会应用的那份列表」
     （§3），所以它如实变化是**期望行为**，不是新的 wire 字段；
   - 未动 `client.js` 的 `reservedTextOf`（g-054 分层读取）、g-056 的草稿键与写空防护、以及 `applyOverrides`
     本身——「空＝不声明」在合并层就消化掉了，写侧不需要配合改动。
@@ -7487,17 +7487,17 @@ exit=0
 | 文件:行 | 原值 | 说明 |
 | --- | --- | --- |
 | `package.json:3` | `"version": "0.2.0"` | 权威源① |
-| `index.js:185` | `PLUGIN_VERSION = '0.2.0'` | 权威源②（`host.test.mjs` 有 lockstep 断言） |
+| `index.js:187` | `PLUGIN_VERSION = '0.2.0'` | 权威源②（`host.test.mjs` 有 lockstep 断言） |
 | `README.md:13` / `README_zh.md:12` | 徽章 `version-0.2.0` | 两份根 README |
 | `README.md:109` / `README_zh.md:91` | `this repository is 0.2.0` / 「本仓库为 0.2.0」 | 安装段（与「npm `latest` 为 `0.1.5`」双写） |
 | `README.md:338` / `README_zh.md:284` | 文档表内的同一表述 | 发布前如实区分 |
 | 包内 `README.md:234` / `:239` | 同上（中 / 英） | |
-| `CONTRACT.md:1620-1621` | §10 export 示例 `plugin.version` / `pluginVersion` | |
-| `CONTRACT.md:3058` | §13.8 版本节点文案 `v0.2.0` | |
-| `CONTRACT.md:3200` | §13.9 ping 示例 `version` | |
-| `CONTRACT.md:4472` / `:4500` | §17 update-check 两个示例的 `current` | |
-| `CONTRACT.md:5116-5117` | §18 install 示例 `version` / `tag`（`v0.2.0`→`v0.2.1`） | |
-| `CONTRACT.md:5138-5139` | 同节拒绝示例 `releaseUrl` / `releaseLink` | |
+| `CONTRACT.md:1633-1634` | §10 export 示例 `plugin.version` / `pluginVersion` | |
+| `CONTRACT.md:3071` | §13.8 版本节点文案 `v0.2.0` | |
+| `CONTRACT.md:3213` | §13.9 ping 示例 `version` | |
+| `CONTRACT.md:4485` / `:4500` | §17 update-check 两个示例的 `current` | |
+| `CONTRACT.md:5129-5130` | §18 install 示例 `version` / `tag`（`v0.2.0`→`v0.2.1`） | |
+| `CONTRACT.md:5151-5152` | 同节拒绝示例 `releaseUrl` / `releaseLink` | |
 | `test/stage2.test.mjs:1251-1252` | `pluginVersion` / `plugin.version` 断言 | |
 | `test/update.test.mjs:65` / `test/install.test.mjs:70` | `OLD_TARBALL_URL`（「本包已经是的那版」） | |
 | `test/update.test.mjs:989` | ping 的 `body.version` 断言 | |
@@ -7520,17 +7520,17 @@ exit=0
 
 ### 四、刻意不改的白名单（逐类理由）
 
-1. **DSH 的版本**（不是本插件版本）：`package.json:50`、`index.js:385` `DSH_PEER_RANGE_FALLBACK`、
+1. **DSH 的版本**（不是本插件版本）：`package.json:50`、`index.js:387` `DSH_PEER_RANGE_FALLBACK`、
    `core/compat.js:163/166`、`test/host.test.mjs:168`、`test/boot.test.mjs:327-389`、
    `scripts/check-compat.mjs:210`、三份 README 的前置条件；
 2. **历史段**：`CHANGELOG.md` 的 `[0.2.0]` 及更早、`NOTES.md` 全部历史叙述（含 §97–§100、§127）；
-3. **镜像实测记录**：`CONTRACT.md:2827` / `:4903-4925`（`dist-tags.latest` = `0.1.5`，当时测得的事实）；
+3. **镜像实测记录**：`CONTRACT.md:2840` / `:4903-4925`（`dist-tags.latest` = `0.1.5`，当时测得的事实）；
 4. **纯函数自洽举例**：`test/install.test.mjs:326-711`（`buildReleaseAssetUrl('0.2.0','0.2.0')`、
    `resolveInstallPolicy({ tag:'0.2.0' })`、`table.begin({ tag:'0.2.0', … })`、`MIRROR_TARBALL` 的
    `…-0.2.0.tgz`）与 `test/update.test.mjs` 的 `isNewerVersion` / `registryTarball` 举例 —— 传什么断言
    什么，与当前版本无关；表键的 `tag`/`version` 与 `ASSET_URL` 文件名**升版前就不相等**，本次保持既有
    形态，未借机改写；
-5. **机制说明举例**：`CONTRACT.md:4538-4539`（dist-tag verbatim vs canonicalized）；
+5. **机制说明举例**：`CONTRACT.md:4551-4552`（dist-tag verbatim vs canonicalized）；
 6. **DSH 版本快照**：`docs/prompt-variables.md:7`；
 7. **测试替身**：`test/client.test.mjs` 的 ping/export 假响应与注入的 `currentVersion`（§127 先例）。
 
@@ -7566,7 +7566,7 @@ brief 写「本次 0.2.1 覆盖 g-050…g-058」。核对仓库事实：**g-050�
   ⇒ 升版**未增删或削弱任何断言**；
 - `node scripts/prepare.mjs` = **21 项 OK**；`node scripts/client-chunks.mjs` = **4 file(s) match**，exit 0
   （未加 `--write`，4 个 chunk 字节未变）；
-- **负向对照**：把 `index.js:185` 的 `PLUGIN_VERSION` 回退成 `'0.2.0'`，跑
+- **负向对照**：把 `index.js:187` 的 `PLUGIN_VERSION` 回退成 `'0.2.0'`，跑
   `node --test test/stage2.test.mjs test/update.test.mjs test/route.test.mjs test/install.test.mjs
   test/host.test.mjs` ⇒ **280 中 4 红**：`host.test.mjs` 的 lockstep 常量用例与 ping 用例、
   `stage2.test.mjs` 的 export 用例、`update.test.mjs` 的 ping-untouched 用例；还原后全绿；
@@ -7915,7 +7915,7 @@ brief 写「本次 0.2.1 覆盖 g-050…g-058」。核对仓库事实：**g-050�
 **残留（批次 3–4 未动）**
 - 批次 3 语义裁决（弹窗卡片尺寸/标题动作行/ghost 选中态/搜索过滤/会话行按钮）、批次 4 chunk 引导块：
   本轮一行未改。
-- 明确未纳入本工厂的相邻形态：history 的 diff op 行（行内折行规则）、`client.js:2008` 的
+- 明确未纳入本工厂的相邻形态：history 的 diff op 行（行内折行规则）、`client.js:2011` 的
   `font: 13px/20px mono` 输入框字体、history diff block 的 `font:` 简写盒子（用 `font` 简写会重置
   font-weight，与 `monoTextBox` 语义不同）——三者都留待批次 3 或不做。
 
@@ -8141,7 +8141,7 @@ route +3：R1 同拍、R3 首装配 delivered、R4 三写路径），另把「�
   「其后 `step/end` 不得把已 delivered 改写」。
 
 **W3｜user 层写入被错误 scoped 到单会话**
-- `PUT /overrides`（`index.js:3510`）、`DELETE`（`:3596`）、`reset`（`:3646`）原先传
+- `PUT /overrides`（`index.js:4298`）、`DELETE`（`:3596`）、`reset`（`:3646`）原先传
   `session: sessionId ?? null`，而页面只要选中会话就必然带 `?session=`；`rollback` / `import` / `presets`
   早已按 layer 归一 ⇒ 漏改。现三处统一为 `layer === 'workspace' ? sessionId ?? null : null`，
   与契约 §21.4 逐字一致：**layer 决定作用域，query string 不决定**。
@@ -8380,17 +8380,17 @@ feed → cursor → toast 不丢、文案不含 `undefined`）。全量 `896 pas
 | 文件:行 | 原值 | 说明 |
 | --- | --- | --- |
 | `package.json:3` | `"version": "0.2.1"` | 权威源① |
-| `index.js:213` | `PLUGIN_VERSION = '0.2.1'` | 权威源②（`host.test.mjs` 有 lockstep 断言） |
+| `index.js:215` | `PLUGIN_VERSION = '0.2.1'` | 权威源②（`host.test.mjs` 有 lockstep 断言） |
 | `README.md:13` / `README_zh.md:12` | 徽章 `version-0.2.1` | 两份根 README |
 | `README.md:110` / `README_zh.md:92` | `this repository is 0.2.1` / 「本仓库为 0.2.1」 | 安装段（与「npm `latest` 为 `0.1.5`」双写） |
 | `README.md:339` / `README_zh.md:285` | 文档表内的同一表述 | 发布前如实区分 |
 | 包内 `README.md:260` / `:265` | 同上（中 / 英） | |
-| `CONTRACT.md:1630-1631` | §10 export 示例 `plugin.version` / `pluginVersion` | |
-| `CONTRACT.md:3631` | §13.8 版本节点文案 `v0.2.1` | |
-| `CONTRACT.md:3773` | §13.9 ping 示例 `version` | |
-| `CONTRACT.md:5045` / `:5073` | §17 update-check 两个示例的 `current` | |
-| `CONTRACT.md:5689-5690` | §18.8 update-apply 状态示例 `version` / `tag` | |
-| `CONTRACT.md:5711-5712` | §18 install 拒绝示例 `releaseUrl` / `releaseLink` | |
+| `CONTRACT.md:1643-1644` | §10 export 示例 `plugin.version` / `pluginVersion` | |
+| `CONTRACT.md:3644` | §13.8 版本节点文案 `v0.2.1` | |
+| `CONTRACT.md:3786` | §13.9 ping 示例 `version` | |
+| `CONTRACT.md:5058` / `:5073` | §17 update-check 两个示例的 `current` | |
+| `CONTRACT.md:5702-5703` | §18.8 update-apply 状态示例 `version` / `tag` | |
+| `CONTRACT.md:5724-5725` | §18 install 拒绝示例 `releaseUrl` / `releaseLink` | |
 | `test/stage2.test.mjs:1251-1252` | `pluginVersion` / `plugin.version` 断言 | |
 | `test/update.test.mjs:65` / `test/install.test.mjs:70` | `OLD_TARBALL_URL`（「本包已经是的那版」） | |
 | `test/update.test.mjs:989` | ping 的 `body.version` 断言 | |
@@ -8405,8 +8405,8 @@ feed → cursor → toast 不丢、文案不含 `undefined`）。全量 `896 pas
 | `test/install.test.mjs:62` `:64` `:68` `:146` `:152` `:163-164` `:582` `:721` `:738` `:742-743` `:762` `:773` `:775` `:780` `:787` `:797` `:800` `:804-805` `:830` `:925` | `ASSET_URL` / `TARBALL_URL` / `tag_name` 兜底、`npmDocument`、镜像与拒绝用例、`releaseUrl` 断言 |
 | `test/route.test.mjs:47` `:588-589` `:603` `:604` `:617` `:625` `:635-636` `:653` | `TARBALL_URL`、`updateTransport` 默认文档、`hasUpdate` 注释与断言、假恶意 tarball 文档 |
 | `test/update.test.mjs:63` `:125-126` `:148` `:150` `:153` `:348` `:352` `:365` `:367` `:422` `:433-434` `:438` `:464` `:875` `:1429` `:1668` | `TARBALL_URL`、`releaseResponse`、`npmResponse` 的 `dist-tags` / `versions` / `time`，以及消费它们的 `latest` / `latestTag` / `releaseUrl` 断言与区域探针的假文档 |
-| `CONTRACT.md:5046-5047` `:5052` | §17 npm 示例的 `latest` / `latestTag` / `tarball`（与 `current` 同段：`current` 是 0.2.2、`latest` 随之是 0.2.3） |
-| `CONTRACT.md:5074-5075` `:5077` | §17 GitHub 示例的 `latest` / `latestTag` / `releaseUrl` |
+| `CONTRACT.md:5059-5060` `:5052` | §17 npm 示例的 `latest` / `latestTag` / `tarball`（与 `current` 同段：`current` 是 0.2.2、`latest` 随之是 0.2.3） |
+| `CONTRACT.md:5087-5088` `:5077` | §17 GitHub 示例的 `latest` / `latestTag` / `releaseUrl` |
 
 ### 五、⚠️ 盲点核对（本项目升版踩过两次，本轮逐类查）
 
@@ -8464,7 +8464,7 @@ feed → cursor → toast 不丢、文案不含 `undefined`）。全量 `896 pas
 
 ### 十、负向对照（判据 6）
 
-把 `index.js:213` 的 `PLUGIN_VERSION` 回退成 `'0.2.1'`（其余不动），跑定向用例
+把 `index.js:215` 的 `PLUGIN_VERSION` 回退成 `'0.2.1'`（其余不动），跑定向用例
 `node --test test/host.test.mjs test/stage2.test.mjs test/update.test.mjs test/route.test.mjs test/install.test.mjs`
 ⇒ **实测变红**（lockstep 常量用例 + ping/update/install/route 各一族的版本断言），随后还原为 `'0.2.2'`；
 命令与红点清单见本目标的结果文件（results-att-001.md）。
@@ -9077,7 +9077,7 @@ phase 1/2 直接用记录里的 root 拼 `workspaceConfigPath(root)` 并 `writeC
 
 **评审结论**：实现面与 R1 安全修复全部通过；阻断理由只有一条——**契约同步未达成**：4 处规范性内容仍以现在时描述 Revision 53 已废止的行为。教训很明确：**「声称改了但没改」比没改更糟**，所以本轮除修复外做了一次全文关键词自查（见下）。
 
-**R2-1 §10 Response 200 示例（原 `CONTRACT.md:1656`）**：示例仍是 Revision 7 形状（`version: 1`、无三字段、`only`/非零 `omitted`），且无历史标注。→ 按评审推荐①**更新为 Revision 53 形状**：`version: 2` + `workspaces[]`/`presets`/`preferences` + 新 `exportScope`（`full/only: null/layers/workspaces/presets/preferences/omittedApplied/omitted 全 0/unavailable`），并在示例正前方写明「这是本路由今天的响应」；紧随其后的说明句同步（层视图不含路径、文档里唯一的绝对路径是工作区 `root`、`?layer=` 只收窄层视图）。
+**R2-1 §10 Response 200 示例（原 `CONTRACT.md:1669`）**：示例仍是 Revision 7 形状（`version: 1`、无三字段、`only`/非零 `omitted`），且无历史标注。→ 按评审推荐①**更新为 Revision 53 形状**：`version: 2` + `workspaces[]`/`presets`/`preferences` + 新 `exportScope`（`full/only: null/layers/workspaces/presets/preferences/omittedApplied/omitted 全 0/unavailable`），并在示例正前方写明「这是本路由今天的响应」；紧随其后的说明句同步（层视图不含路径、文档里唯一的绝对路径是工作区 `root`、`?layer=` 只收窄层视图）。
 
 **R2-2 同节 Revision 7 的 `exportScope` 表（原 `:1688-1692`）**：`only` 行仍写「唯一允许携带的 section 名」。→ 段标题下加斜体**Superseded by Revision 53** 标注（说明该形状与表都属 Revision 7、`only` 今天是 `null`），并把三行都标为「**Revision 7 only**」+ 现值说明。
 
@@ -9238,7 +9238,7 @@ R4 表内**引用行号**的重取结果（当前文件）：§1 `:642-643`（ex
 
 **R6-1 + R6-2 契约段改写**（`CONTRACT.md` §11.2，锚点「`skipped[]` is `{layer, reason, entries}[]`」在 `:1905`；`entries` 两种读法在 `:1917`）
 - 来源由 3 种补为 **4 种**（补入 R5 漏掉的**去重分支**：同一文件已被另一 unit 认领、内容相同，`reason` 形如 `already covered by "…"`）；
-- `layer` 取值域写全：`workspace` / `workspace:<root>` / `installation` 三个**可达**值，外加 `user` 一个**形式成员**（R7-4：`targetFor('user')` 在 `index.js:2196` 直接 `return`，全函数唯一的 `OverrideError` 抛出点不覆盖 user，故该行当前不可产生；契约已就地限定，实现未动）；
+- `layer` 取值域写全：`workspace` / `workspace:<root>` / `installation` 三个**可达**值，外加 `user` 一个**形式成员**（R7-4：`targetFor('user')` 在 `index.js:2949` 直接 `return`，全函数唯一的 `OverrideError` 抛出点不覆盖 user，故该行当前不可产生；契约已就地限定，实现未动）；
 - `entries` 按**两种含义**分别写清：前三行＝该层会贡献的 override 条数（`0` 表示文档对它无所求）；`installation` 行＝**未应用的条目数**（`workspaces.length` + `presets.presets.length` + 携带 `preferences` 时 `1`），并显式说明「`entries` is **not one number with one meaning**」，与 §11.7 的「reports it in `skipped` with the count it left alone」统一口径；
 - 注明「today the panel consumes `layer` and `reason` only, with `entries` reserved for the count att-002 will show」。
 
@@ -9246,10 +9246,10 @@ R4 表内**引用行号**的重取结果（当前文件）：§1 `:642-643`（ex
 
 | 字段 / 取值 | 实现位置 | 语义（契约句） |
 | --- | --- | --- |
-| `layer: 'user'` / `'workspace'` | `index.js:2790`（`{ layer: name, reason: error.message, entries: 0 }`，`name` 取自文档的 `layers` 键） | 层视图无法解析且文档对它无所求 |
-| `layer: 'workspace:<root>'`（空） | `index.js:2829`（`const key = \`workspace:${root}\``）+ `:2831` | 该工作区层没有任何 override |
-| `layer: 'workspace:<root>'`（去重） | `index.js:2839` | 同一文件已被另一 unit 认领且内容相同 |
-| `layer: 'installation'` | `index.js:2865`（分支）+ `:2869`（push） | `?layer=` 主动放过的安装级半区 |
+| `layer: 'user'` / `'workspace'` | `index.js:3572`（`{ layer: name, reason: error.message, entries: 0 }`，`name` 取自文档的 `layers` 键） | 层视图无法解析且文档对它无所求 |
+| `layer: 'workspace:<root>'`（空） | `index.js:3612`（`const key = \`workspace:${root}\``）+ `:2831` | 该工作区层没有任何 override |
+| `layer: 'workspace:<root>'`（去重） | `index.js:3622` | 同一文件已被另一 unit 认领且内容相同 |
+| `layer: 'installation'` | `index.js:3648`（分支）+ `:2869`（push） | `?layer=` 主动放过的安装级半区 |
 | `entries: 0` | `:2790`、`:2831` | 该层无可贡献条目 |
 | `entries: entry.overrides.length` | `:2839` | 去重项携带的 override 条数 |
 | `entries: document.workspaces.length + (presets===null?0:presets.presets.length) + (preferences===null?0:1)` | `:2866-2868` | **条目**数（不是 override 数） |
@@ -9259,7 +9259,7 @@ R4 表内**引用行号**的重取结果（当前文件）：§1 `:642-643`（ex
 
 **R6-4 采纳：新增回归网**（`test/stage2.test.mjs:1978`，用例名「an installation-level half left alone is counted by items, not by overrides (R6)」）
 - 文档带 **2 个 `workspaces[]` 条目**（第一个含 **3 条 override**）+ **2 个预设** + `preferences` → `POST /import?layer=user&dryRun=true&session=sa` 的 `skipped` 中 `installation` 项断言 `entries === 5`（2+2+1），并显式断言**不是 3**（那 3 条 override 正是「按 override 计数」这一错读会给出的值）；
-- **R7-2② 已采纳（补测）**：同一用例还断言另**两**种可达来源（无 session 的空 `workspace` 视图 → `[{layer:'workspace', reason:'layer "workspace" requires a "session" id…', entries:0}]`；去重 → `[{layer:'workspace:<root>', reason:'already covered by "workspace" in this document', entries:1}]`），并**新增第三种**断言覆盖 `index.js:2831` 的「空 overrides 工作区」分支（本轮之前 `grep -rn "carries no override for this workspace layer" test/` 零命中）→ 该分支现被钉住；加上 `installation` 项键集合严格为 `['entries','layer','reason']`，**三个可达来源全部有断言**（`user` 形式成员除外，见上）；
+- **R7-2② 已采纳（补测）**：同一用例还断言另**两**种可达来源（无 session 的空 `workspace` 视图 → `[{layer:'workspace', reason:'layer "workspace" requires a "session" id…', entries:0}]`；去重 → `[{layer:'workspace:<root>', reason:'already covered by "workspace" in this document', entries:1}]`），并**新增第三种**断言覆盖 `index.js:3614` 的「空 overrides 工作区」分支（本轮之前 `grep -rn "carries no override for this workspace layer" test/` 零命中）→ 该分支现被钉住；加上 `installation` 项键集合严格为 `['entries','layer','reason']`，**三个可达来源全部有断言**（`user` 形式成员除外，见上）；
 - 该分支（`installation`）此前**没有字面断言**：现取现算 `git grep -n "'installation'" 7c323cd -- packages/dsh-prompt-setting/test/` ⇒ **零命中**（`7c323cd`＝R6 之前的提交；R7 现取现算：当前测试里该字面只有 R6 新增的 `test/stage2.test.mjs` 一处）。这正是 `entries` 语义能被写错五轮而无人发现的原因（R7-3：本行此前写的命令 `grep -n installation test/*.mjs` 实测为 15 处命中——custom 2 / stage2 10 / transfer 3——**命令与结论不符，已换成真正零命中的那条**）。
 
 **R6-3 NOTES 数字自相矛盾**：§151.4 的撤回段写「`2074→2078`、`4494→4498`」，而 §151.5 的重取表写 §12 `:2094`、§15 `:4514` —— **同一节内自相矛盾**（评审实测：R5 时点偏移是 +20，而那两个数字是凭前一轮记忆填的）。已改为与实测一致，并进一步改写为「**偏移量随文件位置累积**」：前段 +4（`626→630`、`1321→1325`），§12/§15 在 R5 时点 +20（`2074→2094`、`4494→4514`），**R6 编辑后再次下移**（现取现算：§1 `:630`、§7 `:1325`、§12 `:2113`、§15 `:4533`；基线分别为 `613`/`1287`/`1769`/`4183`）。并写入第 ③ 条教训：**行号不是稳定标识**，正文引用一律以内容锚点定位，行号只作「某次取号的时点快照」（§151.5＝R5 时点，§151.6＝R6 时点）。
@@ -9279,7 +9279,7 @@ R4 表内**引用行号**的重取结果（当前文件）：§1 `:642-643`（ex
 | **R7-1** | `NOTES.md:9190`（§151.4 撤回段） | 「相对**基线** `9e8ed64`」标签错：同句里的 `626/1321/2074/4494` 是 **R4 覆盖表自己的数字**，基线实为 `613/1287/1769/4183`，按字面读自相矛盾 | 按评审②：删掉那四个数字，只保留「**基线 → R6 时点**：§1 `613→630`、§7 `1287→1325`、§12 `1769→2113`、§15 `4183→4533`」，并注明 R4 表 → R5/R6 时点的真实偏移（前段 +4；§12/§15 +20、再 +19） |
 | **R7-2** | `NOTES.md:9262` + `test/stage2.test.mjs`（R6 用例注释） | 「另三种来源」实为两种；`:2831` 的「空 overrides 工作区」分支**无回归网**（现取现算：`grep -rn "carries no override for this workspace layer" test/` 在 R7 之前零命中——与 R6-4 之前 `installation` 的处境相同） | **选②（推荐）**：补一条断言覆盖 `:2831`——文档只带一个空 `workspaces[]` 条目、不带 `?layer=`/session，断言 `skipped === [{layer:'workspace:<root>', reason:'the document carries no override for this workspace layer', entries:0}]`；测试注释与 NOTES 的措辞同步改为「另**两**种 +（本轮补测的）第三种」，并写明三个可达来源现全部有断言 |
 | **R7-3** | `NOTES.md:9263`（R6 验收段） | 证据命令不实：写「`grep -n installation test/*.mjs` 零命中」，实测 **15 处命中**（custom 2 / stage2 10 / transfer 3）；结论（没有 `'installation'` 字面断言）对，命令错 | 换成真正零命中的命令并现取验证：`git grep -n "'installation'" 7c323cd -- packages/dsh-prompt-setting/test/` ⇒ **零命中**（`7c323cd`＝R6 之前的提交） |
-| **R7-4**（建议，已采纳） | `CONTRACT.md:1907/1912`、`NOTES.md:9241` | `layer` 取值域写了 `user`，但 `targetFor('user')` 在 `index.js:2196` 直接 `return`，该行**当前不可产生**（域过宽，非行为矛盾） | 契约**就地限定**（只改该行、不删历史正文）：表头说明「one of the four `layer` values is a **formal** member rather than a reachable one」，行内写明「`workspace` — and `user` as a **formal** member (`targetFor('user')` resolves without throwing, so this route can produce only the `workspace` row today)」；NOTES 同步；**实现与测试未动** |
+| **R7-4**（建议，已采纳） | `CONTRACT.md:1920/1912`、`NOTES.md:9241` | `layer` 取值域写了 `user`，但 `targetFor('user')` 在 `index.js:2949` 直接 `return`，该行**当前不可产生**（域过宽，非行为矛盾） | 契约**就地限定**（只改该行、不删历史正文）：表头说明「one of the four `layer` values is a **formal** member rather than a reachable one」，行内写明「`workspace` — and `user` as a **formal** member (`targetFor('user')` resolves without throwing, so this route can produce only the `workspace` row today)」；NOTES 同步；**实现与测试未动** |
 | **R7-5**（建议，已采纳） | `NOTES.md:9237` / `:9242` / `:9270` | `entries` 的切分口径并存（「三种含义」/「两种含义」/「三种 `entries`」） | 全文统一为「**两种读法、三种取值形态**」（override 读法下 `0` 与 `n` 两种形态 + 条目数形态） |
 
 **逐条实跑证据（R7 现取现算，命令与结果一并记录）**
@@ -9289,7 +9289,7 @@ R4 表内**引用行号**的重取结果（当前文件）：§1 `:642-643`（ex
 - `git show 9e8ed64:…/CONTRACT.md | grep -n "^## 1\.\|^## 7\.\|^## 12\.\|^## 15\."` ⇒ `613/1287/1769/4183`；`grep -n … CONTRACT.md` ⇒ `630/1325/2113/4533`（R7-1 的四个数字）；
 - `git grep -n "'installation'" 7c323cd -- packages/dsh-prompt-setting/test/` ⇒ 零命中；`grep -rn "carries no override for this workspace layer" test/` 在补测后 ⇒ **1 处**（新断言）；
 - `grep -n "skipped.push" index.js` ⇒ `2790/2831/2839/2869`；`grep -n "function targetFor" index.js` ⇒ `2192`，`:2196` 即 `if (layer === 'user') return …`（R7-4 的依据）；
-- R7 时点契约锚点：`skipped[]` 段 `CONTRACT.md:1905`、`formal` 限定 `:1907`/`:1912`；测试用例起始 `test/stage2.test.mjs:1978`。
+- R7 时点契约锚点：`skipped[]` 段 `CONTRACT.md:1918`、`formal` 限定 `:1907`/`:1912`；测试用例起始 `test/stage2.test.mjs:1978`。
 
 **收尾自查**（评审要求的四条关键词 grep；**现取现算，并逐条读命中行而不是只数个数**）。计数以**改写本段之前**的那一版 `NOTES.md` / `test/stage2.test.mjs` 为准（原因见下）：
 
@@ -9314,7 +9314,7 @@ R4 表内**引用行号**的重取结果（当前文件）：§1 `:642-643`（ex
 
 - **只改「注册表」这半刀，形状那半原样不动。** `validateWorkspaceRoot`（`core/workspace-root.js`）仍由
   `parseExport` 调用，畸形 root（相对路径 / `..` / 控制字符 / 卷根）在任何落盘前**整体 400**；宿主侧新增
-  `workspaceRootSkipReason(root)`（`index.js:2106`）——**同一个注册表问题，问法从「抛错」改成「返回原因」**，
+  `workspaceRootSkipReason(root)`（`index.js:2842`）——**同一个注册表问题，问法从「抛错」改成「返回原因」**，
   答案非 `null` 即进 `skipped`。被否：直接把 `assertKnownWorkspaceRoot` 改成跳过——`DELETE /presets` 也会经它
   还原工作区层，那里**必须**拒绝（那正是 R1 关掉的任意路径写入原语），所以**拒绝面保留给非导入写入者**，
   导入单独走问句函数。
@@ -9341,14 +9341,14 @@ R4 表内**引用行号**的重取结果（当前文件）：§1 `:642-643`（ex
 
 | 位置 | 内容 |
 | --- | --- |
-| `index.js:2106` | `workspaceRootSkipReason`：注册表问句（`null` = 可写） |
-| `index.js:2883` / `:2885` | `workspaces[]` 逐条判问句，非 `null` 即 `skipped.push({layer:'workspace:<root>', reason, entries: overrides.length})` 并 `continue`（**`workspaceConfigPath` 都不再计算**） |
-| `index.js:2957` / `:2959` | `presets.applied[]` 逐条判问句，非 `null` 即丢弃记录 + `skipped.push({layer:'presets.applied:<root>', entries: 1})`；写入的库用 `{...document.presets, applied}` |
-| `index.js:2837/2885/2891/2899/2929/2959` | 全部 `skipped.push` 路径（与契约 §11.2 表逐行对应） |
+| `index.js:2842` | `workspaceRootSkipReason`：注册表问句（`null` = 可写） |
+| `index.js:3666` / `:2885` | `workspaces[]` 逐条判问句，非 `null` 即 `skipped.push({layer:'workspace:<root>', reason, entries: overrides.length})` 并 `continue`（**`workspaceConfigPath` 都不再计算**） |
+| `index.js:3740` / `:2959` | `presets.applied[]` 逐条判问句，非 `null` 即丢弃记录 + `skipped.push({layer:'presets.applied:<root>', entries: 1})`；写入的库用 `{...document.presets, applied}` |
+| `index.js:3620/2885/2891/2899/2929/2959` | 全部 `skipped.push` 路径（与契约 §11.2 表逐行对应） |
 | `client.transfer.js:236/275/303` | 预览三块（`data-import-replaces` / `data-import-workspaces` / `data-import-skipped`）；`:346` `countOf`、`:355` `changeCountsOf` |
-| `CONTRACT.md:2115` | §11.7 内新增「Revision 54 — cross-machine restore skips, and says so」 |
-| `CONTRACT.md:2182` | 新增 §11.8 The panel's import preview（预览读哪些字段、渲染哪些 marker、文案真源） |
-| `CONTRACT.md:1882` | §11.2 `skipped[]` 来源表 4 → 6 行 + `entries` 两种读法 + 撤回「att-002 将实现」的未来时 |
+| `CONTRACT.md:2128` | §11.7 内新增「Revision 54 — cross-machine restore skips, and says so」 |
+| `CONTRACT.md:2195` | 新增 §11.8 The panel's import preview（预览读哪些字段、渲染哪些 marker、文案真源） |
+| `CONTRACT.md:1895` | §11.2 `skipped[]` 来源表 4 → 6 行 + `entries` 两种读法 + 撤回「att-002 将实现」的未来时 |
 | `test/stage2.test.mjs:1704/1788/1915/2265` | 跨机跳过主用例 / 无 registry 服务用例 / R1 PoC 改为「丢弃记录」/ `rejectedDocuments()` 移除「未注册 root」条目并补**控制字符**形状条目 |
 | `test/client.test.mjs:7608` | 逐条 skipped 行渲染用例；`:7578` 现有预览用例补三块断言；`:9622`/`:10648` EN sweep 登记新分支与新文案 |
 
@@ -9438,7 +9438,7 @@ g-074 改了 `index.js` / `CONTRACT.md` 却没有同步 `docs/refactor-plan.md` 
 `client.js` 布局重算（**首轮**：合计 11879 → **12284**、`PromptSettingSection` 2640 → 2934 行、`13/14/15`
 重切到 1200 / 1146 / 602；**R1 之后**再重算为合计 **12320**、`PromptSettingSection` **2936** 行、三段
 1200 / 1148 / 602，脚本里的常量随之同步）。**未弱化任何断言**：REFS 表条目数不变（158）；**R1-4 另修正了
-5 处端点**（`index.js:982-5059`、`client.js:8084-8087`、`8095-8105`、`7329-7875`、
+5 处端点**（`index.js:977-5864`、`client.js:8235-8238`、`8095-8105`、`7329-7875`、
 `test/client.test.mjs:2544-2552`，其中两处保留 `loose: true` 只因跨度 > 90 行是脚本的硬规则）；覆盖率
 **首轮** `verified` 56 → 129，**终值**（R1-3 把正文也对齐之后）**132 且 `rangeOnly=0`**。
 
@@ -9465,8 +9465,8 @@ GUI 截图核验；"高级"的默认值取"当前会话"而非工作区代表会
   "each tab's panel gate follows that tab's own data source"：`mine → m.snap`、`overview → m.overviewSnap`、
   `advanced → m.advancedSnap`，`presets / history / backup` **不被任何 snapshot 门控**（各自渲染自己的 phase），
   因此页面作用域的 `/snapshot` 失败只让「我的 Prompt」空白。与 `CHANGELOG` 的门控句、本文件 R1 段、
-  `client.js:8895-8910` 的注释三处对齐。追加使 §14 及之后的 CONTRACT 行号 +9，REFS 表与正文引用已用同一
-  锚定位流程同步（`CONTRACT.md:4439 → 4448`、`7654 → 7663`、`4721-4729 → 4730-4738`）。
+  `client.js:9046-9061` 的注释三处对齐。追加使 §14 及之后的 CONTRACT 行号 +9，REFS 表与正文引用已用同一
+  锚定位流程同步（`CONTRACT.md:4452 → 4448`、`7654 → 7663`、`4721-4729 → 4730-4738`）。
 - **R2-2 本文件两处自相矛盾的陈述订正**：`docs/check-refs.mjs` 的修复段现在区分**首轮**（合计 12284、
   `PromptSettingSection` 2934、`13/14/15` = 1200/1146/602、`verified` 56 → 129）与**终值**（合计 12320、
   2936 行、1200/1148/602、`verified` **132** 且 `rangeOnly=0`）；"区间端点断言不变"改为"REFS 条目数不变（158），
@@ -9536,15 +9536,15 @@ GUI 截图核验；"高级"的默认值取"当前会话"而非工作区代表会
   断言高级 / 总览 / 备份 / 预设 / 历史五个 tab 依旧渲染，而只有「我的 Prompt」空白。
   ⚠️ 一处既有用例随之改写：`「高级」 carries the same install control…` 原用 `page.draw()` 跳过 effect（避免重跑
   更新检查），现在高级面板依赖自己的读，故改为打开 tab 后 `flush` 一次，其后仍是 `draw()`。
-- **R1-3 正文与 REFS 表脱钩**：本轮把 `docs/refactor-plan.md` 正文里残留的旧行号一并对齐——`index.js:982-4614`
+- **R1-3 正文与 REFS 表脱钩**：本轮把 `docs/refactor-plan.md` 正文里残留的旧行号一并对齐——`index.js:977-5413`
   → `982-5059`（4 处）、`store.js:295/308/323/337` → `298/311/326/340`、`client.test.mjs:1988` → `2008`、
   `7806–7895` → `7911–8000`、`8223/8139/8209-8277` → `8223/8229/8314-8382`、`8084-8086` → `8084-8087`、
   §13.0/§14 的裸数字 `1875`/`3855` → `2313`/`4439`、§5.2 的 `7772–8280` → `7775–8385`、正文里三处
   `7329-7773`/`8095-8101`/`2544-2550` → 新端点，以及 §1.2 的构成统计（11879 = 293+4235+7351 →
   **12320 = 299+4397+7624**）。§1.1 的规模表保留为「基线 `c6bbccb` 快照」并注明主入口当前 12320 行。
   **`rangeOnly` 由 6 → 0**（这才说明正文与 REFS 表真的对齐，而不只是 `failed=0`）。
-- **R1-4 REFS 表端点靠 `loose` + `includes("}")` 过关**：`index.js:982-4614` → `982-5059`（loose 保留：跨度
-  4078 > 90，脚本规则要求）、`client.js:8084-8086` → `8084-8087`、`8095-8101` → `8095-8105`、
+- **R1-4 REFS 表端点靠 `loose` + `includes("}")` 过关**：`index.js:977-5413` → `982-5059`（loose 保留：跨度
+  4078 > 90，脚本规则要求）、`client.js:8235-8237` → `8084-8087`、`8095-8101` → `8095-8105`、
   `7329-7773` → `7329-7875`（loose 保留：547 > 90）、`test/client.test.mjs:2544-2550` → `2544-2552`；
   有 `loose` 的两处都是跨度硬约束，其余三处跨度 ≤90 且以 `toExpect: "}"` 逐字钉住闭行。
 - **建议项一并处理**：R1-5 新增计数用例 `g-073 R1 — a tab-owned scope reads once per tab open and scope change`
@@ -9975,7 +9975,7 @@ g-075（客户端生成期分段，已 delivered）交付时由独立评审标�
 
   | # | 引用 | 原 `expect` | 处理结论 |
   |---|---|---|---|
-  | 1 | `client.js:12129` | `return {` | **收紧** → `return { failed: true };`（整条语句） |
+  | 1 | `client.js:12331` | `return {` | **收紧** → `return { failed: true };`（整条语句） |
   | 2 | `scripts/prepare.mjs:9` | `零编译包` | **收紧** → `本包是零编译包（无 bundler / JSX / TypeScript` |
   | 3 | `README.md:116` | `零编译` | **收紧** → `**零运行时依赖、零编译 / Zero runtime dependencies, zero compilation**` |
   | 4 | `NOTES.md:3635` | `零编译` | **收紧** → `本包是**零编译**包（无 bundler / JSX / TypeScript）` |
@@ -10140,15 +10140,15 @@ v0.2.3 的计划条目（g-065…g-074）与 v0.2.4 的（g-075…g-080）一直
 | 文件:行 | 原值 | 说明 |
 | --- | --- | --- |
 | `package.json:3` | `"version": "0.2.2"` | 权威源① |
-| `index.js:214` | `PLUGIN_VERSION = '0.2.2'` | 权威源②（`host.test.mjs` / `client.test.mjs` 双 lockstep 断言） |
+| `index.js:216` | `PLUGIN_VERSION = '0.2.2'` | 权威源②（`host.test.mjs` / `client.test.mjs` 双 lockstep 断言） |
 | `README.md:13` / `README_zh.md:12` | 徽章 `version-0.2.2` | 两份根 README |
 | `README.md:118` / `README_zh.md:94` | `this repository is 0.2.2` / 「本仓库为 0.2.2」 | 安装段（与 npm `latest` 双写） |
 | `README.md:351` / `README_zh.md:289` | 文档表内同一表述 | 发布前如实区分 |
 | 包内 `README.md:287` / `:292` | 同上（中 / 英） | |
-| `CONTRACT.md:1677-1678` | §10 export 示例 `plugin.version` / `pluginVersion` | |
-| `CONTRACT.md:4291` | §13.8 版本节点文案 `v0.2.2` | |
-| `CONTRACT.md:4494` | §14 ping 示例 `version` | |
-| `CONTRACT.md:5872` / `:5900` | §17 update-check 两个示例的 `current` | |
+| `CONTRACT.md:1690-1691` | §10 export 示例 `plugin.version` / `pluginVersion` | |
+| `CONTRACT.md:4304` | §13.8 版本节点文案 `v0.2.2` | |
+| `CONTRACT.md:4507` | §14 ping 示例 `version` | |
+| `CONTRACT.md:5885` / `:5900` | §17 update-check 两个示例的 `current` | |
 | `test/stage2.test.mjs:1292-1293` | `pluginVersion` / `plugin.version` 断言 | |
 | `test/update.test.mjs:65` / `test/install.test.mjs:70` | `OLD_TARBALL_URL`（本包已是的那版） | |
 | `test/update.test.mjs:151` / `test/install.test.mjs:766` | npm 文档里「本包当前版本」的条目键与 `version` | 上一版遗留的键 `0.1.5` 与 URL `0.2.2` 本已不一致，本轮一并对齐到 `0.2.4` |
@@ -10178,12 +10178,12 @@ v0.2.3 的计划条目（g-065…g-074）与 v0.2.4 的（g-075…g-080）一直
 `{"latest":"0.2.2"}`；`npm view dsh-prompt-setting versions --json` ⇒ `[…0.1.5, 0.2.0, 0.2.1, 0.2.2]`。
 即 **v0.2.2 已真发布**，而三份 README 仍写着「npm 上的 `latest` 为 `0.1.5`」——本轮校正为 `0.2.2`，
 并保留「本仓库为 `0.2.4`，发布后两者一致」的如实表述（不把未发布的 0.2.4 说成已发布）。
-`CONTRACT.md:3798` / `:6308-6330` 的 `dist-tags.latest = 0.1.5` 是 **2026-10-08 的实测记录**（历史
+`CONTRACT.md:3811` / `:6308-6330` 的 `dist-tags.latest = 0.1.5` 是 **2026-10-08 的实测记录**（历史
 事实，注明日期），本轮不改；新事实记在本节。
 
 ### 六、刻意不改的白名单（逐类理由）
 
-1. **DSH 的版本**（不是本插件版本）：`package.json:54` 的 peer 范围 `<0.2.2-0`、`index.js:471` 的
+1. **DSH 的版本**（不是本插件版本）：`package.json:54` 的 peer 范围 `<0.2.2-0`、`index.js:466` 的
    `DSH_PEER_RANGE_FALLBACK` 与 `:460` / `:467` 注释、`core/compat.js:35` 的 `@param` 示例、
    `test/host.test.mjs:164-168`（含**转义正则**）、`test/boot.test.mjs:329`–`:504` 的边界表、
    `scripts/check-compat.mjs:214`、三份 README 的前置条件与 DSH 徽章（`<0.2.2-0`）；
@@ -10228,7 +10228,7 @@ v0.2.3 的计划条目（g-065…g-074）与 v0.2.4 的（g-075…g-080）一直
 
 ### 九、负向对照（判据 8）
 
-把 `index.js:214` 的 `PLUGIN_VERSION` 回退成 `'0.2.2'`（其余不动），跑
+把 `index.js:216` 的 `PLUGIN_VERSION` 回退成 `'0.2.2'`（其余不动），跑
 `node --test test/host.test.mjs test/stage2.test.mjs test/client.test.mjs` ⇒ **实测 379 中 6 红 / exit 1**：
 `manifest: version constant stays in lockstep with package.json`、`client: the shipped version cannot drift…`、
 `client: the english render sweep…`、`client: the english sweep really walked every required branch marker`、
@@ -10687,15 +10687,15 @@ v0.2.3 的计划条目（g-065…g-074）与 v0.2.4 的（g-075…g-080）一直
 | 文件:行 | 说明 |
 | --- | --- |
 | `package.json:3` | 权威源① |
-| `index.js:220` | 权威源② `PLUGIN_VERSION`（`host` / `client` 双 lockstep 断言） |
+| `index.js:222` | 权威源② `PLUGIN_VERSION`（`host` / `client` 双 lockstep 断言） |
 | `README.md:13` / `README_zh.md:12` | 徽章 `version-0.2.5` |
 | `README.md:118` / `README_zh.md:95` | 安装段「本仓库为 `0.2.5`」（npm `latest` 仍 `0.2.2`） |
 | `README.md:351` / `README_zh.md:290` | 文档表内同一表述 |
 | 包内 `README.md:310` / `:315` | 同上（中 / 英） |
-| `CONTRACT.md:1679-1680` | §10 export 示例 `plugin.version` / `pluginVersion` |
-| `CONTRACT.md:4320` | §13.8 版本节点文案 `v0.2.5` |
-| `CONTRACT.md:4535` | §14 ping 示例 `version` |
-| `CONTRACT.md:5913` / `:5941` | §17 update-check 两个示例的 `current` |
+| `CONTRACT.md:1692-1693` | §10 export 示例 `plugin.version` / `pluginVersion` |
+| `CONTRACT.md:4333` | §13.8 版本节点文案 `v0.2.5` |
+| `CONTRACT.md:4548` | §14 ping 示例 `version` |
+| `CONTRACT.md:5926` / `:5941` | §17 update-check 两个示例的 `current` |
 | `test/stage2.test.mjs:1292-1293` | `pluginVersion` / `plugin.version` 断言 |
 | `test/update.test.mjs:65` / `test/install.test.mjs:70` | `OLD_TARBALL_URL`（本包已是的那版） |
 | `test/update.test.mjs:151` / `test/install.test.mjs:766` | npm 文档里「本包当前版本」的条目键与 `version` |
@@ -10744,7 +10744,7 @@ install 示例的 `version` / `tag` / `releaseUrl` / `releaseLink`）。§17 的
 
 ### 七、负向对照（改坏就会红，均已实跑并还原）
 
-1. 把 `index.js:220` 的 `PLUGIN_VERSION` 回退成 `'0.2.4'`（package.json 仍 0.2.5）⇒
+1. 把 `index.js:222` 的 `PLUGIN_VERSION` 回退成 `'0.2.4'`（package.json 仍 0.2.5）⇒
    `node --test test/host.test.mjs` **21 pass / 2 fail / exit 1**（`manifest: version constant stays in
    lockstep with package.json`、`host: GET /prompt-setting/ping answers 200 JSON`）；
 2. 把 `test/route.test.mjs` 的默认 npm 文档 `latest` 改回 `'0.2.5'`（与本包版本相等）⇒
@@ -11223,7 +11223,7 @@ presentation listeners 收不到 tools、tools 保持 provider-owned。
 ### 四、验证
 
 - `node --test` 1086 例 0 fail；`locale-pack --check` / `client-build --check`（22 段逐字节）/ `prepare` / `verify.mjs` 6 步 0 失败 / `docs/check-refs.mjs` 全绿。
-- 附带修掉阶段 1 遗留：`docs/check-refs.mjs` 一条 ref 标签 `18609-15012` → `18609-18612`；`docs/refactor-plan.md` 两处 prose 坐标（`client.js:15009-15012` → `18609-18612`、`test/client.test.mjs:2376-2398` → `2441-2463`）；`test/locale.test.mjs` 过时标题 594/543 → 597/546。
+- 附带修掉阶段 1 遗留：`docs/check-refs.mjs` 一条 ref 标签 `18609-15012` → `18609-18612`；`docs/refactor-plan.md` 两处 prose 坐标（`client.js:15213-15216` → `18609-18612`、`test/client.test.mjs:2376-2398` → `2441-2463`）；`test/locale.test.mjs` 过时标题 594/543 → 597/546。
 
 ### 五、未做
 
@@ -11355,7 +11355,7 @@ scrim 与面板都显式 `pointerEvents: 'auto'`。**不**做 DOM 增强、**不
 | 文件 | 处数 | 说明 |
 | --- | ---: | --- |
 | `package.json:3` | 1 | 权威源① |
-| `index.js:220` | 1 | 权威源② `PLUGIN_VERSION`（与 package.json lockstep） |
+| `index.js:222` | 1 | 权威源② `PLUGIN_VERSION`（与 package.json lockstep） |
 | `README.md` | 3 | 徽章 + 安装段 + 文档表 |
 | `README_zh.md` | 3 | 同上（中） |
 | 包内 `README.md` | 2 | 安装段（中 / 英） |
@@ -11961,7 +11961,7 @@ locale 运行时的最后兜底（`FALLBACK_LOCALE`），英文用户因此与�
   `route` 的 build-stamp 副本补拷 `locale/`；`client-source`/`prepare` 的临时包补上
   `core/host-locale.js` 依赖的 `locale/host`（prepare 的最小 fixture 只拷这两份，保持
   `LOCALE-SYNC-N/A` 路径）。**没有删除或削弱任何既有断言**；`docs/check-refs.mjs` 与
-  `docs/refactor-plan.md` 的行号坐标随测试文件行数变化同步更新（`index.js:999-5344`
+  `docs/refactor-plan.md` 的行号坐标随测试文件行数变化同步更新（`index.js:994-6175`
   改为真实 mount 结束行，顺带修掉一条原本靠同行 `}` 偶然通过的旧坐标）。
 - 文档：CONTRACT §15.1 补一条指向 §15.11、§15.11 为完整契约、§22.7 为宿主词典命名空间；
   包 README 的「界面文案跟随 8 种语言」补一句 0.3.0 通知；CHANGELOG 新增 `[Unreleased]`。
@@ -12336,3 +12336,441 @@ compact、≥640 full）与数据层/轮询/开关语义不动。
   551 compact 符合预期。
 - 未验证项：同 R2/R3（未上实体手机；其余 7 语言仅做 320 DOM 文本替换扫描，未逐语言整页截图；
   真机当前正常会话无装配轮次，摘要 `Noch keine`；宿主 composer 移动端布局不在范围）。
+
+## 189. g-111：DSH 0.4 线重新声明（`>=0.2.3-0 <0.5.0-0`）与 0.4.0-alpha.1 工作区环境适配（2026-12-24，基线 `57e9efa`，隔离工作树 `g-111-att-01`）
+
+### 一、现象与根因
+
+负责人环境是 DSH **0.4.0-alpha.1**（web profile）。`plugin_manager list_bundles` 对本包报
+`incompatible-version`（`requirements.engines.dsh = >=0.2.3-0 <0.4.0-0`），整个 bundle 被跳过、一行
+代码都没 import。平台门禁 `@deepseek-ai/dsh-app-boot@0.4.0-alpha.1` `src/plugin-compatibility.ts`
+与 0.3 相同：有 `engines.dsh` 就只看它（忽略 peer），用
+`semver.satisfies(runtime, range, { includePrerelease: true })` 判定；旧上界 `<0.4.0-0` 按 semver
+排除整条 0.4 线（含 `0.4.0-alpha.1`）。同 profile 的 dsh-mcp-firecrawl@0.3.0 / dshmarket@1.88.1 也被挡，
+**本目标不修它们**。
+
+**仅改范围不够的一项**：`workspace` 存储域升到 v3（`@deepseek-ai/dsh-workspace@0.4.0-alpha.1`
+`src/types.ts` / `src/environments.ts`）：`Workspace.path` 与 `Workspace.status()` 被移除，工作区改为
+拥有环境，目录是默认环境的主目录，读法是
+`ctx.workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId)`（未知 id 时
+`EnvironmentUnknownError` 抛出）。本插件 `workspaceRootFor` / `refreshWorkspaces` /
+`registeredWorkspaceRoots` 原来只读 `workspace.path`，在 0.4 上工作区层会解析不到。
+
+### 二、新范围与单一真源
+
+| 文件 | 内容 |
+| --- | --- |
+| `package.json` | `engines.dsh` 与 `peerDependencies['@deepseek-ai/dsh']` 同为 `>=0.2.3-0 <0.5.0-0` |
+| `index.js` | `DSH_PEER_RANGE_FALLBACK` 逐字等于新范围；注释重写（0.4 行放行理由、上界、`-0` 语义） |
+| `core/compat.js` | 模块头与参数注释同步为新范围与新上界语义 |
+| `test/boot.test.mjs` / `test/host.test.mjs` | 范围行为表 / 形状断言 / manifest 正则同步（见 §五） |
+| `scripts/check-compat.mjs` | 上界外示例与文案改为 `0.5.0-0` / 「0.5.0 及以后」「当前放行到 0.4 线（含 0.4.0-alpha.1）」 |
+| `README.md` / `README_zh.md` / 包内 `README.md` | 徽章 + 前置条件改为新范围并写明 0.4 线与 0.4.0-alpha.1 |
+| `CONTRACT.md` | §24.2 行 8、§24.5 同步；新增 §26 描述 g-111 的范围与工作区环境语义 |
+| `CHANGELOG.md` | 新增 Unreleased 段 |
+
+下界保持 `0.2.3-0`：0.4.0-alpha.1 对本插件仍是同一条 `system/message` 准入 + `auth`/`admit` 路由
+契约，唯一的破坏点是工作区目录来源（已适配）；旧形状 `workspace.path` 仍作回退。
+
+**门禁同款实测**（`semver.satisfies(version, engines.dsh, { includePrerelease: true })`，来自 dsh
+依赖树的 semver；manifest 与 peer 逐字相等）：
+
+| 版本 | 判定 | 期望 |
+| --- | --- | --- |
+| `0.4.0-alpha.1`（本机运行时） | true | true |
+| `0.4.0-0` / `0.4.0` / `0.4.9` | true | true |
+| `0.3.0-alpha.1` / `0.2.3-0` | true | true |
+| `0.5.0-0` / `0.5.0` | false | false |
+| `0.2.2` / `1.0.0` | false | false |
+
+单行证据：`evidence: gate=ok runtime=0.4.0-alpha.1 in=0.4.0-alpha.1/0.4.0-0/0.3.0-alpha.1 out=0.5.0-0/0.5.0/0.2.2`
+
+（另把 app-boot 的 `src/plugin-compatibility.ts` 复制到 `/tmp` 并指向同一 semver 后直接调用
+`evaluatePluginCompatibility(manifest, {}, runtime)`：0.4.0-alpha.1 返回 `undefined`（兼容），0.5.0-0 返回
+`{requirements: {'engines.dsh': '>=0.2.3-0 <0.5.0-0'}}`（不兼容）。）
+
+### 三、0.4.0-alpha.1 与 v0.3.0-rc.1..rc.4 upgrade-guide 逐条审计
+
+对照已安装的 `0.4.0-alpha.1` 文档、`src/*.ts` 与本插件**实际调用到的面**逐条核对（「命中」=
+这条变更触碰了本插件实际读取/注册/监听的 API；未命中也要写明为什么不相关）：
+
+#### 3.1 v0.4.0-alpha.1（11 条，逐条）
+
+| # | 条目 | 命中本插件？ | 处置 |
+| --- | --- | --- | --- |
+| 1 | workspace-environment（store v3，`Workspace.path`/`status()` 移除，默认环境 `mainDirectory`） | **命中（破坏）** | **改代码**：新增 `core/workspace-root.js` `workspaceRootOf`；`workspaceRootFor` / `refreshWorkspaces` / `registeredWorkspaceRoots` 统一改用它，新形状优先、旧 `workspace.path` 回退（§四） |
+| 2 | workspace-client-environments（`workspace/follow`、`IWorkspaces`、`UiWorkspace`、目录选择器 slot、`workspace.rename`→`workspace.edit`） | 不命中：本插件不消费 follow 流、不实现 `IWorkspaces`/`UiWorkspace`、不注册目录选择器或右键 action；只用 `useWorkspaces` 的 `items` 读 `WorkspaceView.{workspaceId,title,path,sessionIds}` | 不改；`WorkspaceView.path` 在 0.4 仍存在并等于默认环境主目录（`api-workspace-controller/src/types.ts:38`），客户端读法继续正确 |
+| 3 | workspace-identity-by-id（schedule v3 / webhook / `workspace.rename` 接受同名） | 不命中：不调用 schedule/webhook，不按标题找或改名工作区 | 不改 |
+| 4 | cordis-associate-colon（`remote.x`→`remote:x` 等关联键名） | 不命中：`inject` 为 `webServer/connection/systemPrompt`，`ctx.get()` 只取 `agents`/`sessions`/`workspaceRegistry`/`settings`/`pluginManager` 等**非关联**纯名；无 `remote.*` / `connection.authentication` / `uiSession.*` | 不改 |
+| 5 | cordis-event-options（`ctx.on` 第三参不再接受布尔 `prepend`） | 不命中：四处 `ctx.on`（`system-prompt/assemble`、`agent/pre-step`、`session/event`、`session/disposed`）均只传两个参数 | 不改 |
+| 6 | agent-carrier（`dsh-agent` 不再导出 `agentCarrier`） | 不命中：不 import `dsh-agent`/`agentEvents`，`agent/pre-step` 是 `ctx.on` 直听 | 不改 |
+| 7 | auxiliary-models（标题/时间线/翻译模型配置迁移） | 不命中：无模型/标题/时间线/翻译配置，不碰 `auxiliary-model*` | 不改 |
+| 8 | job-registry-detach（`JobRegistry.detach()` / `'detached'`） | 不命中：无 `@deepseek-ai/dsh-jobs`、无 JobRegistry 子类 | 不改 |
+| 9 | new-file-preview-removal（`newFilePreview` 字段失效） | 不命中：profile / config 里无 `ui-sidebar-documentpreview` 或 `newFilePreview` | 不改 |
+| 10 | pi-ai-1-11-model-catalog（模型目录增删） | 不命中：无 `providers` / `modelOverrides` / 模型目录配置 | 不改 |
+| 11 | subagent-parent-options（`parentAgentOptionsForDelegation` 移除） | 不命中：不使用 subagent API | 不改 |
+
+**除 guide 外另核对的实际调用面（0.4.0-alpha.1 源码）**：`webServer.register(route)` 仍返回移除
+路由的 disposer（`dsh-host-webserver/src/index.ts:515`）；`connection.admit()` 仍在
+（`dsh-client-connection/src/rpc.ts:229`）；`systemPrompt.section()` 返回 disposer 且
+`PromptSection` 字段仍为 `name/order/text/interpolate/complete/replacement/retirement`
+（`dsh-system-prompt/src/index.ts:66`）；`assemble()` 仍为 `(context)` 并返回
+`sections/contexts/variables`；`agent/pre-step` payload 仍带 `agent`（`dsh-agent/src/runtime-types.ts:416`）；
+`session/event` / `session/disposed` 签名不变；`sessions.get`、
+`session.readonlyView().eventAt()`、`surface.systemNodes` 仍在（dsh-session / dsh-session-data）；
+`agents.get(id)` 仍在（`dsh-agent/src/index.ts:544`）；`settings.describe()` 仍在、行仍为
+`{ns, value, …}` 且 locale 行仍 `value.preference`（dsh-settings / dsh-client-locale）；
+`pluginManager.installBundle(spec, options)` / `cancelInstall(requestId)` 仍在
+（`dsh-plugin-manager/src/index.ts:1048` / `:1210`）；客户端 slot
+`settings.section` / `settings.section.icon` / `shell.overlay` / `conversation.input.left` /
+`conversation.input.dock` 均在 slot-catalog；locale 仍 `bind/register/subscribe/getSnapshot`；
+primitives 仍导出 `Button` / `Input` / `Tag` / `Toast` / `writeClipboard` /
+`IconFolderOpenRegular` / `IconFolderCloseRegular` / `IconTriangleRightFillRegular`。
+**结论：guide 11 条中只有 workspace-environment 改变行为；其余 10 条与本插件无关；范围之外未发现新破坏。**
+
+#### 3.2 v0.3.0-rc.1..rc.4（自 0.3.0-alpha.1 之后，30 条，逐条）
+
+| # | 版本 / 条目 | 命中本插件？ | 处置 |
+| --- | --- | --- | --- |
+| 1 | rc.1 cua-bundle-retired | 不命中：不碰自动电脑操作/组合包 | 不改 |
+| 2 | rc.2 agent-testing-register（`AgentRegistry.register`→`registerTestAgent`） | 不命中：测试用自己的 fake host，不调用 AgentRegistry.register | 不改 |
+| 3 | rc.2 chat-session-stats（移除 `ChatSnapshot.legacy`） | 不命中：不读 ChatSnapshot/sessionStats | 不改 |
+| 4 | rc.2 chat-tools（内置聊天预设工具） | 不命中：不注册/修改聊天预设 | 不改 |
+| 5 | rc.2 computer-use-skill | 不命中：不碰 computer-use | 不改 |
+| 6 | rc.2 cua-default-enabled | 不命中：同上 | 不改 |
+| 7 | rc.2 cua-native-cleanup | 不命中：不碰构建产物/原生包 | 不改 |
+| 8 | rc.2 pi-ai-1-10-model-catalog | 不命中：无模型配置 | 不改 |
+| 9 | rc.2 pi-image-dimensions | 不命中：不读图片尺寸/模型目录 | 不改 |
+| 10 | rc.2 session-fork-origin-removed | 不命中：不调用 session.fork | 不改 |
+| 11 | rc.2 session-fork-stored-cut | 不命中：同上 | 不改 |
+| 12 | rc.2 session-persistence-fork-continuation | 不命中：不实现 SessionPersistence | 不改 |
+| 13 | rc.3 exec-host-allowed-hosts | 不命中：不碰 exec-host / allowHostSwitch | 不改 |
+| 14 | rc.3 exec-host-policy-rename | 不命中：不引用 `tool-exec-host` / `exec-host-policy` | 不改 |
+| 15 | rc.3 exec-host-workspaces | 不命中：不配置执行主机 workspace 行 | 不改 |
+| 16 | rc.3 session-history-events（`session/page` 移除） | 不命中：不调用 `session/page`；只经 `sessions.get` 读 session | 不改 |
+| 17 | rc.3 workflow-ralph-removal | 不命中：不使用 workflow/Ralph 工具或组合包 | 不改 |
+| 18 | rc.4 agent-factory-start | 不命中：不实现 Agent 工厂/`createFromData`/`resume` | 不改 |
+| 19 | rc.4 agent-request-finish-event（`agent/request-error`→`agent/request-finish`） | 不命中：没有监听 `agent/request-error`（只监听 `agent/pre-step`） | 不改 |
+| 20 | rc.4 compaction-basic-retain-keys | 不命中：不动 compaction 配置 | 不改 |
+| 21 | rc.4 compaction-summary-output-room | 不命中：同上 | 不改 |
+| 22 | rc.4 credentials-required-at-startup | 不命中：不提供 credentials 条目；本插件无凭据配置 | 不改 |
+| 23 | rc.4 cua-normalized-coordinates | 不命中：不碰 computer-use 坐标 | 不改 |
+| 24 | rc.4 cua-system-input-requests | 不命中：同上 | 不改 |
+| 25 | rc.4 forge-worktree-split | 不命中：不使用 forge 面板/worktree 选项 | 不改 |
+| 26 | rc.4 session-directory-readers（`/client/directories` 移除） | 不命中：客户端不请求该入口，也不走 session controller 的目录读取 | 不改 |
+| 27 | rc.4 session-persistence-deletion-members | 不命中：不实现/继承 SessionPersistence | 不改 |
+| 28 | rc.4 ssh-connect-timeout | 不命中：不配置 SSH 执行主机 | 不改 |
+| 29 | rc.4 subagent-results（移除 `outputSchema`） | 不命中：不使用 subagent | 不改 |
+| 30 | rc.4 tool-registry-selector | 不命中：不使用 `dsh-agent-tool-presentation` / 自定义 preset | 不改 |
+
+**结论：v0.3.0-rc.1..rc.4 全部 30 条均不命中本插件实际调用面，无处置项。** 「仅改范围不够」的项
+只有 0.4.0-alpha.1 的 workspace-environment。
+
+### 四、工作区环境 API 适配
+
+新增纯函数 `core/workspace-root.js` `workspaceRootOf(workspace, registry)`：
+
+- 先看 `workspace.defaultEnvironmentId` 与 `registry.environments.mainDirectory`：字符串非空才用；
+  该目录就是工作区层 `.dsh-prompt-setting/overrides.json` 的根（与 `WorkspaceView.path` 同义）。
+- 回退：行仍有 `workspace.path`（0.2.3–0.3.x 形状）则用它；旧形状在存在 `environments` 的 registry
+  上也走回退（没有 defaultEnvironmentId 就不调用新 API）。
+- 回退也不可用时返回 `{root: null, reason}` 并**点名原因**（`defaultEnvironmentId` 缺失 /
+  `workspaceRegistry.environments` 不可读或缺失 / `mainDirectory` 不是函数 / `mainDirectory(id)`
+  抛错（带 id 与错误消息）/ 返回非字符串或空串 / 行不是对象）；外层 try/catch 保证**永不抛**。
+- 不猜目录：解析失败的行走既有 fail-safe 语义（工作区层关闭、写 400 `workspace-unresolved`），
+  绝不读/写别的目录。
+
+三个宿主调用点统一改用它（`index.js` 行号坐标零漂移，总行数仍 5358）：
+
+- `workspaceRootFor`: owner 存在但解析失败时 reason 形如
+  `workspace directory unresolved for session "<id>": <cause>`；`workspaceContext` 与 `targetFor`
+  原样透传（写接口 400 的 message 里带同一原因）。
+- `refreshWorkspaces`: 逐个 `workspaceRootOf(workspace, registry).root`，`null` 跳过、不计数。
+- `registeredWorkspaceRoots`: `Set` 的成员改为解析得到的 root（仍在 `workspaceRegistry` 缺失时返回
+  `null`），导出的 workspaces[] 与导入/preset 应用的 root 白名单因此同样识别 0.4 形状。
+
+语义与残余：
+
+- 本插件的工作区层属于**默认环境的主目录**（default environment 的第一项资源，由
+  `environments.mainDirectory` 给出，与 `WorkspaceView.path` 一致）。一个环境的**其它目录**、
+  以及任何 **非默认环境**不单独拥有插件层——这是与旧 `Workspace.path` 一一对应的选择。
+- Host 允许**多个工作区共享同一主目录**；它们共享同一份 `.dsh-prompt-setting/overrides.json`
+  （`state.workspaces` 以 root 为键，本来就去重）。`workspaceRootFor` 仍按 session→workspace 的
+  索引定位 owner，再映射到目录。
+- 用户改默认环境（`setResources`）后目录随 `WorkspaceView.path` 一起变；旧目录的层级文件不会被
+  迁移（与 Host 语义一致）。这是已知残余，不改写用户的文件。
+- 客户端 `workspaceRootOfSession` 继续读 `WorkspaceView.path`（0.4 仍提供、值为默认环境主目录），
+  无需改动。
+
+### 五、测试与文档同步
+
+- `test/route.test.mjs` 新增 4 例（mount 增加可选 `environments` 夹具，旧用例不变）：
+  1. 0.4 形状（行无 `path`）：`environments.mainDirectory` 解析到
+     `<mainDirectory>/.dsh-prompt-setting/overrides.json`，snapshot 应用文本、overrides 读取，
+     PUT 落盘后 snapshot/overrides 往返一致；
+  2. 旧 `workspace.path` 形状在 registry 也有 `environments` 时仍解析，且不调用 mainDirectory；
+  3. 五种降级（缺 `defaultEnvironmentId` / 缺 `environments` / 缺 `mainDirectory` 方法 /
+     `mainDirectory` 抛错 / 返回空）不抛、层关闭、path 为 null、reason 点名原因，写请求 400
+     `workspace-unresolved` 且不创建任何目录或文件；
+  4. 解析失败的 0.4 行不借用也不改写另一个已注册 root 的层文件（字节不变、其文本未进装配）。
+- `test/stage2.test.mjs` 新增 1 例：0.4 形状的 export 带出 root、import 按 `mainDirectory` 识别
+  已注册 root 并写回，未知 root 仍跳过且不创建目录。
+- `test/boot.test.mjs`：范围行为表改判 `0.4.0-0` / `0.4.0-alpha.1` / `0.4.0-rc.1` / `0.4.0` /
+  `0.4.9` 为 in，新增 `0.5.0-0` / `0.5.0-alpha.1` / `0.5.0` 为 out；形状断言改为恰两个 comparator
+  `['>=0.2.3-0', '<0.5.0-0']`；真实探针夹具的上界外版本从 `0.4.0-0` 改 `0.5.0-0`，并新增
+  `0.4.0-alpha.1` 被真实探针判 `ok` 的断言。`test/host.test.mjs` manifest 正则/注释同步。
+- `scripts/check-compat.mjs` 文案：上界外示例改 `0.5.0-0`，说明当前放行到 0.4 线（含已实测的
+  0.4.0-alpha.1）。
+- 文档：根 `README.md` / `README_zh.md` 徽章 + 前置条件，包内 `README.md`（行数不变，522 行），
+  `CONTRACT.md`（§24.2 行 8、§24.5、新增 §26），`CHANGELOG.md` Unreleased；客户端
+  `src/07-stage2.js` 的注释同步为「读 `WorkspaceView.path`（默认环境主目录）」（行数不变，client.js 重建）。
+- **既有断言零削弱**：旧形状夹具与全部旧断言保留；`index.js` 仍 5358 行，`docs/check-refs.mjs`
+  仍 `unresolved` / 其它失败均为 0（行号坐标零漂移）；未删/跳过任何测试。
+
+### 六、验证
+
+- `node scripts/verify.mjs`：**6 步 / 0 失败**（check-refs / client-build --check /
+  locale-pack --check / prepare / check-compat / 全量 test）。
+- 全量 `node --test test/*.test.mjs`：**1194 pass / 0 fail**（新增 5 例）。
+- 定向：`node --test test/route.test.mjs` (124) / `test/stage2.test.mjs` (53) /
+  `test/boot.test.mjs` + `test/host.test.mjs` (49) 全绿（新增用例均已运行）。
+- `node scripts/check-compat.mjs`：`自检完成：兼容`。
+- 平台同款 `semver.satisfies(..., { includePrerelease: true })` 门禁：0.4.0-alpha.1 true、
+  0.5.0-0 false（见 §二表）。
+- `node docs/check-refs.mjs`：全部可自动判定引用成立。
+- 单行证据：`evidence: suite=verify passed=1194 failed=0 exit=0 ms=120636`（verify 自身只报
+  6 步；passed 为全量用例数）。
+
+### 七、未做
+
+不升版本（仍 0.3.2）、不 push/tag/npm publish、不改 main；不改
+`~/.dsh/profiles/web/compatibility.json` 与 `node_modules`；不改 dsh-mcp-firecrawl / dshmarket
+等其他 profile 插件；不动根 `.gitignore` 的既有本地修改（`analysis/`）；不做无关功能/样式改动。
+真机 0.4 web 全链路（启动 + 设置页）未在本目标执行；本轮证据为隔离工作树的全量测试与
+平台同款 semver 门禁。
+
+## 190. g-112：DSH 0.4 工作区多本地目录分层与逐目录编辑（2026-12-24，基线 `42c101d`，隔离工作树 `g-112-att-01`）
+
+### 一、为什么
+
+g-111 只取了 `defaultEnvironmentId` 环境的 `mainDirectory`；0.4 的一个
+environment 可以有多个有序的本地目录（`resources`，`resources[0]` 为主目录，
+可嵌套、可被多个 workspace 共享），会话跟随哪个 environment 记在日志最后一条
+`environment/change` 里。本目标补上「用户层 → resources 顺序的每个目录层」的
+分层，同时不改变 0.2.3–0.3.x 的 `workspace.path` 与 0.4 单目录的既有行为。
+
+### 二、实现
+
+- **纯解析**：`core/workspace-root.js` 新增 `workspaceDirectoriesOf(workspace, registry,
+  environmentId)`。会话日志的 `environment` 投影（或最后一条 `environment/change`
+  事件）优先；无记录时用 `defaultEnvironmentId`；无 `environments.get` 时沿用
+  `mainDirectory(id)` / `workspace.path` 的 g-111 路径。逐个资源校验
+  `kind === 'dir'`、非空绝对路径、无控制字符、无 `..`、非卷根；同一目录按去尾分隔符
+  去重并保持首次出现的位置；失败原因逐条带出不抛错，`get` 抛错不回退别的目录。
+- **多层合并**：`core/overrides.js` 的 `mergeLayerStack(userConfig, workspaceConfigs)`
+  与 `core/interpolate.js` 的 `effectiveInterpolateStack`：后目录覆盖前目录同名普通段；
+  保留段「我的 Prompt」沿 `resolveReservedSection` 的 append/replace 语义从 user → R0 →
+  R1 逐层派生；插值开关按 statedness，最后一个 stated 生效。单层时与 `mergeLayers`
+  / `effectiveInterpolate` 逐字段相等（核心测试断言）。
+- **逐目录层**：`index.js` 的 `sessionWorkspaceLayers(sessionId, {cacheOnly})` 是
+  唯一列表源；用户层 → 目录序合并进 snapshot / overrides / resolve 的 `resolvedFor`。
+  snapshot 在 `layers.workspaceLayers`，overrides 在顶层 `workspaceLayers` 列出每层
+  `{id, root, path, enabled, reason, overrides, primary}`（`id` = 目录 root）。可选
+  `dir`（body 或 query，`directory` 为别名）选中一层；没有 `dir` 时仍是主目录，旧
+  请求逐字节不变。`targetFor` / `layerFor` / 所有读写路由按同一解析选目录，未知 id
+  400 `workspace-unresolved` 且不创建/不改写任何目录；写只落在该目录自己的
+  `.dsh-prompt-setting/overrides.json`。`workspaceRootFor` 保持 g-111 的单根结果并
+  只用缓存（装配路径无 IO）。
+- **缓存与刷新**：`refreshWorkspaces` 现在加载每个默认环境 resources 的所有有效目录，
+  以及该 workspace 内会话记录的其它环境的目录；`state.workspaces` 仍按 root 键控，
+  共享目录只有一份层记录。`registeredWorkspaceRoots` 覆盖默认环境 + 会话环境的所有
+  附加目录，因此 export 会回传、import 会校验/恢复，`presets.applied[].workspaceRoot`
+  也认这些 root；旧的未注册 root 仍按原规则 `skipped`，形状非法仍 400。
+- **客户端**：`src/09-chrome-b.js` 在「查看范围」展开体内渲染目录层列表
+  （`data-region="workspace-directories"`、`data-action="select-workspace-directory"`、
+  `data-workspace-directory=<id>`），标签用完整 root 路径（同 workspace 两目录可区分），
+  主目录带「主目录」后缀，不可用层禁用并显示 reason。`src/13-page-a.js` 的 `mineDir`
+  状态进入 snapshot / overrides / interpolate 查询与保存、恢复默认、开关写入的 `dir`。
+  `selectSession` 在换会话时清空选择（不依赖 useEffect 依赖比较，浏览器和测试双的语义一致）；
+  草稿键的 root 换成所选目录的 root，保证 R0/R1 不串草稿。新增三个 locale 键
+  （`workspaceDirHeading` / `workspaceDirAria` / `workspaceDirPrimary`），八种语言齐全。
+- **契约/文档**：`CONTRACT.md` 新增 §27（来源、层序、响应/`dir`、fail-safe、UI、测试）。
+  `docs/refactor-plan.md` 的两张段表、`docs/architecture-map.md` 的段表/入口行号、
+  `docs/check-refs.mjs` 的 REFS、`CONTRACT.md`/`NOTES.md` 的 `client.js:` / `index.js:`
+  行引用按新坐标同步；`client.js` 由 `src/` 重建（27 段，每段 ≤1200 行；13/14/15 的
+  切点向 14/15 各挪了 21/29 行以容纳新增代码，拼接不移动语义）。
+  `test/client-source.test.mjs` 的 `SEGMENTS` 同步。`README.md` / 根 README 与
+  `CHANGELOG.md` 的 Unreleased 说明已补。
+
+### 三、验证
+
+- `node scripts/verify.mjs` 六步全绿（check-refs / client-build --check /
+  locale-pack --check / prepare / check-compat / 全量 test），全量 1214 pass / 0 fail。
+- 新增测试：`test/workspace-directories.test.mjs`（6 个纯核函数用例）；
+  `test/route.test.mjs` 新增 8 个 g-112 用例；`test/client.test.mjs` 新增 1 个
+  「查看范围」目录层选择/写 `dir` 用例。既有断言零删改、零跳过。
+- 覆盖：层序/保留段逐层派生、会话环境投影与最后事件、默认环境回退、`dir` 只写目标目录
+  与未知 id 拒绝、缺失/非目录/控制字符/重复/坏字段 fail-safe、共享目录一份文件、
+  导出导入回传/恢复与未注册 root skip、客户端选项/查询/保存 body 的 `dir`。
+- `node docs/check-refs.mjs`：unresolved 0、其它失败 0；两张段表与架构图 0 mismatch。
+- 残余：`resources` 在两次请求之间新增目录时，装配路径按 §5.5 只读缓存，缓存由下一次
+  路由请求的 `refreshLayers()` 更新；本目标不改 `~/.dsh/profiles`、运行时源码、
+  `package.json` version 与根 `.gitignore`；不做 0.3.3 升版/发布。
+
+### 四、评审 BLOCK 返工（2026-12-24，同一 `g-112-att-01` 工作树，基线 `a48be57`）
+
+独立评审 `rev-att-001-01` 给 `a48be57` 的 BLOCK 是两条真问题，均已在本轮修复：
+
+- **BLOCK-1 冷会话读不到 environment/change**：`sessions.get()` 只返回 live 会话，
+  而「查看范围」可以选 persisted cold 会话。现在会话枚举同时覆盖
+  `workspace.getSessionHeaders()`（与 `sessionIds` 并集），冷会话的环境记录先读
+  `ctx.get('sessionData').getStatesFromCache(header, ['environment'])`；缓存未命中
+  **不**等于无记录，继续用 `ctx.get('sessionQuery').readSession(sessionId)` 读持久化
+  日志的最后一条 `environment/change`（不激活 agent）。`getStatesFromCache` 抛错 /
+  缓存返回 error / `readSession` 抛错或返回无事件日志的冷会话记
+  `kind:'unavailable'`（带原因、不回退默认环境）；只有确实没有 `environment/change`
+  事件才是 `kind:'none'`（回退 `defaultEnvironmentId`）。读失败与无记录在
+  `environmentRecordOfSession` 的 `kind` 上分离；`refreshWorkspaces` 与
+  `registeredWorkspaceRoots` 都走同一成员枚举与记录来源，export 因此也带 alt roots。
+- **BLOCK-2 环境变更不「下一回合生效」**：新增 `agent/inbox/claimed` 的
+  `registerEffect` 监听（它在 AgentLoop 的 `inbox.claim()` 里、`agent/pre-step` 与
+  `systemPrompt.assemble()` 之前同步触发），回调只做 `refreshLayers()`（IO 在事件
+  监听里）；`system-prompt/assemble` 监听仍只读缓存（CONTRACT §5.5 未破坏）。同时
+  验证了 resources 变更（无任何 session 事件）也经由该刷新在下一步生效。
+- **验证**：`test/route.test.mjs` 新增 5 个 `g-112 BLOCK-1/2` 用例（冷持久化日志 →
+  snapshot/overrides/export；sessionData 缓存路径；读失败不默认；冷会话无记录回退；
+  无 prompt-setting 请求时 `agent/inbox/claimed` 后 assemble 用新层与新增目录）。
+  相关旧用例全部保持；仅 `host.test` / `boot.test` 的监听器名单与清理计数从
+  4→5 个监听器（6→7 effects）同步为新增的 `agent/inbox/claimed`，断言语义未削弱。
+  `CONTRACT.md` §27.1 补冷会话/读失败语义，
+  §27.7 记未顺手修的非阻塞残余（客户端 history/diff/rollback 与 advanced 的
+  reset/legacy 不带 `dir`；附加目录写入的 notePromptWrite root 与组装观察的
+  primary root 不匹配；去重仅尾分隔符；live event 兜底使用 deprecated
+  `snapshotEvents()`/`eventAt()`）。
+
+### 五、负责人 verdict 返工：非阻塞项先修（2026-12-24，基线 `357c864`，同一 `g-112-att-01`）
+
+- **客户端 `dir` 一致化**：history / diff / rollback 的查询走
+  `historyScopeQuery(layer, scopeSession, mineDir)`；「高级」的 snapshot / overrides
+  读与 `reset=true` / `legacy=true` 都走 `layerQuery(layer, advancedScopeArg,
+  mineDir)`。`mineDir === null` 时 URL 逐字不变；`historyReadRef` /
+  `advancedReadRef` 的 key 与 effect 依赖都含 `mineDir`，因此列表/对比/回滚/重置
+  命中同一个目录层。
+- **notice root 失配**：`observeUserAssembly` 传入当前会话全部目录 roots
+  (`workspaceRoots`)，`assembly-watch` 的 `writeFor` 对 root 集合匹配（老单 `workspaceRoot`
+  调用保持兼容）。附加目录写后下一次 assembly 的 notice 正常命中；route 测试覆盖。
+- **性能/内存**：`indexSessionHeaders` 每次 refresh 构建一次 `sessionId → header`
+  Map，`sessionHeaderFor` O(1)；`refreshColdSessionEnvironments(only)` 只 hydrate
+  请求实际引用的会话（handler 各自调用 `ensureColdSessionEnvironment`），
+  仅 export / import / delete-preset 全量 hydrate；`refreshWorkspaces` 剪掉不再
+  属于成员的 `state.sessionEnvironments`，`session/disposed` 同时清 env + header。
+  计数器测试固定 `getSessionHeaders` 调用次数不随时间波动；route 测试断言 snapshot
+  只读 1 个冷会话、export 才读全量。
+- **去重/弃用**：`directoryKeyOf` 归一分隔符、重复/尾分隔符、`.` 段和盘符大小写
+  （仍只是 shape 级，不做 realpath/symlink 身份，已在 CONTRACT §27.7 写明边界）；
+  live 默认路径只走 `readonlyView().getState('environment')`，旧 `snapshotEvents()/
+  eventAt()` 仅在 readonlyView 缺 state reader 的老宿主/测试双兜底；注册的投影返回
+  null 视为权威「无记录」。
+- **保留残余**：冷路径持久化 projection cache 命中时未比对 `asOfSeq` 与日志尾；
+  会话列表元数据没有便宜的尾 seq，比对需要整份 `sessionQuery.readSession`（对本轮
+  性能修复是反效果），崩溃窗口内可能显示旧记录，cache miss 时才读真实最后事件。
+  见 CONTRACT §27.7。
+- **新增测试**：route 5 个 `g-112 rework: ...`（notice root、linear header calls、
+  only-reference hydrate、dispose/member prune、non-deprecated projection path）；
+  client 1 个 `g-112 an additional directory also scopes history, diff, rollback and
+  advanced reset/legacy`；workspace-directories 1 个 shape dedupe。
+- 既有测试：上一轮的 5 个 `g-112 BLOCK-1/2` 用例全部保留；本轮还修了所有因行号/
+  段表漂移的文档行锚点（`docs/check-refs.mjs` 0 unresolved）。verify 六步全绿，
+  全量 1221 pass / 0 fail。
+
+### 六、复审 rev-att-001-03 BLOCK 返工（2026-12-24，基线 `d71b41d`，同一 `g-112-att-01`）
+
+复审判 `d71b41d` **BLOCK** 的两条回归已修：
+
+- **B1 跨 scope 仍带 `dir`**：新增纯函数 `sameWorkspaceScope(items, left, right)`，
+  用 workspace seat 的成员归属判两个 session 是否同一 workspace。历史/高级各自
+  独立的 workspace scope（g-073）与页面「查看范围」解耦，因此历史/高级请求的
+  `dir` 改为 `historyDirArg` / `advancedDirArg`：只有目标 scope 与选目录的
+  session 属于同一 workspace 时才携带；跨 workspace（以及 global/user 层）不
+  携带，回落该 scope 的主目录；切回原 workspace 后恢复携带。`mineDir === null`
+  的请求仍逐字不变；history/diff/rollback、snapshot/overrides、reset=true、
+  legacy=true 全部改用这两个生效参数。
+- **B2 切换目录层不重置选择态**：`selectWorkspaceDirectory` 现在调用
+  `resetHistoryView()`，清掉 `historyOffset`、`diffSel`、`diff`、`previewId`、
+  `historyModal`（与切 layer/scope 的行为一致），旧文件的 seq/offset/预览不会
+  残留到新文件。
+- **N1 notice 断言加固**：原用例写与装配同一 session 走 own tier，旧实现也能
+  pass。改为「session A 写附加目录、session B 下一回合 assembly」，`sessionIds`
+  含 A/B；旧实现（只带 primary root）在该跨 session 根上会失败。用例更名
+  `g-112 rework: a write in session A to an additional directory matches session B
+  next assembly`。
+- **N2 `getState` 返回 undefined 不再当 none**：注册投影返回 `null` 才是权威
+  「无记录」；`undefined` 表示键未注册，继续走 `lastEnvironmentChangeEvent`
+  事件流。新增 route 用例 `g-112 rework: an unregistered environment projection
+  key falls back to the last committed event`（该 session 的 getState 返回
+  undefined，事件流指向 alt 环境，断言最终快照来自 alt，并记录 eventScans>0）。
+- **残余**：仅保留（a）冷路径 persisted `environment` projection cache 命中不比对
+  `asOfSeq` 的既有窗口、（b）`state.workspaces` 不按 registry 移除而剪枝（既有）、
+  （c）`registry.list()` 抛错时 refreshWorkspaces 早退、旧 header/environment 索引
+  保留到下次成功 refresh。三者已写入 CONTRACT §27.7，不改不削既有断言。
+- **新增断言**：client 新增
+  `client: g-112 a directory is only sent to history/advanced scopes of its own workspace`
+  （查看范围的附加目录 → 高级/历史 scope 切到 b1 时请求不带 dir → 切回原 scope
+  恢复带 dir）与
+  `client: g-112 switching the workspace directory clears history and diff selection state`
+  （选另一目录层后旧 diff/preview/offset 被清）；route 新增 N2 用例 1 个。
+  CONTRACT §27.1 / §27.5 / §27.7 同步为条件 `dir`、切层重置与 undefined 回退，
+  并列出 N3/N4 残余；docs 两张段表、check-refs 行锚点与 `docs/*.md` 的当前
+  文件规模（client 21256 行、段真源 21247；index 6197 行；14 文件合计 39600）
+  一并修正。
+- **验证**：verify 六步全绿（0 失败）；独立全量 `node --test test/*.test.mjs`
+  1224 pass / 0 fail / exit 0，`docs/check-refs.mjs` unresolved 0、其它失败 0。
+
+### 七、0.4 Web 真机 E2E 返工：F1 并发探针误报 + N1 收起后目录不可见（2026-12-24，基线 `b1ac487`，同一 `g-112-att-01`）
+
+- **F1 并发 snapshot 误报 frozen**：根因是 `state.pendingProbe` 与
+  `state.records` 都是全插件单例；一个 probe 在 `await systemPrompt.assemble()`
+  挂起时，第二个 snapshot（或真实回合）会覆盖 pending 配置 / 最后一条
+  observation，导致前一个 probe 丢失 synthetic probe section，被
+  `detectFrozen` 误报成「this plugin's appended probe section was removed after
+  the waterfall」并给出 `probeCrossCheck:"removed"`（真机同 session 并发两个
+  snapshot 6 轮 12/12；顺序单发 12/12 正常）。
+  - 移除 `state.pendingProbe` / `state.records` / `scopeKeyOf` / `UNSCOPED_KEY`，
+    新增 `state.probeSlots = new WeakMap()`：key 是 `probe()` 自己构造并传给
+    `assemble()` 的那个 `AssembleContext` 对象，slot 为
+    `{resolved, observed, registered, downstream}`。
+  - `resolvedFor(context)` 只读该 context 的 slot（不再 consume 单例）；
+    `assembleHandler` 同样按 context 取 slot，并在 `await next()` 后把本次
+    probe 自己的 `registered` / `downstream` 记进该 slot；`probe()` 在
+    `finally` 中 delete（成功、抛错都清理）。并发两个 probe、每个 probe 的两段
+    （frozen / override）以及真实回合的交错互不覆盖。
+  - route 新增 3 个 `g-112 verdict F1:` 用例：
+    `concurrent snapshots with different dirs each keep their own probe verdict`
+    （用 beforeDispatch 屏障把两个请求的第一个 probe 同时卡在 await 中；旧实现
+    实测 `frozen:true`，修后两个都是 `frozen:false` / `probeCrossCheck:"survived"`
+    且各自的 `layers.workspace.path` 分别是 R0 / R1）；
+    `a real turn interleaved inside a probe cannot overwrite the probe
+    observation`（追加一个插件下游的 assemble listener，在 probe 的 next() 内
+    触发并完成同 Agent 的真实回合）；`a failed probe removes its slot and a
+    later snapshot is clean`（首次 assemble 抛错返回 503 后下一次 snapshot 正常）。
+  - CONTRACT §2.4 增加 per-invocation 探针段；§21.4 的「Probes are excluded by
+    object identity」改指 `state.probeSlots`；§27.8 记录本轮。
+- **N1 收起「查看范围」后看不到所选目录**：`scopeName()`（`data-role=
+  "scope-summary-label"` 与 `mine-target` 行共用）在 `mineDir !== null` 时在
+  会话标题后追加 ` · <完整 root>`（primary 层附现有主目录标记；层列表描述不到时
+  回落 id）；`mineDir === null` 的既有文案逐字不变。新的
+  `client: g-112 the collapsed scope and write target name the selected
+  directory layer` 用例在收起前后都断言摘要含 R1 root、会话标题不丢、写入目标
+  行含 R1 root，并断言 picker 确实收起（用 `makePage` 而非会每次 flush 自动
+  点开 picker 的 `makeOpenPage`）。
+- **文档/规模**：`docs/refactor-plan.md` 的当前规模表与构成（client 21282 行
+  1214 KB；index 6190 行 274 KB；14 文件合计 39593）与段表（段真源 21273、
+  最大段 1200）同步，CONTRACT 自引用行号（§13→2416、§14→4660、`what the page
+  is running` 4942–4950、`no build step` 8238）重映射，check-refs REFS 同步；
+  `test/client-source.test.mjs` 的 SEGMENTS 按新 27 段更新。
+- **未改/保留**：既有断言一条未删/未削；上一轮的 N3/N4/asOfSeq 残余仍在
+  §27.7；本轮只修 F1 与 N1，未改 `scopeName` 以外的客户端文案键，未改 main、
+  版本与依赖。
+- **验证**：最终工作树 `verify` 六步 0 失败；独立全量测试 **1228 tests /
+  1228 pass / 0 fail / exit 0**（duration_ms 122887.6）；`docs/check-refs.mjs`
+  unresolved 0、其它失败 0、两张段表与 architecture-map 0 mismatch。

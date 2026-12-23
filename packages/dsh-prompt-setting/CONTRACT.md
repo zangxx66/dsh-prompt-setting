@@ -1014,6 +1014,19 @@ waterfall, using its **original registered text**. The listener loses for every
 section, not just the complete one, and rewriting that section's text is
 reverted too.
 
+**The probe plumbing is per invocation (g-112 F1).** `probe()` allocates one
+slot in `state.probeSlots` (a WeakMap keyed by the exact `AssembleContext`
+object it hands to `assemble()`) holding `{resolved, observed, registered,
+downstream}`. The waterfall handler reads only that context's slot and records
+the probe's own pre-waterfall `registered` plus the post-`next()` `downstream`;
+`resolvedFor()` reads only that slot's `resolved`; the slot is deleted in
+`finally` after the assembly resolves **or rejects**. Two concurrent snapshot
+requests (including different `dir`s) therefore cannot overwrite or consume
+each other's config or observation and each keeps its own `frozen` /
+`probeCrossCheck` verdict. A real turn for the same Agent carries a different
+context object, so it cannot receive the synthetic probe section or overwrite
+a probe's observation.
+
 ### 2.5 `mounted`
 
 `true` only when this plugin's own waterfall listener actually observed both
@@ -1762,8 +1775,8 @@ replaced is described further down, under its own heading.
   "schema": "dsh-prompt-setting/export",
   "version": 2,
   "exportedAt": "2024-01-02T10:00:00.000Z",
-  "plugin": { "name": "dsh-prompt-setting", "version": "0.3.2" },
-  "pluginVersion": "0.3.2",
+  "plugin": { "name": "dsh-prompt-setting", "version": "0.3.3" },
+  "pluginVersion": "0.3.3",
   "layers": {
     "user":      { "layer": "user", "enabled": true,
                    "reason": null,
@@ -4403,7 +4416,7 @@ writes one down either.
   lives on the **root container** instead: `data-plugin-version` is present in
   **every** render state, so a probe reads one attribute and never has to know
   which state it got;
-- **the text** is `v` + the version (`v0.3.2`), or `stPluginVersionUnknown`
+- **the text** is `v` + the version (`v0.3.3`), or `stPluginVersionUnknown`
   (「版本未知」 / `Version unknown`) when the ping carried no usable one. The
   node's `title` is `stPluginVersion` (「插件版本」 / `Plugin version`);
 - **the link:** with a `repositoryUrl` the node is an `a` element whose `href` is
@@ -4680,7 +4693,7 @@ live probe would read a normal rebuild as a defect.
 {
   "ok": true,
   "plugin": "dsh-prompt-setting",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "repositoryUrl": "https://github.com/zangxx66/dsh-prompt-setting",
   "time": "2026-09-28T12:00:00.000Z",
   "clientRenderer": "fallback",
@@ -6111,14 +6124,14 @@ The body of an **npm** answer:
 {
   "ok": true,
   "enabled": true,
-  "current": "0.3.2",
-  "latest": "0.3.3",
-  "latestTag": "0.3.3",
+  "current": "0.3.3",
+  "latest": "0.3.4",
+  "latestTag": "0.3.4",
   "hasUpdate": true,
   "releaseUrl": null,
   "publishedAt": "2026-09-25T00:00:00.000Z",
   "source": "npm",
-  "tarball": "https://registry.npmjs.org/dsh-prompt-setting/-/dsh-prompt-setting-0.3.3.tgz",
+  "tarball": "https://registry.npmjs.org/dsh-prompt-setting/-/dsh-prompt-setting-0.3.4.tgz",
   "region": "default",
   "registry": "https://registry.npmjs.org/",
   "checkedAt": "2026-10-08T09:00:00.000Z",
@@ -6139,11 +6152,11 @@ The body of a **GitHub** answer (the pre-Revision-27 shape, plus `source`):
 {
   "ok": true,
   "enabled": true,
-  "current": "0.3.2",
-  "latest": "0.3.3",
-  "latestTag": "v0.3.3",
+  "current": "0.3.3",
+  "latest": "0.3.4",
+  "latestTag": "v0.3.4",
   "hasUpdate": true,
-  "releaseUrl": "https://github.com/zangxx66/dsh-prompt-setting/releases/tag/v0.3.3",
+  "releaseUrl": "https://github.com/zangxx66/dsh-prompt-setting/releases/tag/v0.3.4",
   "publishedAt": "2026-10-01T00:00:00Z",
   "source": "github",
   "tarball": null,
@@ -6760,8 +6773,8 @@ Otherwise, the answer:
     "status": "running",
     "known": true,
     "application": null,
-    "version": "0.3.3",
-    "tag": "v0.3.3",
+    "version": "0.3.4",
+    "tag": "v0.3.4",
     "startedAt": "2026-10-04T09:00:00.000Z",
     "finishedAt": null,
     "cancelRequested": false,
@@ -6782,8 +6795,8 @@ A refusal — nothing was started, so there is no request to track:
   "message": "this profile installs dsh-prompt-setting from a local path (link:../x), which is a development working copy: …",
   "launchKind": "cli",
   "manual": {
-    "releaseUrl": "https://github.com/zangxx66/dsh-prompt-setting/releases/tag/0.3.3",
-    "releaseLink": "open the 0.3.3 release page",
+    "releaseUrl": "https://github.com/zangxx66/dsh-prompt-setting/releases/tag/0.3.4",
+    "releaseLink": "open the 0.3.4 release page",
     "command": "dsh plugin add <tarball-or-path>",
     "current": "link:../x"
   }
@@ -8131,10 +8144,11 @@ the whole `preferences.json` — see §17.4 and §11.7.)*
   future coverage would have to do if the口径 ever widens.
 - **Probes are excluded by object identity.** The `AssembleContext` object
   `probe()` handed to `assemble()` is what marks a probe
-  (`state.pendingProbe.context`), because `probeTarget()` supplies the **real**
-  Agent for a live session — `context.agent === undefined` cannot tell them
-  apart. An unscoped assembly (no session id) is excluded by the same path. Both
-  are counted in `counts.rejectedProbes`.
+  (`state.probeSlots`, a WeakMap keyed by that context object — §2.4), because
+  `probeTarget()` supplies the **real** Agent for a live session —
+  `context.agent === undefined` cannot tell them apart. An unscoped assembly
+  (no session id) is excluded by the same path. Both are counted in
+  `counts.rejectedProbes`.
 - **Bounded and cleaned up.** At most 6 notices per session, at most 64 tracked
   sessions (least-recently-touched dropped), at most 8 retained writes, and
   `session/disposed` drops that session's record.
@@ -8695,7 +8709,7 @@ there is **one** code path now — no 0.2.1/0.2.2 compatibility branch.
 | 5 | lastness | `{prepend:true}` keeper moved the section to the array end | keeper and `reservedSectionLast` removed; lastness is `order` alone (`1000000`) |
 | 6 | delivery verdict | any `system/message` in the step ⇒ delivered | committed fold of `source.sections[].contentIndex`; unchanged steps are `delivered` with `basis: "committed"`, never `unconfirmed` |
 | 7 | snapshot/panel | one `effective` view | `effective` + `committed` + `contexts`; the prompt-injection panel renders the cumulative `system/message` list (seq, source, replacement/retirement notices, body, committed active set) |
-| 8 | manifest | peer `>=0.2.1-0 <0.3.0-0`, `dsh-client-runtime` in `inject` | peer and `engines.dsh` `>=0.2.3-0 <0.4.0-0` (g-104 moved the ceiling off the 0.3 line); version 0.3.0; `dsh-client-runtime` removed, `dsh-client-ui-primitives` added |
+| 8 | manifest | peer `>=0.2.1-0 <0.3.0-0`, `dsh-client-runtime` in `inject` | peer and `engines.dsh` `>=0.2.3-0 <0.5.0-0` (g-111 moved the ceiling off the 0.4 line); version 0.3.0; `dsh-client-runtime` removed, `dsh-client-ui-primitives` added |
 
 ### 24.3 Delivery semantics (replaces §21.3's event-count rule)
 
@@ -8735,11 +8749,11 @@ history; the state is reported unknown until a message is observed.
 ### 24.5 Compatibility and packaging
 
 - Supported runtime: `engines.dsh` and `peerDependencies["@deepseek-ai/dsh"]`
-  are both `>=0.2.3-0 <0.4.0-0` (g-104; §24.7); the platform's preflight reads
-  `engines.dsh` first, so 0.2.1/0.2.2 and the `0.4.x` line are refused before a
-  line of this package is imported. Every `0.2.3+`, `0.2.x` and `0.3.x` release
-  (prereleases included, `0.3.0-alpha.1` among them) is in range.
-- Plugin version: **0.3.2** (`index.js` `PLUGIN_VERSION`, `package.json`).
+  are both `>=0.2.3-0 <0.5.0-0` (g-111; §26); the platform's preflight reads
+  `engines.dsh` first, so 0.2.1/0.2.2 and the `0.5.x` line are refused before a
+  line of this package is imported. Every `0.2.3+`, `0.2.x`, `0.3.x` and `0.4.x`
+  release (prereleases included, `0.4.0-alpha.1` among them) is in range.
+- Plugin version: **0.3.3** (`index.js` `PLUGIN_VERSION`, `package.json`).
 - `dsh.client.inject`: `@deepseek-ai/dsh-client-ui-primitives`,
   `@deepseek-ai/dsh-client-connection`, `@deepseek-ai/dsh-client-locale`,
   `@deepseek-ai/dsh-client-ui-settings`.
@@ -8786,7 +8800,7 @@ rm -rf "$VERIFY_HOME" /tmp/prompt-setting.jar
 
 | Status | Meaning |
 | --- | --- |
-| `200` | Authenticated and the route served. `ping` returns `version: "0.3.2"`; `snapshot` returns the two views. |
+| `200` | Authenticated and the route served. `ping` returns `version: "0.3.3"`; `snapshot` returns the two views. |
 | `401` | Mounted and `auth: "required"` is in force — the correct unauthenticated answer. |
 | `404` | The route is not mounted: the bundle is absent from the profile's `dsh.profile.bundles`, or the plugin did not load. |
 | `400` **plus a terminal `warn`** | The handler threw after admission — the old `connection.requestRejection` fence is still being called somewhere. |
@@ -8934,3 +8948,343 @@ the user agent. Thresholds, with the g-086 values unchanged:
   and the unchanged full/compact styles. `composerBarAsideValue` gained the
   `short` field on its existing return line (both `04-helpers-a.js` and
   `16-composer-bar.js` keep their line counts, 952 and 1161).
+
+## 26. g-111 — DSH 0.4 line re-declared and workspace environments adapted
+
+`engines.dsh` and `peerDependencies["@deepseek-ai/dsh"]` are both
+`>=0.2.3-0 <0.5.0-0` (single source: `package.json`; `index.js`
+`DSH_PEER_RANGE_FALLBACK` is byte-equal and asserted by `test/boot.test.mjs`).
+The audited interval admits the whole `0.3.x` and `0.4.x` line (prereleases
+included; `0.4.0-alpha.1` among them) and refuses the next minor `0.5.0-0`.
+NOTES.md §189 records the 0.4.0-alpha.1 plus v0.3.0-rc.1..rc.4 audit.
+
+Workspace store v3 (DSH 0.4.0-alpha.1) removed `Workspace.path`: a
+`workspaceRegistry.list()` row now carries `defaultEnvironmentId`, and the
+directory is `ctx.workspaceRegistry.environments.mainDirectory(
+workspace.defaultEnvironmentId)` (the same value the Host exposes as
+`WorkspaceView.path`). `core/workspace-root.js` `workspaceRootOf(row, registry)`
+reads that first and falls back to the legacy `workspace.path` row
+(0.2.3–0.3.x) — both shapes share one path. `workspaceRootFor`,
+`refreshWorkspaces` and `registeredWorkspaceRoots` all call it, so session
+assembly, snapshot/overrides reads and writes, export and import root validation
+resolve the same directory.
+
+Semantics and residuals:
+
+- the plugin layer belongs to the **default environment's main directory**
+  (matching `WorkspaceView.path`); additional directories of a multi-directory
+  environment, and any future non-default environment, are not separately
+  layered;
+- several workspaces may share one main directory (the Host allows it); they
+  share that directory's single `.dsh-prompt-setting/overrides.json`;
+- a row whose `defaultEnvironmentId` is missing, whose `environments` face (or
+  `mainDirectory`) is missing, or whose `mainDirectory(id)` throws is skipped:
+  no throw, workspace layer disabled, `layers.workspace.reason` / the
+  `workspace-unresolved` write error names the cause, and no other directory is
+  guessed, read or written;
+- the client half keeps reading `WorkspaceView.path` (still present in 0.4 and
+  now the main directory), so it needs no change.
+
+Tests: `test/route.test.mjs` covers a 0.4 row (no `path`) resolving through
+`environments.mainDirectory` with a snapshot/overrides read + write round-trip,
+a legacy `workspace.path` row alongside an `environments` face, the fail-safe
+degradations (missing defaultEnvironmentId / environments / mainDirectory
+throws / mainDirectory returns nothing) and "a broken row never borrows another
+root"; `test/stage2.test.mjs` covers export/import root validation through
+`mainDirectory`. `test/boot.test.mjs` pins `0.4.0-alpha.1` in and `0.5.0-0` out.
+
+## 27. g-112 — DSH 0.4 workspace environments: ordered multi-directory prompt layers
+
+DSH 0.4.0-alpha.1's workspace store v3 lets one Session follow an environment
+whose `resources` array is an **ordered** list of local directories. §26 layered
+only the default environment's main directory; this section layers every
+directory of the environment the Session actually follows.
+
+### 27.1 Source of the directory list
+
+The environment id comes from the Session log's **last** `environment/change`
+record. On the live path the Host-only `environment` projection is the normal
+reader: `getState('environment')` returning `{value: {id}}` records it, while
+`null` is a registered projection's authoritative "no record" and takes the
+default path below. `undefined` means the key is not registered, so the reader
+falls back to the last committed `environment/change` event — the same
+fallback used when an old host's readonlyView has no state reader. A
+projection read error is `unavailable`, never a silent default. A record
+whose id is not a non-empty string is a named refusal, never a fallback to
+another environment. With no record, the owning workspace's
+`defaultEnvironmentId` environment is used (the same default-follow rule
+`dsh-session-environment` applies).
+
+Cold (persisted, not live) Sessions are covered too: `sessions.get()` only
+returns a live Session, so member enumeration also uses the workspace's
+`getSessionHeaders()` and reads the persisted `environment` state from
+`sessionData.getStatesFromCache(header, ['environment'])`. A cache miss is
+**not** "no record": it falls through to `sessionQuery.readSession(sessionId)`
+(without making the Session live), whose last `environment/change` event is the
+record. A request hydrates only the Session it actually references
+(`ensureColdSessionEnvironment`); full-root entry points (export, import,
+delete-preset) hydrate every cold member once. Session headers are indexed once
+per refresh (`sessionId → header`) so the per-session lookup is O(1). A read
+failure (`getStatesFromCache` / `readSession` throws, or a cold Session has no
+readable source) is `kind:'unavailable'` with a named reason and never silently
+falls back to the default environment. Only a Session whose log really has no
+`environment/change` record (`kind:'none'`) falls back.
+
+`workspaceRegistry.environments.get(id).resources` is read in order (the first
+resource is the main directory). DSH 0.2.3–0.3.x and the g-111 environment face
+have no `get`: `environments.mainDirectory(id)` supplies one directory exactly
+as §26 defined, and a row with neither `defaultEnvironmentId` nor an
+environments face still falls back to `workspace.path`. Those legacy paths are
+byte-for-byte the g-111 results. `workspaceDirectoriesOf(workspace, registry,
+environmentId)` in `core/workspace-root.js` is the one resolver; `workspaceRootOf`
+keeps the g-111 single-root answer (the primary directory).
+
+### 27.2 Layer order and merge
+
+The order, lowest to highest, is **user layer → `resources` order directories**.
+A later directory overrides an earlier one for the same ordinary section name
+(and keeps the position the earlier entry held). The reserved 「我的 Prompt」
+section is folded through the existing append/replace semantics in that same
+order: an `append` at a higher directory stacks after the text derived from
+everything below it, a `replace` takes over, `hide` still wins. The
+interpolation switch follows the same statedness rule: the last layer that
+states a boolean wins, an unstated layer inherits, and no statement is OFF.
+`core/overrides.js` `mergeLayerStack(userConfig, workspaceConfigs)` and
+`core/interpolate.js` `effectiveInterpolateStack` are these two folds; for one
+workspace config they equal `mergeLayers` / `effectiveInterpolate`.
+
+### 27.3 Directory layers in the responses and selecting one
+
+Both read faces list the session environment's **ordered** directory layers:
+
+- `GET /prompt-setting/snapshot` → `layers.workspaceLayers`
+- `GET /prompt-setting/overrides` → `workspaceLayers` (top level)
+
+Each entry is `{id, root, path, enabled, reason, overrides, primary}`: `id` is
+the directory root (an opaque identifier to the client — it is only ever matched
+against this session's resolved list), `root` is the directory, `path` is that
+directory's `.dsh-prompt-setting/overrides.json`, `primary` marks `resources[0]`,
+and `enabled` / `reason` / `overrides` are the layer's own state. `id` is `null`
+for an unusable entry, so a client cannot select it.
+
+The optional **`dir`** request parameter (JSON body or query string; `directory`
+is accepted as an alias) selects one of those entries for the request. Without
+it the main directory (`resources[0]`) is the selected layer — g-111's default
+view. The selection applies uniformly to snapshot, overrides read/write/delete,
+history, diff, rollback, interpolate read/write, import and preset apply /
+unapply. `snapshot.layers.workspace`, `overrides.workspace`,
+`overrides.workspace.path`, `history/diff` layer views and the write target all
+describe the selected directory's own file; a write with `dir` writes only that
+directory's `overrides.json`. An id that is not in the session's current
+directory list is `400 workspace-unresolved` naming the reason and writes
+nothing. `dir` is never a path trusted from the client: it must match an id the
+Host itself just resolved.
+
+The user layer is untouched by `dir`. The legacy `layers.workspace` view stays
+the selected layer's g-111 shape; a client that does not send `dir` and does not
+read `workspaceLayers` sees the previous behaviour exactly. `layers.interpolate`
+keeps `effective` for the stack and states the selected layer's own flag in
+`workspace`; `interpolate`'s read face reports the same.
+
+### 27.4 Failure isolation
+
+Every failure below is reported on the affected entry as `enabled:false` plus a
+`reason`, does not throw, does not contribute to assembly, and never guesses,
+reads or writes another directory:
+
+- `environments.get(id)` throws, returns no environment, or the environment's
+  `resources` is missing/not an array/empty;
+- a resource is not an object, has a `kind` other than `"dir"`, or lacks a
+  non-empty `path`; a path is not absolute, contains `..` or a control character,
+  or names a filesystem root;
+- a 0.4 environment directory does not exist, is not a directory, or cannot be
+  inspected.
+
+The filesystem check applies only to directories that came from
+`environments.get(...).resources`; the legacy `workspace.path` and
+`mainDirectory` paths keep the exact g-111 behaviour (a missing config file is
+an empty enabled layer). A directory repeated in `resources` (also with a
+redundant trailing separator) participates once, at its first position; the
+order is otherwise exactly the environment's order. A throwing `get` does not
+fall back to the legacy row. `workspaceLayerExports` and
+`registeredWorkspaceRoots` cover every environment directory of every listed
+workspace (its default environment and any environment a listed Session
+records), so export returns those roots, import restores them, and
+`presets.applied[].workspaceRoot` validation accepts them. Unregistered roots
+remain skipped by import (with the existing `skipped` explanation) and a
+malformed root is still `400 invalid-workspace-root`; old export documents keep
+importing.
+
+The in-memory layer cache is still keyed by directory root, so two workspaces
+sharing one directory see one layer record and one `.dsh-prompt-setting/
+overrides.json`. `refreshWorkspaces` loads every directory of each workspace's
+default environment plus directories of environments recorded by its Sessions.
+The assembly path (`resolvedFor`) reads that cache only via
+`sessionWorkspaceLayers(sessionId, {cacheOnly: true})` — CONTRACT §5.5 still
+holds: no IO in the waterfall listener.
+
+### 27.5 Client 「查看范围」
+
+When the selected session is on DSH 0.4 and its environment has directory
+layers, the「查看范围」picker body lists one selectable option per layer
+(`data-region="workspace-directories"`, `data-action="select-workspace-directory"`,
+`data-workspace-directory="<id>"`). The option's label is the directory's full
+root path (so two directories of one workspace are distinguishable), with the
+primary option also marked「主目录 / Main directory」. An unusable layer stays
+visible, is disabled, and shows its reason. Selecting an option moves 「我的
+Prompt」's write target to the workspace layer and sends `dir=<id>` on the
+snapshot / overrides reads, the save, restore-default and interpolate writes;
+selecting the primary option returns to the no-`dir` (g-111) requests. The
+existing user/workspace layer tabs and the main-directory option keep their
+previous behaviour. Drafts are keyed by the selected directory root, and
+switching the session scope resets the selection to the main directory. New UI
+copy uses three locale keys in all eight dictionaries (`workspaceDirHeading`,
+`workspaceDirAria`, `workspaceDirPrimary`). The selected `dir` is forwarded
+to the history, diff, rollback and「高级」tab's snapshot / overrides /
+`reset=true` / `legacy=true` requests **only when that tab's own workspace
+scope** (`historyScopeArg` / `advancedScopeArg`, independent of the page's
+「查看范围」session by g-073) names a session of the same workspace as the
+page scope that selected the directory (`sameWorkspaceScope`). In that case
+the scope's layer list contains it; for another workspace, or a global/user
+layer, the request omits `dir` and falls back to that scope's main directory.
+`mineDir === null` keeps the old requests byte-identical. The history / diff /
+advanced read caches key on the effective directory argument
+(`historyDirArg` / `advancedDirArg`), so what is listed and what is rolled
+back or reset is the same directory layer. Selecting a different workspace
+directory calls `resetHistoryView()`, clearing `historyOffset`, `diffSel`,
+`diff`, `previewId` and `historyModal`: a seq or preview chosen against one
+file never survives into another.
+
+**The selected directory is visible when the picker is collapsed (g-112
+N1).** `scopeName()` — used by the always-visible「查看范围」summary and the
+`mine-target` write-target line — appends ` · <full root>` to the session
+title whenever `mineDir !== null` (the additional layer), and adds the existing
+main-directory marker if that layer is primary; it falls back to the raw id if
+the layer list does not describe it. This is the same full-path label the
+picker uses, so a fresh session whose title equals the main directory's
+basename no longer looks unchanged after switching. `mineDir === null` keeps
+the old session-title text byte-identical.
+
+### 27.6 Tests
+
+`test/workspace-directories.test.mjs` covers the pure resolver (order, dedupe,
+malformed resources, explicit-vs-default environment, legacy fallbacks,
+fail-safe reasons) and the two stack folds. `test/route.test.mjs` covers the
+multi-directory snapshot/assembly merge, session-recorded environment selection
+(projection and last-event), directed reads/writes with unknown ids refused, the
+fail-safe resource matrix, a shared directory across two workspaces,
+export/import round-trip and unregistered-root skip. `test/client.test.mjs`
+covers the directory options in「查看范围」, the selected option's `dir` query and
+the `dir` on the save body. `test/client-source.test.mjs`'s segment table and
+the docs' line tables are re-synchronised to the new 27-segment layout (the
+`13/14/15` boundaries were shifted to keep every segment ≤1200 lines).
+
+### 27.7 Verification-round rework and remaining residual
+
+The verdict-round rework closed the non-blocking notes from the review:
+
+- **Client `dir` propagation, conditional on the target workspace scope**:
+  history, diff and rollback pass the page's `mineDir` to `historyScopeQuery`;
+  「高级」passes it to its snapshot / overrides reads and to `reset=true` /
+  `legacy=true`. The `dir` is sent only when the target tab's **own** workspace
+  scope (`historyScopeArg` / `advancedScopeArg`, g-073) names a session of the
+  same workspace as the page scope that selected the directory
+  (`sameWorkspaceScope`); otherwise the request omits `dir` and uses that
+  scope's main directory. `mineDir === null` leaves every request
+  byte-identical to before. The read cache keys (`historyReadRef`,
+  `advancedReadRef`) and effect dependencies use the effective directory
+  argument, so the list, diff, rollback and reset always name one layer.
+- **A directory switch resets the history selection**: selecting another
+  workspace directory calls `resetHistoryView()`, clearing `historyOffset`,
+  `diffSel`, `diff`, `previewId` and `historyModal` just as a layer / scope
+  change does. A seq, offset or preview chosen against one file cannot leak
+  into another.
+- **Notice root matching**: `observeUserAssembly` passes the session's whole
+  `workspaceRoots` collection (from `sessionWorkspaceLayers(..., {cacheOnly:
+  true})`) and `assembly-watch`'s `writeFor` matches a root-scoped write against
+  any of those roots; a single-root caller keeps its old behaviour.
+- **Performance / memory**: `refreshWorkspaces`, `registeredWorkspaceRoots` and
+  the cold hydrator build the `sessionId → SessionHeader` index once per refresh
+  (`indexSessionHeaders`), so `sessionHeaderFor` is O(1) rather than scanning
+  every workspace per session. A normal route hydrates only the Session it
+  references; export / import / delete-preset (the full-root entries) hydrate
+  all members once. `state.sessionEnvironments` is pruned on every layer
+  refresh for removed members and on `session/disposed`; the header index is
+  rebuilt (and the disposed entry dropped) so neither map grows forever.
+- **Directory dedupe**: `directoryKeyOf` now normalises both separators,
+  repeated and trailing separators, `.` segments and a Windows drive-letter's
+  case. It remains a **shape** key, not `fs.realpath`/inode identity: symlink
+  aliases and case-insensitive-filesystem aliases outside the drive letter are
+  not collapsed (DSH stores environment resources as physical paths).
+- **Deprecated event reads**: the normal live path reads only
+  `readonlyView().getState('environment')`. `snapshotEvents()` / `eventAt()`
+  remain only as the fallback for an old host / test double whose readonlyView
+  has no state reader. A registered projection returning `null` is
+  authoritative and does not re-read the deprecated event stream; returning
+  `undefined` means the projection key is not registered, so the reader still
+  falls back to the last committed `environment/change` event.
+- **Turn start**: `agent/inbox/claimed` still calls `refreshLayers()` before the
+  step's `systemPrompt.assemble()`, and the assembly listener itself still does
+  no IO (CONTRACT §5.5). A `resources` change is picked up at that next
+  claim event or the next handled prompt-setting request, whichever comes first.
+
+**Remaining residual (deliberate)**: the cold fast path trusts a persisted
+`environment` projection cache hit without comparing its `asOfSeq` with the log
+tail. There is no cheap tail-seq field in the session-list metadata, and
+checking would require `sessionQuery.readSession` (the full log read + replay
+validation) for every cache hit — the cost this rework removes. A crash window
+that leaves the persisted projection one `environment/change` behind may thus
+show the previous record until the cache catches up or misses. The cache miss
+path (`readSession`) reads the actual last event.
+
+Two pre-existing residuals also remain: the `state.workspaces` layer cache is
+not pruned when a workspace directory leaves the registry (only
+`state.sessionEnvironments` member records are pruned); and when
+`registry.list()` throws, `refreshWorkspaces` returns before re-indexing or
+pruning, so the previous header / environment indexes stay in place until a
+later successful refresh.
+
+The verdict-rework tests in `test/route.test.mjs` are: `g-112 rework: a write in
+session A to an additional directory matches session B next assembly`,
+`g-112 rework: a turn-start refresh indexes session headers linearly, not per
+session`, `g-112 rework: a request hydrates only its own cold session; export
+hydrates every member`, `g-112 rework: session/disposed and member removal drop
+cached cold environment records`, `g-112 rework: the live environment
+projection uses readonlyView.getState, not the old event readers`, and `g-112
+rework: an unregistered environment projection key falls back to the last
+committed event`. `test/client.test.mjs` adds `client: g-112 an additional
+directory also scopes history, diff, rollback and advanced reset/legacy`,
+`client: g-112 a directory is only sent to history/advanced scopes of its own
+workspace`, and `client: g-112 switching the workspace directory clears history
+and diff selection state`; `test/workspace-directories.test.mjs` adds the shape
+dedupe case.
+
+### 27.8 0.4 Web E2E round: probe concurrency and directory visibility
+
+The 0.4 Web E2E round found two issues and both are fixed here:
+
+- **F1 — concurrent snapshots no longer share probe state.** A mount-wide
+  `pendingProbe` / `records` pair was overwritten by a second snapshot (or a
+  real turn) while the first probe was suspended in `await assemble()`. The
+  state is now `state.probeSlots`, a WeakMap keyed by each probe's exact
+  `AssembleContext`; `resolvedFor()` and the handler's probe flag / observation
+  read only that context's slot, which `probe()` deletes in `finally` on both
+  success and failure (§2.4). Two concurrent snapshot requests — including the
+  page's post-save pair `?session=…` and `?session=…&dir=…` — each keep their
+  own resolved config and observation, so both report their own
+  `frozen:false` / `probeCrossCheck:"survived"`; a real turn for the same Agent
+  cannot receive a probe section or overwrite a probe observation.
+- **N1 — the collapsed scope names the selected directory.** When
+  `mineDir !== null`, `scopeName()` appends the selected layer's full root to
+  the「查看范围」summary and to the `mine-target` write-target line (plus the
+  existing main-directory marker for a primary layer). The expanded picker
+  already used the same root label; the collapsed view no longer shows only a
+  session title that may equal the main directory's basename. Also recorded in
+  §27.5.
+
+`test/route.test.mjs` adds three F1 cases: `g-112 verdict F1: concurrent
+snapshots with different dirs each keep their own probe verdict`, `g-112
+verdict F1: a real turn interleaved inside a probe cannot overwrite the probe
+observation`, and `g-112 verdict F1: a failed probe removes its slot and a
+later snapshot is clean`. `test/client.test.mjs` adds `client: g-112 the
+collapsed scope and write target name the selected directory layer`.

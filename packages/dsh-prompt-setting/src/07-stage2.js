@@ -1,7 +1,10 @@
 // 本文件是 client.js 的片段，不是独立模块，不得单独 parse/lint/执行。
-    function layerQuery(layer, sessionArg) {
+    function layerQuery(layer, sessionArg, directoryId) {
       const parts = [`layer=${encodeURIComponent(layer)}`];
       if (sessionArg !== null) parts.push(`session=${encodeURIComponent(sessionArg)}`);
+      if (layer === 'workspace' && typeof directoryId === 'string' && directoryId.length > 0) {
+        parts.push(`dir=${encodeURIComponent(directoryId)}`);
+      }
       return parts.join('&');
     }
 
@@ -17,12 +20,17 @@
      * writes, so one workspace's log is read whole.
      * @param layer - `user` | `workspace`.
      * @param scopeSession - the session id resolving the scope, or ''.
-     * @returns `layer=…[&workspace=…]`.
+     * @param directoryId - the selected directory-layer id, or null/undefined
+     *   for the main directory (g-112; only sent for the workspace layer).
+     * @returns `layer=…[&workspace=…][&dir=…]`.
      */
-    function historyScopeQuery(layer, scopeSession) {
+    function historyScopeQuery(layer, scopeSession, directoryId) {
       const parts = [`layer=${encodeURIComponent(layer)}`];
       if (layer === 'workspace' && typeof scopeSession === 'string' && scopeSession.length > 0) {
         parts.push(`workspace=${encodeURIComponent(scopeSession)}`);
+      }
+      if (layer === 'workspace' && typeof directoryId === 'string' && directoryId.length > 0) {
+        parts.push(`dir=${encodeURIComponent(directoryId)}`);
       }
       return parts.join('&');
     }
@@ -382,8 +390,8 @@
      * seat this page already holds.
      *
      * This is the client half of the Host's own resolution (`index.js`
-     * `workspaceRootFor` → `workspaceRegistry.list()` → `owner.path`): the same
-     * `WorkspaceView.path` field (`dsh-api-workspace-controller`), so both sides
+     * `workspaceRootFor` → the default environment main directory on 0.4): the
+     * same `WorkspaceView.path` field (`dsh-api-workspace-controller`), so both sides
      * name the same directory. `null` when the session belongs to no listed
      * workspace or the workspace hook degraded — the caller then falls back to
      * the session id, which is the **narrower** identity: it can only make two
@@ -403,6 +411,35 @@
       if (owner === undefined) return null;
       const path = typeof owner.path === 'string' ? owner.path.trim() : '';
       return path.length > 0 ? path : null;
+    }
+
+    /**
+     * Whether two session ids resolve to the **same workspace** in the
+     * workspace seat (g-112 review B1). History and「高级」have their own
+     * workspace-shaped scope, whose option value is one representative session
+     * of the workspace; a directory chosen for session A belongs to that
+     * workspace scope, not to another workspace's.
+     * @param items - the workspace seat's items.
+     * @param leftSessionId - first session id.
+     * @param rightSessionId - second session id.
+     * @returns true when both name members of one workspace (or are equal).
+     */
+    function sameWorkspaceScope(items, leftSessionId, rightSessionId) {
+      if (leftSessionId === rightSessionId) return true;
+      if (typeof leftSessionId !== 'string' || leftSessionId.length === 0) return false;
+      if (typeof rightSessionId !== 'string' || rightSessionId.length === 0) return false;
+      const list = Array.isArray(items) ? items : [];
+      const left = list.findIndex(
+        (workspace) =>
+          workspace !== null && workspace !== undefined
+          && Array.isArray(workspace.sessionIds) && workspace.sessionIds.includes(leftSessionId),
+      );
+      if (left < 0) return false;
+      return list.findIndex(
+        (workspace) =>
+          workspace !== null && workspace !== undefined
+          && Array.isArray(workspace.sessionIds) && workspace.sessionIds.includes(rightSessionId),
+      ) === left;
     }
 
     /**

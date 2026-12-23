@@ -625,5 +625,8 @@
       inspOrder: 'order {order}',
       assemblyDeliveryBasisCommitted: '已提交文本与本段一致（本步无变化，未重发）',
       inspTabsLabel: '提示词注入视图',
+      workspaceDirHeading: '工作区目录层',
+      workspaceDirAria: '选择工作区目录层',
+      workspaceDirPrimary: '主目录',
     };
     const LOCALE_DICTS = { zh };

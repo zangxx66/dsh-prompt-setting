@@ -2,7 +2,7 @@
 
 **这份文档要回答的问题**：改一个功能点，该打开哪个文件？
 
-`client.js` 是发布物（21056 行的单个 CommonJS factory；段真源 21047 行），但**人不再直接编辑它** ——
+`client.js` 是发布物（21282 行的单个 CommonJS factory；段真源 21273 行），但**人不再直接编辑它** ——
 它是 `src/` 的生成物（见 `CONTRACT.md` §23）。本表把「域」映射到：
 
 **域 → `client.js` 行区间 → 段文件 → 入口函数 → CONTRACT 章节 → 测试文件**
@@ -26,34 +26,34 @@
 |---|---|---:|---|---|---|---|
 | `00-entry.js` | 1–215 | 215 | 文件头 + load 注册 + 指纹区间 + factory guard + `buildPlugin` 头 | `buildPlugin` (212)、`fingerprintOf` (167)、`fingerprintRegion` (150) | §13, §14 | `test/build.test.mjs`、`test/boot.test.mjs` |
 | `01-shared-head.js` | 216–1008 | 793 | launch shape 探测 + primitives probe + 常量 | `normalizeLaunchKind` (271)、`primitivesActive` (462)、`activeRenderer` (466) | §13 | `test/launch-kind.test.mjs`、`test/client.test.mjs` |
-| `02-locale.js` | 1009–1636 | 628 | locale 内联段（`locale-pack.mjs --write` 产出，生成器原样嵌入） | —（数据段） | §22 | `test/locale.test.mjs` |
-| `03-facilities.js` | 1637–2238 | 602 | `token` / `fallbackT` / fallback atoms / `PRIMITIVES_UI` / `tabs` | `tabs` (1970)、`FxButton` (1712)、`FxInput` (1748)、`safeT` (2230) | §13, §16 | `test/client.test.mjs`、`test/interpolate.test.mjs` |
-| `04-helpers-a.js` | 2239–3189 | 951 | pure helpers 前半：会话/工作区探测、解码、过滤、标签 | `decodeSessions` (2349)、`filterSessions` (2404)、`decodeWorkspaces` (2522) | §13 | `test/client.test.mjs`、`test/route.test.mjs` |
-| `05-helpers-b.js` | 3190–3801 | 612 | pure helpers 后半：冻结状态、编辑门控、覆盖可行性、`chunkStampMap` / `buildVerdict` | `chunkStampMap` (3229)、`buildVerdict` (3267)、`editGate` (3349)、`overrideFeasibility` (3414) | §13, §14 | `test/build.test.mjs`、`test/client.test.mjs`、`test/overrides.test.mjs` |
-| `06-tree.js` | 3802–4466 | 665 | 样式表 + tree builders（scrim / dialog / card / row） | `scrimStyle` (3849)、`dialogCardStyle` (4005)、`matchesNeedle` (4229) | §13 | `test/client.test.mjs`（含 `scrimStyle(1200)` 先于 `scrimStyle(1000)` 的段序断言 2699–2703） |
-| `07-stage2.js` | 4467–5113 | 647 | stage 2 helpers 后半：history/overview 作用域查询、分页、预留段模型 | `historyScopeQuery` (4487)、`historyPagerInfo` (4507)、`workspaceRows` (4638)、`modeOfEntry` (4817) | §8, §13, §21 | `test/history.test.mjs`、`test/stage2.test.mjs` |
-| `08-chrome-a.js` | 5114–5855 | 742 | 状态行 / 版本行 / 范围树前半 | `renderStatusLine` (5188)、`renderStatusDetail` (5286)、`scopeRowStyle` (5586) | §13, §17 | `test/client.test.mjs`、`test/update.test.mjs` |
-| `09-chrome-b.js` | 5856–6650 | 795 | `scopeTreeElement` / 会话与提示块渲染 / `renderConfirm` | `scopeTreeElement` (5978)、`renderSession` (6132)、`renderPromptBlock` (6405)、`renderConfirm` (6471) | §13, §15 | `test/client.test.mjs` |
-| `10-toaster-mine.js` | 6651–7845 | 1195 | g-062 装配状态 toast + `renderMinePanel` | `planAssemblyToasts` (6795)、`AssemblyToaster` (6850)、`renderMinePanel` (7397) | §15, §21 | `test/assembly-watch.test.mjs`、`test/custom.test.mjs`、`test/overrides.test.mjs` |
-| `11-chunks.js` | 7846–8456 | 611 | chunk boundary（协议）：清单、加载、失败降级、tab 注册 | `loadChunk` (8155)、`chunkModule` (8260)、`chunkTab` (8385)、`renderChunkTab` (8414) | §14 | `test/build.test.mjs`、`test/client.test.mjs`、`test/assembly-watch.test.mjs` |
-| `12-update.js` | 8457–9097 | 641 | 更新条 + 区域弹窗 + `renderSection` | `renderUpdateNotice` (8484)、`renderRegionDialog` (8761)、`renderSection` (8857) | §17, §18 | `test/update.test.mjs`、`test/route.test.mjs` |
-| `13-page-a.js` | 9098–10297 | 1200 | `PromptSettingSection` 第 1 切：JSDoc + hooks/state | `PromptSettingSection` (9112) | §13, §15 | `test/client.test.mjs` |
-| `14-page-b.js` | 10298–11495 | 1198 | `PromptSettingSection` 第 2 切：fetch / handlers | —（同一函数体内） | §10, §11, §13 | `test/client.test.mjs`、`test/transfer.test.mjs`、`test/presets.test.mjs` |
-| `15-page-c.js` | 11496–12385 | 890 | `PromptSettingSection` 第 3 切：actions / model / root 树 | —（同一函数体内） | §13, §16 | `test/client.test.mjs`、`test/diff.test.mjs`、`test/history.test.mjs` |
-| `16-composer-bar.js` | 12386–13545 | 1160 | g-086 会话输入框上方装配状态栏（`conversation.input.dock`）：五分区只读 + 设置快捷入口（catalog 键位派发 + 有界定位）；数据层委托给 `17` 段 | `ComposerAssemblyBar` (13150)、`composerBarIconOf` (12476)、`composerBarDispatchSettingsShortcut` (12769) | §13, §15 | `test/client.test.mjs` |
-| `17-composer-bar-live.js` | 13546–14743 | 1198 | g-089 状态栏动态刷新：写广播 / 会话状态 / 可见性 / storage 四类触发，单飞 + 节流 + 可注入计时器 | `useComposerBarLiveRead` (14368)、`composerBarLiveDecision` (13927)、`composerBarNextRead` (14113) | §13, §15 | `test/client.test.mjs` |
-| `18-prompt-inspector.js` | 14744–15943 | 1200 | g-097 提示词注入面板（`composer-prompt-inspector`） | `ComposerPromptInspectorPanel` (15283) | §23 | `test/client.test.mjs` |
-| `19-locale-b.js` | 15944–16571 | 628 | locale 生成段（`en`）：由 `locale-pack.mjs --write` 产出，段序/文件名/语言分组全部从 `LOCALES` 派生 | —（数据段） | §22 | `test/locale.test.mjs` |
-| `20-locale-c.js` | 16572–17199 | 628 | locale 生成段（`ja`）：同上 | —（数据段） | §22 | `test/locale.test.mjs` |
-| `21-locale-d.js` | 17200–17827 | 628 | locale 生成段（`es`）：末行把本段语言并进 `LOCALE_DICTS` | —（数据段） | §22 | `test/locale.test.mjs` |
-| `22-locale-e.js` | 17828–18455 | 628 | locale 生成段（`fr`）：同上 | —（数据段） | §22 | `test/locale.test.mjs` |
-| `23-locale-f.js` | 18456–19083 | 628 | locale 生成段（`de`）：同上 | —（数据段） | §22 | `test/locale.test.mjs` |
-| `24-locale-g.js` | 19084–19711 | 628 | locale 生成段（`ru`）：同上 | —（数据段） | §22 | `test/locale.test.mjs` |
-| `25-locale-h.js` | 19712–20339 | 628 | locale 生成段（`pt`）：末行把本段语言并进 `LOCALE_DICTS` | —（数据段） | §22 | `test/locale.test.mjs` |
-| `26-boot.js` | 20340–21047 | 708 | `renderFailureCard` / 原语错误边界 / `__internals` / `apply` / `degradedPlugin` | `renderFailureCard` (20352)、`degradedPlugin` (20976) | §7, §14, §22 | `test/boot.test.mjs`、`test/client.test.mjs` |
+| `02-locale.js` | 1009–1639 | 631 | locale 内联段（`locale-pack.mjs --write` 产出，生成器原样嵌入） | —（数据段） | §22 | `test/locale.test.mjs` |
+| `03-facilities.js` | 1640–2241 | 602 | `token` / `fallbackT` / fallback atoms / `PRIMITIVES_UI` / `tabs` | `tabs` (1973)、`FxButton` (1715)、`FxInput` (1751)、`safeT` (2233) | §13, §16 | `test/client.test.mjs`、`test/interpolate.test.mjs` |
+| `04-helpers-a.js` | 2242–3192 | 951 | pure helpers 前半：会话/工作区探测、解码、过滤、标签 | `decodeSessions` (2352)、`filterSessions` (2407)、`decodeWorkspaces` (2525) | §13 | `test/client.test.mjs`、`test/route.test.mjs` |
+| `05-helpers-b.js` | 3193–3804 | 612 | pure helpers 后半：冻结状态、编辑门控、覆盖可行性、`chunkStampMap` / `buildVerdict` | `chunkStampMap` (3232)、`buildVerdict` (3270)、`editGate` (3352)、`overrideFeasibility` (3417) | §13, §14 | `test/build.test.mjs`、`test/client.test.mjs`、`test/overrides.test.mjs` |
+| `06-tree.js` | 3805–4469 | 665 | 样式表 + tree builders（scrim / dialog / card / row） | `scrimStyle` (3852)、`dialogCardStyle` (4008)、`matchesNeedle` (4232) | §13 | `test/client.test.mjs`（含 `scrimStyle(1200)` 先于 `scrimStyle(1000)` 的段序断言 2699–2703） |
+| `07-stage2.js` | 4470–5153 | 684 | stage 2 helpers 后半：history/overview 作用域查询、分页、预留段模型 | `historyScopeQuery` (4495)、`historyPagerInfo` (4518)、`workspaceRows` (4649)、`modeOfEntry` (4828) | §8, §13, §21 | `test/history.test.mjs`、`test/stage2.test.mjs` |
+| `08-chrome-a.js` | 5154–5895 | 742 | 状态行 / 版本行 / 范围树前半 | `renderStatusLine` (5228)、`renderStatusDetail` (5326)、`scopeRowStyle` (5626) | §13, §17 | `test/client.test.mjs`、`test/update.test.mjs` |
+| `09-chrome-b.js` | 5896–6801 | 906 | `scopeTreeElement` / 会话与提示块渲染 / `renderConfirm` | `scopeTreeElement` (6018)、`renderSession` (6283)、`renderPromptBlock` (6556)、`renderConfirm` (6622) | §13, §15 | `test/client.test.mjs` |
+| `10-toaster-mine.js` | 6802–7996 | 1195 | g-062 装配状态 toast + `renderMinePanel` | `planAssemblyToasts` (6946)、`AssemblyToaster` (7001)、`renderMinePanel` (7548) | §15, §21 | `test/assembly-watch.test.mjs`、`test/custom.test.mjs`、`test/overrides.test.mjs` |
+| `11-chunks.js` | 7997–8607 | 611 | chunk boundary（协议）：清单、加载、失败降级、tab 注册 | `loadChunk` (8306)、`chunkModule` (8411)、`chunkTab` (8536)、`renderChunkTab` (8565) | §14 | `test/build.test.mjs`、`test/client.test.mjs`、`test/assembly-watch.test.mjs` |
+| `12-update.js` | 8608–9248 | 641 | 更新条 + 区域弹窗 + `renderSection` | `renderUpdateNotice` (8635)、`renderRegionDialog` (8912)、`renderSection` (9008) | §17, §18 | `test/update.test.mjs`、`test/route.test.mjs` |
+| `13-page-a.js` | 9249–10439 | 1191 | `PromptSettingSection` 第 1 切：JSDoc + hooks/state | `PromptSettingSection` (9263) | §13, §15 | `test/client.test.mjs` |
+| `14-page-b.js` | 10440–11630 | 1191 | `PromptSettingSection` 第 2 切：fetch / handlers | —（同一函数体内） | §10, §11, §13 | `test/client.test.mjs`、`test/transfer.test.mjs`、`test/presets.test.mjs` |
+| `15-page-c.js` | 11631–12590 | 960 | `PromptSettingSection` 第 3 切：actions / model / root 树 | —（同一函数体内） | §13, §16 | `test/client.test.mjs`、`test/diff.test.mjs`、`test/history.test.mjs` |
+| `16-composer-bar.js` | 12591–13750 | 1160 | g-086 会话输入框上方装配状态栏（`conversation.input.dock`）：五分区只读 + 设置快捷入口（catalog 键位派发 + 有界定位）；数据层委托给 `17` 段 | `ComposerAssemblyBar` (13355)、`composerBarIconOf` (12681)、`composerBarDispatchSettingsShortcut` (12974) | §13, §15 | `test/client.test.mjs` |
+| `17-composer-bar-live.js` | 13751–14948 | 1198 | g-089 状态栏动态刷新：写广播 / 会话状态 / 可见性 / storage 四类触发，单飞 + 节流 + 可注入计时器 | `useComposerBarLiveRead` (14573)、`composerBarLiveDecision` (14132)、`composerBarNextRead` (14318) | §13, §15 | `test/client.test.mjs` |
+| `18-prompt-inspector.js` | 14949–16148 | 1200 | g-097 提示词注入面板（`composer-prompt-inspector`） | `ComposerPromptInspectorPanel` (15488) | §23 | `test/client.test.mjs` |
+| `19-locale-b.js` | 16149–16779 | 631 | locale 生成段（`en`）：由 `locale-pack.mjs --write` 产出，段序/文件名/语言分组全部从 `LOCALES` 派生 | —（数据段） | §22 | `test/locale.test.mjs` |
+| `20-locale-c.js` | 16780–17410 | 631 | locale 生成段（`ja`）：同上 | —（数据段） | §22 | `test/locale.test.mjs` |
+| `21-locale-d.js` | 17411–18041 | 631 | locale 生成段（`es`）：末行把本段语言并进 `LOCALE_DICTS` | —（数据段） | §22 | `test/locale.test.mjs` |
+| `22-locale-e.js` | 18042–18672 | 631 | locale 生成段（`fr`）：同上 | —（数据段） | §22 | `test/locale.test.mjs` |
+| `23-locale-f.js` | 18673–19303 | 631 | locale 生成段（`de`）：同上 | —（数据段） | §22 | `test/locale.test.mjs` |
+| `24-locale-g.js` | 19304–19934 | 631 | locale 生成段（`ru`）：同上 | —（数据段） | §22 | `test/locale.test.mjs` |
+| `25-locale-h.js` | 19935–20565 | 631 | locale 生成段（`pt`）：末行把本段语言并进 `LOCALE_DICTS` | —（数据段） | §22 | `test/locale.test.mjs` |
+| `26-boot.js` | 20566–21273 | 708 | `renderFailureCard` / 原语错误边界 / `__internals` / `apply` / `degradedPlugin` | `renderFailureCard` (20578)、`degradedPlugin` (21202) | §7, §14, §22 | `test/boot.test.mjs`、`test/client.test.mjs` |
 
 **`13/14/15` 是同一个函数的三个切**：它们拼起来仍是**一个** `PromptSettingSection`
-（`client.js:9111–12384`）。这是「只重切、不移动」能做到的最大粒度 —— 把一个连续函数体拆开会让 `const` 的 TDZ 边界与函数声明的提升可见性发生变化，而没有测试能证明
+（`client.js:9356–12509`）。这是「只重切、不移动」能做到的最大粒度 —— 把一个连续函数体拆开会让 `const` 的 TDZ 边界与函数声明的提升可见性发生变化，而没有测试能证明
 那种移动无害（`CONTRACT.md` §23.2、方案 §5.1 R2-D2）。
 
 ## 常见改动落在哪

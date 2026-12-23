@@ -9,8 +9,8 @@ Prompt 管理器：**看得见**每一轮会话最终装配出来的系统提示
 全程**不碰 DSH 全局安装包**。
 
 ![license](https://img.shields.io/badge/license-MIT-blue)
-![version](https://img.shields.io/badge/version-0.3.2-blue)
-![dsh](https://img.shields.io/badge/DSH-%3E%3D0.2.3--0%20%3C0.4.0--0-blueviolet)
+![version](https://img.shields.io/badge/version-0.3.3-blue)
+![dsh](https://img.shields.io/badge/DSH-%3E%3D0.2.3--0%20%3C0.5.0--0-blueviolet)
 ![deps](https://img.shields.io/badge/dependencies-0-brightgreen)
 
 - **零运行时依赖、零构建步骤**：装进去就是一整包 JS，不拉依赖、不编译。
@@ -88,17 +88,18 @@ DSH 每轮会话都会注入一段由 `@deepseek-ai/dsh-system-prompt` 装配出
 
 ## 三、安装
 
-**前置条件**：已安装 DSH，范围 `>= 0.2.3-0 < 0.4.0-0`：`0.2.3` 的全部预发布（含本版本适配的
-`0.2.3-alpha.2`）、`0.2.3` 正式版、**其后整条 0.2.x 的每个 patch**，以及**整条 0.3.x 线**（含 g-104
-审计与真机实测所用的 `0.3.0-alpha.1`）都在范围内。**0.2.1 / 0.2.2 不在**：0.3.0 是迁移到 0.2.3 的
-`system/message` 准入模型与 `auth` / `admit` 路由契约的**单一路径**版本，没有旧运行时分支。**0.4.0 及以后
-不在**——下一个 minor 需要重新声明并验证之后才放行。跑测试和开发才需要 Node `>= 22`。
+**前置条件**：已安装 DSH，范围 `>= 0.2.3-0 < 0.5.0-0`：`0.2.3` 的全部预发布（含本版本适配的
+`0.2.3-alpha.2`）、`0.2.3` 正式版、**其后整条 0.2.x 的每个 patch**，以及**整条 0.3.x / 0.4.x 线**（含 g-104
+审计与真机实测所用的 `0.3.0-alpha.1`、g-111 审计的 `0.4.0-alpha.1`）都在范围内。**0.2.1 / 0.2.2 不在**：
+0.3.0 是迁移到 0.2.3 的 `system/message` 准入模型与 `auth` / `admit` 路由契约的**单一路径**版本，没有旧
+运行时分支。**0.5.0 及以后不在**——下一个 minor 需要重新声明并验证之后才放行。跑测试和开发才需要
+Node `>= 22`。
 
 > **从 0.2.x 升级？** 0.3.0 是插件的破坏性版本（只支持 DSH 0.2.3+）。DSH 升级后设置页消失时，先确认
 > profile 的 `dsh.profile.bundles` 仍列着本插件——bundle 不在列表里就是根本没加载（路由会 404）。
 > 插件自己的数据文件不需要迁移。
 
-**首选从 npm 装**（本包已发布，npm 上的 `latest` 为 `0.2.2`；本仓库为 `0.3.2`，发布后两者一致）：
+**首选从 npm 装**（本包已发布，npm 上的 `latest` 为 `0.2.2`；本仓库为 `0.3.3`，发布后两者一致）：
 
 ```sh
 dsh plugin --profile <profile 名> add dsh-prompt-setting
@@ -196,6 +197,11 @@ commit（`…#<sha>`）。本包零构建，`prepare` 只做发布自检（入�
   这个例外不省任何校验——文档的格式与字段检查只增不减，非法导入整体拒绝、零写入（契约 §11.1、§11.7、§15.7）。
 - **两层作用域**：用户级默认 + 工作区级覆盖。默认「覆盖」（工作区级优先）；也可逐层切成「叠加」，
   该层文本拼在另一层之后（中间一个空行），两层都生效；适合「全局一套，某个项目另加几句」。
+- **DSH 0.4 多目录工作区**：一个会话环境可有多个本地目录；「查看范围」列出该环境每个目录层
+  （`data-workspace-directory`），可逐个选中、编辑各自的 `.dsh-prompt-setting/overrides.json`。
+  装配按「用户层 → 环境目录顺序」逐层叠加：靠后目录的同名普通段覆盖靠前目录，「我的 Prompt」
+  沿用覆盖/叠加语义逐层派生。旧 `workspace.path` 与单目录环境保持原行为；共享同一目录的
+  工作区仍只有一份层文件。
 - **装了但没写 = 等于没装**：未填写时这一段对最终 prompt 零贡献，渲染结果逐字节相同。
 - **数据落在哪**：只写插件自己的数据目录（用户级 + 工作区级两个层文件，外加一份 `history.jsonl`）。
 
@@ -294,7 +300,7 @@ DSH 升级后插件没出现、终端也没报错时，先跑 `node scripts/chec
 | [`packages/dsh-prompt-setting/README.md`](./packages/dsh-prompt-setting/README.md) | 使用者 / 开发者 | 包简介与功能（中英对照）、安装、维护者要点、出问题时怎么办 |
 | [`CONTRACT.md`](./packages/dsh-prompt-setting/CONTRACT.md) | 开发者 | 冻结的 REST 契约：字段、动作枚举、字段上限、每一个 4xx |
 | [`NOTES.md`](./packages/dsh-prompt-setting/NOTES.md) | 开发者 | 设计取舍与实测记录（含未验证项与已推翻的旧结论） |
-| [`CHANGELOG.md`](./CHANGELOG.md) | 使用者 / 开发者 | 每个版本的用户可感知变更（中英对照；已发布——npm 上的 `latest` 为 `0.2.2`，本仓库为 `0.3.2`） |
+| [`CHANGELOG.md`](./CHANGELOG.md) | 使用者 / 开发者 | 每个版本的用户可感知变更（中英对照；已发布——npm 上的 `latest` 为 `0.2.2`，本仓库为 `0.3.3`） |
 
 ## 九、状态与路线图
 

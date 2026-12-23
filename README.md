@@ -10,8 +10,8 @@ write your own instructions into it, and roll back a bad edit — all **without 
 install**.
 
 ![license](https://img.shields.io/badge/license-MIT-blue)
-![version](https://img.shields.io/badge/version-0.3.2-blue)
-![dsh](https://img.shields.io/badge/DSH-%3E%3D0.2.3--0%20%3C0.4.0--0-blueviolet)
+![version](https://img.shields.io/badge/version-0.3.3-blue)
+![dsh](https://img.shields.io/badge/DSH-%3E%3D0.2.3--0%20%3C0.5.0--0-blueviolet)
 ![deps](https://img.shields.io/badge/dependencies-0-brightgreen)
 
 - **Zero runtime dependencies, zero build step**: one package of plain JS — nothing to fetch, nothing to compile.
@@ -114,19 +114,20 @@ can follow. **Nothing here restarts anything.**
 
 ## 3. Installation
 
-**Prerequisites**: DSH installed at `>= 0.2.3-0 < 0.4.0-0` — every `0.2.3` prerelease (including
+**Prerequisites**: DSH installed at `>= 0.2.3-0 < 0.5.0-0` — every `0.2.3` prerelease (including
 `0.2.3-alpha.2`, the runtime this release was built against), the `0.2.3` release, **every later
-`0.2.x` patch**, and the **whole `0.3.x` line** (including `0.3.0-alpha.1`, the g-104 audited runtime)
-are in range. 0.2.1/0.2.2 are **out** — 0.3.0 is a single-path migration to the `system/message`
-admission model and the `auth`/`admit` route contract that arrived in 0.2.3. **0.4.0 and everything
-after it** is out until the next minor is re-declared and audited. Node `>= 22` runs the tests.
+`0.2.x` patch**, and the **whole `0.3.x` / `0.4.x` lines** (including `0.3.0-alpha.1`, the g-104
+audited runtime, and `0.4.0-alpha.1`, the g-111 audited runtime) are in range. 0.2.1/0.2.2 are
+**out** — 0.3.0 is a single-path migration to the `system/message` admission model and the
+`auth`/`admit` route contract that arrived in 0.2.3. **0.5.0 and everything after it** is out
+until the next minor is re-declared and audited. Node `>= 22` runs the tests.
 
 > **Upgrading from 0.2.x?** 0.3.0 is a breaking plugin release (DSH 0.2.3+ only). If the settings page
 > disappears after a DSH upgrade, confirm the profile's `dsh.profile.bundles` still lists this plugin —
 > a bundle missing from that list is not loaded at all (the host route answers 404). The plugin's own
 > data files need no migration.
 
-**The registry is the primary way in** (this package is published; npm `latest` is `0.2.2` — this repository is `0.3.2`, and the two meet when it is published):
+**The registry is the primary way in** (this package is published; npm `latest` is `0.2.2` — this repository is `0.3.3`, and the two meet when it is published):
 
 ```sh
 dsh plugin --profile <name> add dsh-prompt-setting
@@ -243,6 +244,13 @@ and install, bilingual — is in [`packages/dsh-prompt-setting/README.md`](./pac
   workspace text replace the user text; **Stack** makes the workspace text follow the user text, one
   blank line apart, so both reach the prompt. Handy for "one global set, plus a few extra lines in this
   project".
+- **DSH 0.4 multi-directory workspaces**: a session environment may list several local directories;
+  the "View scope" picker lists every directory layer (`data-workspace-directory`) and each can be
+  selected and edited in its own `.dsh-prompt-setting/overrides.json`. Assembly layers them
+  "user → environment resources order": a later directory overrides an earlier one for the same
+  ordinary section, and "My Prompt" derives layer by layer with the existing cover/stack semantics.
+  Legacy `workspace.path` and single-directory environments keep their previous behaviour; workspaces
+  sharing one directory still share one layer file.
 - **Installed but empty = not installed**: with no text, the section contributes nothing to the final
   prompt and the rendering is byte-for-byte identical.
 - **Where the data lives**: only the plugin's own data directory (one user-level and one workspace-level
@@ -360,7 +368,7 @@ README's "For maintainers" section; the detailed measurements are in
 | [`packages/dsh-prompt-setting/README.md`](./packages/dsh-prompt-setting/README.md) | users / developers | package summary and features (bilingual), install, maintainer notes, troubleshooting |
 | [`CONTRACT.md`](./packages/dsh-prompt-setting/CONTRACT.md) | developers | the frozen REST contract: every field, action enum, size limit and 4xx |
 | [`NOTES.md`](./packages/dsh-prompt-setting/NOTES.md) | developers | design trade-offs and measurements (including untested items and conclusions we had to retract) |
-| [`CHANGELOG.md`](./CHANGELOG.md) | users / developers | User-visible changes per release (bilingual; published — npm `latest` is 0.2.2, this repository is 0.3.2) |
+| [`CHANGELOG.md`](./CHANGELOG.md) | users / developers | User-visible changes per release (bilingual; published — npm `latest` is 0.2.2, this repository is 0.3.3) |
 
 ## 9. Status and roadmap
 

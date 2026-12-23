@@ -1641,6 +1641,9 @@ window.__ModuleLoader__.load({
       inspOrder: 'order {order}',
       assemblyDeliveryBasisCommitted: '已提交文本与本段一致（本步无变化，未重发）',
       inspTabsLabel: '提示词注入视图',
+      workspaceDirHeading: '工作区目录层',
+      workspaceDirAria: '选择工作区目录层',
+      workspaceDirPrimary: '主目录',
     };
     const LOCALE_DICTS = { zh };
 
@@ -4473,9 +4476,12 @@ window.__ModuleLoader__.load({
      * @param sessionArg - the session id, or null.
      * @returns `layer=…&session=…`.
      */
-    function layerQuery(layer, sessionArg) {
+    function layerQuery(layer, sessionArg, directoryId) {
       const parts = [`layer=${encodeURIComponent(layer)}`];
       if (sessionArg !== null) parts.push(`session=${encodeURIComponent(sessionArg)}`);
+      if (layer === 'workspace' && typeof directoryId === 'string' && directoryId.length > 0) {
+        parts.push(`dir=${encodeURIComponent(directoryId)}`);
+      }
       return parts.join('&');
     }
 
@@ -4491,12 +4497,17 @@ window.__ModuleLoader__.load({
      * writes, so one workspace's log is read whole.
      * @param layer - `user` | `workspace`.
      * @param scopeSession - the session id resolving the scope, or ''.
-     * @returns `layer=…[&workspace=…]`.
+     * @param directoryId - the selected directory-layer id, or null/undefined
+     *   for the main directory (g-112; only sent for the workspace layer).
+     * @returns `layer=…[&workspace=…][&dir=…]`.
      */
-    function historyScopeQuery(layer, scopeSession) {
+    function historyScopeQuery(layer, scopeSession, directoryId) {
       const parts = [`layer=${encodeURIComponent(layer)}`];
       if (layer === 'workspace' && typeof scopeSession === 'string' && scopeSession.length > 0) {
         parts.push(`workspace=${encodeURIComponent(scopeSession)}`);
+      }
+      if (layer === 'workspace' && typeof directoryId === 'string' && directoryId.length > 0) {
+        parts.push(`dir=${encodeURIComponent(directoryId)}`);
       }
       return parts.join('&');
     }
@@ -4856,8 +4867,8 @@ window.__ModuleLoader__.load({
      * seat this page already holds.
      *
      * This is the client half of the Host's own resolution (`index.js`
-     * `workspaceRootFor` → `workspaceRegistry.list()` → `owner.path`): the same
-     * `WorkspaceView.path` field (`dsh-api-workspace-controller`), so both sides
+     * `workspaceRootFor` → the default environment main directory on 0.4): the
+     * same `WorkspaceView.path` field (`dsh-api-workspace-controller`), so both sides
      * name the same directory. `null` when the session belongs to no listed
      * workspace or the workspace hook degraded — the caller then falls back to
      * the session id, which is the **narrower** identity: it can only make two
@@ -4877,6 +4888,35 @@ window.__ModuleLoader__.load({
       if (owner === undefined) return null;
       const path = typeof owner.path === 'string' ? owner.path.trim() : '';
       return path.length > 0 ? path : null;
+    }
+
+    /**
+     * Whether two session ids resolve to the **same workspace** in the
+     * workspace seat (g-112 review B1). History and「高级」have their own
+     * workspace-shaped scope, whose option value is one representative session
+     * of the workspace; a directory chosen for session A belongs to that
+     * workspace scope, not to another workspace's.
+     * @param items - the workspace seat's items.
+     * @param leftSessionId - first session id.
+     * @param rightSessionId - second session id.
+     * @returns true when both name members of one workspace (or are equal).
+     */
+    function sameWorkspaceScope(items, leftSessionId, rightSessionId) {
+      if (leftSessionId === rightSessionId) return true;
+      if (typeof leftSessionId !== 'string' || leftSessionId.length === 0) return false;
+      if (typeof rightSessionId !== 'string' || rightSessionId.length === 0) return false;
+      const list = Array.isArray(items) ? items : [];
+      const left = list.findIndex(
+        (workspace) =>
+          workspace !== null && workspace !== undefined
+          && Array.isArray(workspace.sessionIds) && workspace.sessionIds.includes(leftSessionId),
+      );
+      if (left < 0) return false;
+      return list.findIndex(
+        (workspace) =>
+          workspace !== null && workspace !== undefined
+          && Array.isArray(workspace.sessionIds) && workspace.sessionIds.includes(rightSessionId),
+      ) === left;
     }
 
     /**
@@ -6061,6 +6101,25 @@ window.__ModuleLoader__.load({
      * @returns the section element.
      */
     /**
+     * g-112 N1: the selected additional directory layer as the reader sees it
+     * in the collapsed scope and write-target lines.
+     * @param t - the bound translator.
+     * @param m - the page model.
+     * @returns the layer's full root (plus the main-directory marker when it
+     *   is primary), the raw id if no layer describes it, or null for the
+     *   main-directory / global selection (`mineDir === null`).
+     */
+    function selectedDirectoryName(t, m) {
+      const dir = typeof m.mineDir === 'string' && m.mineDir.length > 0 ? m.mineDir : null;
+      if (dir === null) return null;
+      const layers = Array.isArray(m.workspaceDirLayers) ? m.workspaceDirLayers : [];
+      const layer = layers.find((entry) => entry !== null && entry !== undefined && entry.id === dir);
+      const root = layer !== undefined && typeof layer.root === 'string' && layer.root.length > 0 ? layer.root : null;
+      if (root === null) return dir;
+      return layer.primary === true ? `${root} · ${t('workspaceDirPrimary')}` : root;
+    }
+
+    /**
      * The readable name of the page's「查看范围」, on its own: the session's
      * readable title (or its raw id when no session service answered), or the
      * global scope's own name.
@@ -6069,12 +6128,102 @@ window.__ModuleLoader__.load({
      * summary row of the scope card and the write-target line inside「我的
      * Prompt」. The two must never drift apart, since the second exists precisely
      * to save the reader from looking back at the first.
+     *
+     * g-112 N1: an additional directory layer is appended (` · full root`),
+     * because a fresh session's title is often its main directory's basename
+     * — without the root the collapsed summary looks unchanged after a switch.
+     * `mineDir === null` keeps the old text verbatim.
      * @param t - the bound translator.
      * @param m - the page model.
      * @returns the scope name.
      */
     function scopeName(t, m) {
-      return m.sessionArg !== null ? sessionLabelOf(m.seat.rows, m.sessionArg) || m.sessionArg : t('sessionGlobal');
+      const name = m.sessionArg !== null ? sessionLabelOf(m.seat.rows, m.sessionArg) || m.sessionArg : t('sessionGlobal');
+      const directory = selectedDirectoryName(t, m);
+      return directory === null ? name : `${name} · ${directory}`;
+    }
+
+    /**
+     * g-112: the directory layers of the selected session's environment, as
+     * options inside the「查看范围」picker.
+     *
+     * The list comes from the same `GET /overrides` answer that carries
+     * `workspaceLayers`, so every option is the identifier the Host itself
+     * handed out (`id`). The full root path is the label: two directories of
+     * one workspace must stay distinguishable even when their basenames match.
+     * An unusable layer stays listed (with its reason) but cannot be selected.
+     * @param t - the bound translator.
+     * @param m - the page model.
+     * @param a - the page actions.
+     * @returns the block element, or null when there is nothing to choose.
+     */
+    function scopeDirectoryLayerBlock(t, m, a) {
+      const layers = Array.isArray(m.workspaceDirLayers) ? m.workspaceDirLayers : [];
+      if (layers.length === 0 || m.sessionArg === null) return null;
+      const selected = typeof m.mineDir === 'string' && m.mineDir.length > 0 ? m.mineDir : null;
+      return h(
+        'div',
+        {
+          key: 'workspace-dirs',
+          'data-region': 'workspace-directories',
+          'data-workspace-directories': String(layers.length),
+          style: { marginTop: 6, display: 'flex', flexDirection: 'column', gap: 3 },
+        },
+        h('span', { 'data-role': 'workspace-directories-heading', style: metaStyle }, t('workspaceDirHeading')),
+        h(
+          'div',
+          {
+            role: 'group',
+            'aria-label': t('workspaceDirAria'),
+            style: { display: 'flex', flexDirection: 'column', gap: 2 },
+          },
+          layers.map((layer, index) => {
+            const usable = typeof layer?.id === 'string' && layer.id.length > 0;
+            const primary = layer?.primary === true;
+            const root = typeof layer?.root === 'string' && layer.root.length > 0 ? layer.root : '';
+            const fallback = typeof layer?.path === 'string' && layer.path.length > 0 ? layer.path : `#${index + 1}`;
+            const label = root.length > 0
+              ? (primary ? `${root} · ${t('workspaceDirPrimary')}` : root)
+              : fallback;
+            const active = usable && (primary ? selected === null || selected === layer.id : selected === layer.id);
+            return h(
+              'button',
+              {
+                key: `dir:${usable ? layer.id : `invalid:${index}`}`,
+                type: 'button',
+                'data-action': 'select-workspace-directory',
+                'data-workspace-directory': usable ? layer.id : '',
+                'data-workspace-directory-primary': String(primary),
+                'data-selected': String(active),
+                'aria-pressed': active,
+                disabled: !usable,
+                title: label,
+                onClick: () => {
+                  if (!usable) return;
+                  a.selectWorkspaceDirectory(primary ? null : layer.id);
+                },
+                style: {
+                  font: 'inherit',
+                  fontSize: 12,
+                  lineHeight: '16px',
+                  textAlign: 'left',
+                  padding: '3px 6px',
+                  borderRadius: 6,
+                  border: `1px solid ${active ? token.stateBusiness : 'transparent'}`,
+                  background: active ? token.hoverFill : 'transparent',
+                  color: usable ? token.labelSecondary : token.stateWarn,
+                  cursor: usable ? 'pointer' : 'default',
+                  wordBreak: 'break-all',
+                },
+              },
+              label,
+              layer.enabled === false && typeof layer.reason === 'string' && layer.reason.length > 0
+                ? ` — ${fmt(t('mineLayerDisabledReason'), { reason: layer.reason })}`
+                : null,
+            );
+          }),
+        ),
+      );
     }
 
     /**
@@ -6130,11 +6279,13 @@ window.__ModuleLoader__.load({
           m.scopeOpen ? t('scopeCollapse') : t('scopeEdit'),
         ),
       );
+      const bodyParts = Array.isArray(body) ? body : [body];
+      const directoryBlock = m.scopeOpen ? scopeDirectoryLayerBlock(t, m, a) : null;
       return h(
         'section',
         { 'data-region': 'session', 'data-scope-open': String(m.scopeOpen), style: cardStyle },
         h('div', { key: 'summary', 'data-region': 'scope-summary', style: scopeSummaryStyle }, parts),
-        ...(m.scopeOpen ? body : []),
+        ...(m.scopeOpen ? (directoryBlock === null ? bodyParts : [...bodyParts, directoryBlock]) : []),
       );
     }
 
@@ -9200,6 +9351,9 @@ window.__ModuleLoader__.load({
       // no entry shows what is stored, which keeps a fresh load, a layer switch
       // and a post-save reload correct without clobbering typing.
       const [mineLayer, setMineLayer] = React.useState('user');
+      // g-112: the chosen directory layer of the session's environment (`null`
+      // = the main directory, which keeps every pre-g-112 request unchanged).
+      const [mineDir, setMineDir] = React.useState(null);
       const [mineDrafts, setMineDrafts] = React.useState({});
       const [mineStatus, setMineStatus] = React.useState({ kind: 'idle', error: null });
       // Revision 9: the switch's own request state. Kept apart from
@@ -9502,6 +9656,14 @@ window.__ModuleLoader__.load({
       // layer is global, so moving the selector must not re-fetch — let alone
       // re-slice — a log the scope cannot describe.
       const historyScopeArg = historyLayer === 'workspace' ? historyScopeValue : '';
+      // g-112 review B1: the history scope is its own workspace selector. A
+      // directory chosen for the page scope only belongs to this request when
+      // that selector names the same workspace (then its layers contain it);
+      // another workspace's scope falls back to its main directory.
+      const historyDirArg = mineDir !== null && sessionArg !== null && historyScopeArg.length > 0
+        && sameWorkspaceScope(wsSeat.items, sessionArg, historyScopeArg)
+        ? mineDir
+        : null;
       useLayoutEffect(() => {
         if (tab !== 'history') return undefined;
         const measure = () => {
@@ -9652,6 +9814,13 @@ window.__ModuleLoader__.load({
         return `${advancedScopeOwner.label} · ${sessionName}`;
       })();
       const advancedScopeArg = advancedScopeValue.length > 0 ? advancedScopeValue : null;
+      // g-112 review B1: same rule as history — the advanced selector's own
+      // workspace scope, not the page's, decides whether the selected directory
+      // applies. Another workspace keeps its main-directory behaviour.
+      const advancedDirArg = mineDir !== null && sessionArg !== null && advancedScopeArg !== null
+        && sameWorkspaceScope(wsSeat.items, sessionArg, advancedScopeArg)
+        ? mineDir
+        : null;
       const advancedScopeMatches = (() => {
         const needle = normalizeNeedle(advancedScopeSearch);
         if (needle.length === 0) return advancedScopes.options;
@@ -9661,10 +9830,16 @@ window.__ModuleLoader__.load({
       })();
 
       React.useEffect(() => {
+        if (mineDir === null || ovs.phase !== 'ready' || ovs.data === null) return;
+        const layers = Array.isArray(ovs.data.workspaceLayers) ? ovs.data.workspaceLayers : [];
+        if (!layers.some((layer) => layer !== null && layer !== undefined && layer.id === mineDir)) setMineDir(null);
+      }, [mineDir, ovs]);
+      React.useEffect(() => {
         let cancelled = false;
         setSnap({ phase: 'loading', data: null, error: null });
         setOvs({ phase: 'loading', data: null, error: null });
-        const query = sessionArg === null ? '' : `?session=${encodeURIComponent(sessionArg)}`;
+        const dirQuery = mineDir === null ? '' : `&dir=${encodeURIComponent(mineDir)}`;
+        const query = sessionArg === null ? '' : `?session=${encodeURIComponent(sessionArg)}${dirQuery}`;
         // Stage 1A side channel: the same ping tells the Host which renderer
         // branch this browser actually got (index.js `clientRenderer`). Since
         // Revision 6 it is *consumed* rather than fired and forgotten: its
@@ -9781,7 +9956,7 @@ window.__ModuleLoader__.load({
         return () => {
           cancelled = true;
         };
-      }, [sessionArg, reload]);
+      }, [sessionArg, mineDir, reload]);
 
       // g-073 (Revision 55): the preset library is **not** read in the page scope
       // any more. It is one global file plus the records each workspace states
@@ -9867,14 +10042,17 @@ window.__ModuleLoader__.load({
       const advancedReadRef = React.useRef(null);
       React.useEffect(() => {
         if (tab !== 'advanced') return undefined;
-        const scopeKey = advancedScopeArg === null ? '' : advancedScopeArg;
+        const scopeKey = `${advancedScopeArg === null ? '' : advancedScopeArg}|${advancedDirArg ?? ''}`;
         const read = advancedReadRef.current;
         if (read !== null && read.scope === scopeKey && read.reload === reload) return undefined;
         const sameScope = read !== null && read.scope === scopeKey;
         let cancelled = false;
         setAdvancedOvs((current) => ({ phase: 'loading', data: sameScope ? current.data : null, error: null }));
         setAdvancedSnap((current) => ({ phase: 'loading', data: sameScope ? current.data : null, error: null }));
-        const query = scopeKey === '' ? '' : `?session=${encodeURIComponent(scopeKey)}`;
+        const queryParts = [];
+        if (advancedScopeArg !== null) queryParts.push(`session=${encodeURIComponent(advancedScopeArg)}`);
+        if (advancedDirArg !== null) queryParts.push(`dir=${encodeURIComponent(advancedDirArg)}`);
+        const query = queryParts.length === 0 ? '' : `?${queryParts.join('&')}`;
         const run = async () => {
           const overrides = await requestJson(`${OVERRIDES_PATH}${query}`);
           if (cancelled) return;
@@ -9896,7 +10074,7 @@ window.__ModuleLoader__.load({
         return () => {
           cancelled = true;
         };
-      }, [tab, advancedScopeArg, reload]);
+      }, [tab, advancedScopeArg, advancedDirArg, reload]);
 
       // The assembly-status read belongs to 「高级」: since g-065 that tab owns
       // the two-layer observation block (its own chunk renders it), so the read
@@ -10051,12 +10229,12 @@ window.__ModuleLoader__.load({
           setHist({ phase: 'idle', data: null, error: null });
           return undefined;
         }
-        const readKey = `${historyLayer}|${historyScopeArg}|${historyOffset}`;
+        const readKey = `${historyLayer}|${historyScopeArg}|${historyOffset}|${historyDirArg ?? ''}`;
         const read = historyReadRef.current;
         if (read !== null && read.key === readKey && read.reload === reload) return undefined;
         let cancelled = false;
         setHist((current) => ({ ...current, phase: 'loading' }));
-        const query = `${historyScopeQuery(historyLayer, historyScopeArg)}&offset=${historyOffset}`;
+        const query = `${historyScopeQuery(historyLayer, historyScopeArg, historyDirArg)}&offset=${historyOffset}`;
         const run = async () => {
           const result = await requestJson(`${HISTORY_PATH}?${query}`);
           if (cancelled) return;
@@ -10071,7 +10249,7 @@ window.__ModuleLoader__.load({
         return () => {
           cancelled = true;
         };
-      }, [tab, historyLayer, historyScopeArg, historyOffset, reload]);
+      }, [tab, historyLayer, historyScopeArg, historyOffset, historyDirArg, reload]);
 
       const snapshot = snap.data;
       // g-038: the paging numbers of the last log read (the host's own page
@@ -10163,7 +10341,12 @@ window.__ModuleLoader__.load({
       // back restores it rather than losing it — while a「查看范围」change that
       // does not move the target (the same workspace, or any session at all on
       // the user layer) no longer takes the text off the screen.
-      const mineWorkspaceRoot = workspaceRootOfSession(wsSeat.items, sessionArg);
+      // g-112: a directory-layer selection is itself the write target's identity
+      // (drafts are keyed by it, so switching R0/R1 never shows one file's
+      // draft for the other); with no selection the pre-g-112 root stands.
+      const mineWorkspaceRoot = typeof mineDir === 'string' && mineDir.length > 0
+        ? mineDir
+        : workspaceRootOfSession(wsSeat.items, sessionArg);
       const mineKey = mineDraftKeyOf(mineLayer, sessionArg, mineWorkspaceRoot);
       // The draft records the scope it was typed in as **data**, never as
       // localized copy: no key may be produced on the component's own path (a
@@ -10319,7 +10502,7 @@ window.__ModuleLoader__.load({
           return;
         }
         setDiff({ phase: 'loading', data: null, error: null });
-        const query = `${historyScopeQuery(historyLayer, historyScopeArg)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
+        const query = `${historyScopeQuery(historyLayer, historyScopeArg, historyDirArg)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
         const result = await requestJson(`${DIFF_PATH}?${query}`);
         setDiff(
           result.ok
@@ -10393,7 +10576,7 @@ window.__ModuleLoader__.load({
 
       const rollbackTo = async (pending) => {
         setBusy(true);
-        const query = historyScopeQuery(historyLayer, historyScopeArg);
+        const query = historyScopeQuery(historyLayer, historyScopeArg, historyDirArg);
         const result = await requestJson(`${ROLLBACK_PATH}?${query}`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -10425,7 +10608,7 @@ window.__ModuleLoader__.load({
        */
       const resetLayer = async (layer) => {
         setBusy(true);
-        const result = await requestJson(`${OVERRIDES_PATH}?${layerQuery(layer, advancedScopeArg)}&reset=true`, { method: 'DELETE' });
+        const result = await requestJson(`${OVERRIDES_PATH}?${layerQuery(layer, advancedScopeArg, advancedDirArg)}&reset=true`, { method: 'DELETE' });
         setBusy(false);
         if (!result.ok) {
           setNotice({ tone: 'error', text: errorText(t, result.error) });
@@ -10612,6 +10795,7 @@ window.__ModuleLoader__.load({
         // lives on the three-state control below.
         const body = { enabled: next, layer };
         if (sessionArg !== null) body.session = sessionArg;
+        if (layer === 'workspace' && mineDir !== null) body.dir = mineDir;
         const result = await requestJson(INTERPOLATE_PATH, {
           method: 'PUT',
           headers: { 'content-type': 'application/json' },
@@ -10656,6 +10840,7 @@ window.__ModuleLoader__.load({
         setBusy(true);
         const body = { state, layer };
         if (sessionArg !== null) body.session = sessionArg;
+        if (layer === 'workspace' && mineDir !== null) body.dir = mineDir;
         const result = await requestJson(INTERPOLATE_PATH, {
           method: 'PUT',
           headers: { 'content-type': 'application/json' },
@@ -10760,6 +10945,7 @@ window.__ModuleLoader__.load({
           section: { name: RESERVED_SECTION_NAME, action: mineMode, text: mineText },
         };
         if (sessionArg !== null) body.session = sessionArg;
+        if (layer === 'workspace' && mineDir !== null) body.dir = mineDir;
         const result = await requestJson(OVERRIDES_PATH, {
           method: 'PUT',
           headers: { 'content-type': 'application/json' },
@@ -10841,7 +11027,7 @@ window.__ModuleLoader__.load({
         const layer = mineLayer;
         setMineStatus({ kind: 'saving', error: null });
         setBusy(true);
-        const query = `${layerQuery(layer, sessionArg)}&name=${encodeURIComponent(RESERVED_SECTION_NAME)}`;
+        const query = `${layerQuery(layer, sessionArg, mineDir)}&name=${encodeURIComponent(RESERVED_SECTION_NAME)}`;
         const result = await requestJson(`${OVERRIDES_PATH}?${query}`, { method: 'DELETE' });
         setBusy(false);
         if (!result.ok) {
@@ -10867,7 +11053,7 @@ window.__ModuleLoader__.load({
        */
       const clearLegacy = async (layer) => {
         setBusy(true);
-        const result = await requestJson(`${OVERRIDES_PATH}?${layerQuery(layer, advancedScopeArg)}&legacy=true`, { method: 'DELETE' });
+        const result = await requestJson(`${OVERRIDES_PATH}?${layerQuery(layer, advancedScopeArg, advancedDirArg)}&legacy=true`, { method: 'DELETE' });
         setBusy(false);
         if (!result.ok) {
           setNotice({ tone: 'error', text: errorText(t, result.error) });
@@ -11471,7 +11657,6 @@ window.__ModuleLoader__.load({
         setNotice({ tone: 'success', text: t('presetSavedNotice') });
         setReload((value) => value + 1);
       };
-
       const deletePreset = async (id) => {
         setPresetStatus({ kind: 'saving', error: null });
         setBusy(true);
@@ -11501,7 +11686,6 @@ window.__ModuleLoader__.load({
         });
         setReload((value) => value + 1);
       };
-
       /**
        * g-082: the library's tag writes.
        *
@@ -11686,6 +11870,13 @@ window.__ModuleLoader__.load({
         ? presetDraft.name.trim().length > 0 || presetDraft.text.length > 0 || presetDraftTagIds.length > 0
         : presetDirty;
 
+      // g-112: moving the session scope also returns the directory-layer choice
+      // to the main directory — the previous session's id belongs to its own
+      // environment and must not be sent for this one.
+      const selectSession = (value) => {
+        setSelection(value);
+        setMineDir(null);
+      };
       const actions = {
         refresh: () => setReload((value) => value + 1),
         // The「更改」switch: the same button opens and shuts the picker (`aria-expanded` reports it).
@@ -11699,6 +11890,18 @@ window.__ModuleLoader__.load({
         setView,
         setMineLayer: (value) => {
           setMineLayer(value === 'workspace' ? 'workspace' : 'user');
+          setMineWarnings([]);
+          setMineStatus({ kind: 'idle', error: null });
+        },
+        // g-112: the「查看范围」picker's directory-layer option — choosing one
+        // also moves the write target to the workspace layer (that directory is
+        // a workspace layer), never to the user layer.
+        selectWorkspaceDirectory: (id) => {
+          setMineLayer('workspace');
+          setMineDir(typeof id === 'string' && id.length > 0 ? id : null);
+          // A different directory is a different history/diff file: a selected
+          // seq, offset or open modal from the old file must not survive.
+          resetHistoryView();
           setMineWarnings([]);
           setMineStatus({ kind: 'idle', error: null });
         },
@@ -11950,7 +12153,7 @@ window.__ModuleLoader__.load({
             return { ...current, [key]: Math.min(SCOPE_GROUP_MAX, value + SCOPE_GROUP_STEP) };
           }),
         pickSession: (id) => {
-          setSelection(id);
+          selectSession(id);
           // g-047: the box holds the user's own words. Picking a row moves the
           // selection and nothing else — the query keeps filtering the list, and
           // 「当前选中」 is shown by the summary, the `session-current` line and
@@ -11960,7 +12163,7 @@ window.__ModuleLoader__.load({
         },
         useCurrent: () => {
           if (seat.currentId.length === 0) return;
-          setSelection(seat.currentId);
+          selectSession(seat.currentId);
           // g-047: same rule as pickSession — the search box is not a label.
           setSessionActive(-1);
           closeScope();
@@ -11968,7 +12171,7 @@ window.__ModuleLoader__.load({
         useTypedId: () => {
           const id = sessionQuery.trim();
           if (id.length === 0) return;
-          setSelection(id);
+          selectSession(id);
           setSessionActive(-1);
           closeScope();
         },
@@ -11986,7 +12189,7 @@ window.__ModuleLoader__.load({
           if (key === 'Enter') {
             const picked = sessionVisible[sessionActive] || sessionVisible[0];
             if (picked) {
-              setSelection(picked.id);
+              selectSession(picked.id);
               // g-047: as with a click, Enter moves the selection only — the
               // typed query survives, so the next Enter still resolves the row
               // it highlights instead of hunting a title as if it were an id.
@@ -11996,7 +12199,7 @@ window.__ModuleLoader__.load({
             }
             const typed = sessionQuery.trim();
             if (typed.length > 0) {
-              setSelection(typed);
+              selectSession(typed);
               closeScope();
             }
             return;
@@ -12007,11 +12210,11 @@ window.__ModuleLoader__.load({
           }
         },
         applyManual: () => {
-          setSelection(manualId.trim().length > 0 ? manualId.trim() : GLOBAL_SESSION);
+          selectSession(manualId.trim().length > 0 ? manualId.trim() : GLOBAL_SESSION);
           closeScope();
         },
         useGlobal: () => {
-          setSelection(GLOBAL_SESSION);
+          selectSession(GLOBAL_SESSION);
           setSessionQuery('');
           setSessionActive(-1);
           closeScope();
@@ -12221,6 +12424,8 @@ window.__ModuleLoader__.load({
         manualId,
         tab,
         mineLayer,
+        mineDir,
+        workspaceDirLayers: ovs.data && Array.isArray(ovs.data.workspaceLayers) ? ovs.data.workspaceLayers : [],
         mineText,
         // g-058 (Revision 36): the mode the box is showing (`replace` | `append`)
         // and the mode this layer's file stores (`null` = the layer states none).
@@ -16576,6 +16781,9 @@ window.__ModuleLoader__.load({
       inspOrder: 'order {order}',
       assemblyDeliveryBasisCommitted: 'The committed text already matches this section (unchanged step, nothing re-sent)',
       inspTabsLabel: 'Prompt injection views',
+      workspaceDirHeading: 'Workspace directory layers',
+      workspaceDirAria: 'Choose a workspace directory layer',
+      workspaceDirPrimary: 'Main directory',
     };
     Object.assign(LOCALE_DICTS, { en });
     // 生成段：真源 locale/ja.json；改文案跑 node scripts/locale-pack.mjs --write（勿手改本段）。
@@ -17204,6 +17412,9 @@ window.__ModuleLoader__.load({
       inspOrder: 'order {order}',
       assemblyDeliveryBasisCommitted: 'コミット済みのテキストがこのセクションと一致しています（変化なしのステップのため再送なし）',
       inspTabsLabel: 'プロンプト注入ビュー',
+      workspaceDirHeading: 'ワークスペースのディレクトリ層',
+      workspaceDirAria: 'ワークスペースのディレクトリ層を選択',
+      workspaceDirPrimary: 'メインディレクトリ',
     };
     Object.assign(LOCALE_DICTS, { ja });
     // 生成段：真源 locale/es.json；改文案跑 node scripts/locale-pack.mjs --write（勿手改本段）。
@@ -17832,6 +18043,9 @@ window.__ModuleLoader__.load({
       inspOrder: 'order {order}',
       assemblyDeliveryBasisCommitted: 'El texto confirmado ya coincide con esta sección (paso sin cambios, no se reenvió)',
       inspTabsLabel: 'Vistas de inyección de prompt',
+      workspaceDirHeading: 'Capas de directorio del espacio de trabajo',
+      workspaceDirAria: 'Elegir una capa de directorio del espacio de trabajo',
+      workspaceDirPrimary: 'Directorio principal',
     };
     Object.assign(LOCALE_DICTS, { es });
     // 生成段：真源 locale/fr.json；改文案跑 node scripts/locale-pack.mjs --write（勿手改本段）。
@@ -18460,6 +18674,9 @@ window.__ModuleLoader__.load({
       inspOrder: 'order {order}',
       assemblyDeliveryBasisCommitted: 'Le texte validé correspond déjà à cette section (étape inchangée, rien n\'a été renvoyé)',
       inspTabsLabel: 'Vues de l’injection de prompt',
+      workspaceDirHeading: 'Couches de répertoire de l’espace de travail',
+      workspaceDirAria: 'Choisir une couche de répertoire de l’espace de travail',
+      workspaceDirPrimary: 'Répertoire principal',
     };
     Object.assign(LOCALE_DICTS, { fr });
     // 生成段：真源 locale/de.json；改文案跑 node scripts/locale-pack.mjs --write（勿手改本段）。
@@ -19088,6 +19305,9 @@ window.__ModuleLoader__.load({
       inspOrder: 'order {order}',
       assemblyDeliveryBasisCommitted: 'Der bestätigte Text entspricht bereits diesem Abschnitt (unveränderter Schritt, nichts erneut gesendet)',
       inspTabsLabel: 'Ansichten der Prompt-Injektion',
+      workspaceDirHeading: 'Verzeichnisebenen des Arbeitsbereichs',
+      workspaceDirAria: 'Verzeichnisebene des Arbeitsbereichs wählen',
+      workspaceDirPrimary: 'Hauptverzeichnis',
     };
     Object.assign(LOCALE_DICTS, { de });
     // 生成段：真源 locale/ru.json；改文案跑 node scripts/locale-pack.mjs --write（勿手改本段）。
@@ -19716,6 +19936,9 @@ window.__ModuleLoader__.load({
       inspOrder: 'order {order}',
       assemblyDeliveryBasisCommitted: 'Зафиксированный текст уже совпадает с этим разделом (шаг без изменений, повторно не отправлялся)',
       inspTabsLabel: 'Представления инъекции промпта',
+      workspaceDirHeading: 'Слои каталогов рабочей области',
+      workspaceDirAria: 'Выберите слой каталога рабочей области',
+      workspaceDirPrimary: 'Основной каталог',
     };
     Object.assign(LOCALE_DICTS, { ru });
     // 生成段：真源 locale/pt.json；改文案跑 node scripts/locale-pack.mjs --write（勿手改本段）。
@@ -20344,6 +20567,9 @@ window.__ModuleLoader__.load({
       inspOrder: 'order {order}',
       assemblyDeliveryBasisCommitted: 'O texto confirmado já corresponde a esta seção (passo sem alterações, nada foi reenviado)',
       inspTabsLabel: 'Visões de injeção de prompt',
+      workspaceDirHeading: 'Camadas de diretório do espaço de trabalho',
+      workspaceDirAria: 'Escolher uma camada de diretório do espaço de trabalho',
+      workspaceDirPrimary: 'Diretório principal',
     };
     Object.assign(LOCALE_DICTS, { pt });
 

@@ -625,5 +625,8 @@
       inspOrder: 'order {order}',
       assemblyDeliveryBasisCommitted: 'Le texte validé correspond déjà à cette section (étape inchangée, rien n\'a été renvoyé)',
       inspTabsLabel: 'Vues de l’injection de prompt',
+      workspaceDirHeading: 'Couches de répertoire de l’espace de travail',
+      workspaceDirAria: 'Choisir une couche de répertoire de l’espace de travail',
+      workspaceDirPrimary: 'Répertoire principal',
     };
     Object.assign(LOCALE_DICTS, { fr });

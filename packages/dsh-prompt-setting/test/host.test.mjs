@@ -164,15 +164,15 @@ test('manifest: bundle, client and publish contract', () => {
   assert.equal(packageJson.exports['./client'], './client.js');
   assert.equal(packageJson.exports['./package.json'], './package.json');
   assert.equal(packageJson.engines?.node, '>=22');
-  // The g-104 interval: `0.2.3-0` (the -0 floor that admits the 0.2.3 prereleases
-  // under strict semver) up to, but not including, `0.4.0-0`, which admits every
-  // 0.2.x release and the whole 0.3.x line (0.3.0-alpha.1 included); the
-  // 0.1.x/0.2.0/0.2.1/0.2.2 lines stay out; no `||` bridge (same range in `engines.dsh`).
+  // The g-111 interval: `0.2.3-0` (the -0 floor that admits the 0.2.3 prereleases
+  // under strict semver) up to, but not including, `0.5.0-0`, which admits every
+  // 0.2.x release and the whole 0.3.x and 0.4.x lines (0.4.0-alpha.1 included);
+  // the 0.1.x/0.2.0/0.2.1/0.2.2 lines stay out; no `||` bridge (same range in `engines.dsh`).
   assert.match(
     packageJson.peerDependencies['@deepseek-ai/dsh'],
-    /^>=0\.2\.3-0 <0\.4\.0-0$/,
+    /^>=0\.2\.3-0 <0\.5\.0-0$/,
   );
-  assert.match(packageJson.engines?.dsh ?? '', /^>=0\.2\.3-0 <0\.4\.0-0$/);
+  assert.match(packageJson.engines?.dsh ?? '', /^>=0\.2\.3-0 <0\.5\.0-0$/);
   // The client module graph: the static primitives library replaces the removed
   // runtime package (0.2.3 has no `dsh-client-runtime` at all).
   assert.equal(packageJson.dsh?.client?.inject?.includes('@deepseek-ai/dsh-client-runtime'), false);
@@ -248,19 +248,20 @@ test('host: mounting registers one assemble listener, the observation listeners,
   assert.equal(assembleListeners[0].options?.prepend === true, false, 'nothing needs the front slot');
   // g-062: the assembly-status observation rides three listeners of its own,
   // one per host feed (`agent/pre-step` labels the step, `session/event` folds
-  // the delivery evidence, `session/disposed` drops the bounded record). None of
-  // them is part of the assemble waterfall.
+  // the delivery evidence, `session/disposed` drops the bounded record). g-112
+  // adds `agent/inbox/claimed` (before each step's assemble) to refresh the
+  // workspace directory layers; none of them is part of the assemble waterfall.
   assert.deepEqual(
     listeners.filter((listener) => listener.name !== 'system-prompt/assemble').map((listener) => listener.name),
-    ['agent/pre-step', 'session/event', 'session/disposed'],
+    ['agent/inbox/claimed', 'agent/pre-step', 'session/event', 'session/disposed'],
   );
   assert.equal(routes.length, 1);
-  // Four listeners + one route + one reserved prompt section = six effects.
-  assert.equal(disposers.length, 6);
+  // Five listeners + one route + one reserved prompt section = seven effects.
+  assert.equal(disposers.length, 7);
   assert.equal(disposedCount(), 0);
   assert.equal(sectionsDisposedCount(), 0);
   for (const disposer of disposers) disposer();
-  assert.equal(disposedCount(), 5, 'the route and all four listeners');
+  assert.equal(disposedCount(), 6, 'the route and all five listeners');
   assert.equal(sectionsDisposedCount(), 1, 'and the section registration went with them');
   assert.equal(listeners.length, 0);
 });

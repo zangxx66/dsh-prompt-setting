@@ -625,5 +625,8 @@
       inspOrder: 'order {order}',
       assemblyDeliveryBasisCommitted: 'Der bestätigte Text entspricht bereits diesem Abschnitt (unveränderter Schritt, nichts erneut gesendet)',
       inspTabsLabel: 'Ansichten der Prompt-Injektion',
+      workspaceDirHeading: 'Verzeichnisebenen des Arbeitsbereichs',
+      workspaceDirAria: 'Verzeichnisebene des Arbeitsbereichs wählen',
+      workspaceDirPrimary: 'Hauptverzeichnis',
     };
     Object.assign(LOCALE_DICTS, { de });

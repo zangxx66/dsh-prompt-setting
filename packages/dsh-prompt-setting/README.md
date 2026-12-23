@@ -331,17 +331,17 @@ zstd -dc "$F" | jq -r 'select(.type=="system/message") | .data.message.content[]
 
 ## 安装 / Install
 
-**首选从 npm 装**（本包已发布，npm 上的 `latest` 为 `0.2.2`；本仓库为 `0.3.2`，发布后两者一致）。需要 DSH
-`>= 0.2.3-0 < 0.4.0-0`：`0.2.3` 的全部预发布（含本版本适配的 `0.2.3-alpha.2`）、`0.2.3` 正式版、**其后整条
-0.2.x 的每个 patch**，以及**整条 0.3.x 线**（含 g-104 审计与真机实测所用的 `0.3.0-alpha.1`）都在范围内。
-**0.2.1 / 0.2.2 不在**：0.3.0 是迁移到 0.2.3 的 `system/message` 准入模型与 `auth` / `admit` 路由契约的
-单一路径版本，没有旧运行时分支。**0.4.0 及以后不在**——下一个 minor 需要重新声明并验证之后才放行。
+**首选从 npm 装**（本包已发布，npm 上的 `latest` 为 `0.2.2`；本仓库为 `0.3.3`，发布后两者一致）。需要 DSH
+`>= 0.2.3-0 < 0.5.0-0`：`0.2.3` 的全部预发布（含本版本适配的 `0.2.3-alpha.2`）、`0.2.3` 正式版、**其后整条
+0.2.x / 0.3.x / 0.4.x 的每个 patch**（含 g-111 审计的 `0.4.0-alpha.1`）都在范围内。**0.2.1 / 0.2.2 不在**：
+0.3.0 是迁移到 0.2.3 的 `system/message` 准入模型与 `auth` / `admit` 路由契约的单一路径版本。**0.5.0 及以后不在**
+——下一个 minor 需要重新声明并验证之后才放行。
 
-> **Install from npm** — the primary route (this package is published; npm `latest` is `0.2.2`, this repository is `0.3.2`). Requires
-> DSH `>= 0.2.3-0 < 0.4.0-0`: every `0.2.3` prerelease (including the `0.2.3-alpha.2` runtime this release was
-> built against), the `0.2.3` release, every later `0.2.x` patch, and the **whole `0.3.x` line** (`0.3.0-alpha.1`,
-> the g-104 audited runtime, included). 0.2.1/0.2.2 are out — 0.3.0 is a single-path migration (no old-runtime
-> branch). **0.4.0 and everything after it** is out until the next minor is re-declared and audited.
+> **Install from npm** — the primary route (this package is published; npm `latest` is `0.2.2`, this repository is `0.3.3`). Requires
+> DSH `>= 0.2.3-0 < 0.5.0-0`: every `0.2.3` prerelease (including the `0.2.3-alpha.2` runtime this release was
+> built against), the `0.2.3` release, every later `0.2.x` / `0.3.x` / `0.4.x` patch (including the g-111 audited
+> `0.4.0-alpha.1`). 0.2.1/0.2.2 are out — 0.3.0 is a single-path migration (no old-runtime branch). **0.5.0 and
+> everything after it** is out until the next minor is re-declared and audited.
 
 ```sh
 dsh plugin --profile <profile> add dsh-prompt-setting
@@ -520,3 +520,20 @@ node scripts/check-compat.mjs
 
 MIT —— 见 [LICENSE](https://github.com/zangxx66/dsh-prompt-setting/blob/main/LICENSE)
 （`LICENSE` 随本包一起发布 / shipped with the package）。
+
+
+## DSH 0.4 工作区多目录 / Multi-directory workspaces (g-112)
+
+DSH 0.4.0-alpha.1 的 environment 可以有多个有序本地目录。插件按会话日志最后一条
+`environment/change` 指向的 environment 的 `resources` 顺序分层：**用户层 → 目录层**，
+靠后目录覆盖靠前同名普通段；「我的 Prompt」沿用覆盖 / 叠加语义逐层派生。每个目录层都能在
+「查看范围」中单独选中并读写自己的 `.dsh-prompt-setting/overrides.json`（请求参数
+`dir` 是响应 `workspaceLayers[].id`）。缺字段、目录不存在 / 非目录 / 控制字符 / 重复目录
+按 §27 fail-safe，不猜、不跨目录；旧 `workspace.path` 与 0.4 单目录结果不变。
+`GET /prompt-setting/overrides`（顶层）与 `GET /prompt-setting/snapshot`
+（`layers.workspaceLayers`）逐个列出目录层，导出 / 导入与 `presets.applied` 校验同步
+覆盖附加目录 root。
+
+The optional `dir` parameter (body or query) selects one layer from the response's
+`workspaceLayers` — every directory can be read/written in its own overrides file.
+Legacy `workspace.path` and single-directory environments are unchanged. See CONTRACT.md §27.
