@@ -95,6 +95,9 @@
       // no entry shows what is stored, which keeps a fresh load, a layer switch
       // and a post-save reload correct without clobbering typing.
       const [mineLayer, setMineLayer] = React.useState('user');
+      // g-112: the chosen directory layer of the session's environment (`null`
+      // = the main directory, which keeps every pre-g-112 request unchanged).
+      const [mineDir, setMineDir] = React.useState(null);
       const [mineDrafts, setMineDrafts] = React.useState({});
       const [mineStatus, setMineStatus] = React.useState({ kind: 'idle', error: null });
       // Revision 9: the switch's own request state. Kept apart from
@@ -397,6 +400,14 @@
       // layer is global, so moving the selector must not re-fetch — let alone
       // re-slice — a log the scope cannot describe.
       const historyScopeArg = historyLayer === 'workspace' ? historyScopeValue : '';
+      // g-112 review B1: the history scope is its own workspace selector. A
+      // directory chosen for the page scope only belongs to this request when
+      // that selector names the same workspace (then its layers contain it);
+      // another workspace's scope falls back to its main directory.
+      const historyDirArg = mineDir !== null && sessionArg !== null && historyScopeArg.length > 0
+        && sameWorkspaceScope(wsSeat.items, sessionArg, historyScopeArg)
+        ? mineDir
+        : null;
       useLayoutEffect(() => {
         if (tab !== 'history') return undefined;
         const measure = () => {
@@ -547,6 +558,13 @@
         return `${advancedScopeOwner.label} · ${sessionName}`;
       })();
       const advancedScopeArg = advancedScopeValue.length > 0 ? advancedScopeValue : null;
+      // g-112 review B1: same rule as history — the advanced selector's own
+      // workspace scope, not the page's, decides whether the selected directory
+      // applies. Another workspace keeps its main-directory behaviour.
+      const advancedDirArg = mineDir !== null && sessionArg !== null && advancedScopeArg !== null
+        && sameWorkspaceScope(wsSeat.items, sessionArg, advancedScopeArg)
+        ? mineDir
+        : null;
       const advancedScopeMatches = (() => {
         const needle = normalizeNeedle(advancedScopeSearch);
         if (needle.length === 0) return advancedScopes.options;
@@ -556,10 +574,16 @@
       })();
 
       React.useEffect(() => {
+        if (mineDir === null || ovs.phase !== 'ready' || ovs.data === null) return;
+        const layers = Array.isArray(ovs.data.workspaceLayers) ? ovs.data.workspaceLayers : [];
+        if (!layers.some((layer) => layer !== null && layer !== undefined && layer.id === mineDir)) setMineDir(null);
+      }, [mineDir, ovs]);
+      React.useEffect(() => {
         let cancelled = false;
         setSnap({ phase: 'loading', data: null, error: null });
         setOvs({ phase: 'loading', data: null, error: null });
-        const query = sessionArg === null ? '' : `?session=${encodeURIComponent(sessionArg)}`;
+        const dirQuery = mineDir === null ? '' : `&dir=${encodeURIComponent(mineDir)}`;
+        const query = sessionArg === null ? '' : `?session=${encodeURIComponent(sessionArg)}${dirQuery}`;
         // Stage 1A side channel: the same ping tells the Host which renderer
         // branch this browser actually got (index.js `clientRenderer`). Since
         // Revision 6 it is *consumed* rather than fired and forgotten: its
@@ -676,7 +700,7 @@
         return () => {
           cancelled = true;
         };
-      }, [sessionArg, reload]);
+      }, [sessionArg, mineDir, reload]);
 
       // g-073 (Revision 55): the preset library is **not** read in the page scope
       // any more. It is one global file plus the records each workspace states
@@ -762,14 +786,17 @@
       const advancedReadRef = React.useRef(null);
       React.useEffect(() => {
         if (tab !== 'advanced') return undefined;
-        const scopeKey = advancedScopeArg === null ? '' : advancedScopeArg;
+        const scopeKey = `${advancedScopeArg === null ? '' : advancedScopeArg}|${advancedDirArg ?? ''}`;
         const read = advancedReadRef.current;
         if (read !== null && read.scope === scopeKey && read.reload === reload) return undefined;
         const sameScope = read !== null && read.scope === scopeKey;
         let cancelled = false;
         setAdvancedOvs((current) => ({ phase: 'loading', data: sameScope ? current.data : null, error: null }));
         setAdvancedSnap((current) => ({ phase: 'loading', data: sameScope ? current.data : null, error: null }));
-        const query = scopeKey === '' ? '' : `?session=${encodeURIComponent(scopeKey)}`;
+        const queryParts = [];
+        if (advancedScopeArg !== null) queryParts.push(`session=${encodeURIComponent(advancedScopeArg)}`);
+        if (advancedDirArg !== null) queryParts.push(`dir=${encodeURIComponent(advancedDirArg)}`);
+        const query = queryParts.length === 0 ? '' : `?${queryParts.join('&')}`;
         const run = async () => {
           const overrides = await requestJson(`${OVERRIDES_PATH}${query}`);
           if (cancelled) return;
@@ -791,7 +818,7 @@
         return () => {
           cancelled = true;
         };
-      }, [tab, advancedScopeArg, reload]);
+      }, [tab, advancedScopeArg, advancedDirArg, reload]);
 
       // The assembly-status read belongs to 「高级」: since g-065 that tab owns
       // the two-layer observation block (its own chunk renders it), so the read
@@ -946,12 +973,12 @@
           setHist({ phase: 'idle', data: null, error: null });
           return undefined;
         }
-        const readKey = `${historyLayer}|${historyScopeArg}|${historyOffset}`;
+        const readKey = `${historyLayer}|${historyScopeArg}|${historyOffset}|${historyDirArg ?? ''}`;
         const read = historyReadRef.current;
         if (read !== null && read.key === readKey && read.reload === reload) return undefined;
         let cancelled = false;
         setHist((current) => ({ ...current, phase: 'loading' }));
-        const query = `${historyScopeQuery(historyLayer, historyScopeArg)}&offset=${historyOffset}`;
+        const query = `${historyScopeQuery(historyLayer, historyScopeArg, historyDirArg)}&offset=${historyOffset}`;
         const run = async () => {
           const result = await requestJson(`${HISTORY_PATH}?${query}`);
           if (cancelled) return;
@@ -966,7 +993,7 @@
         return () => {
           cancelled = true;
         };
-      }, [tab, historyLayer, historyScopeArg, historyOffset, reload]);
+      }, [tab, historyLayer, historyScopeArg, historyOffset, historyDirArg, reload]);
 
       const snapshot = snap.data;
       // g-038: the paging numbers of the last log read (the host's own page
@@ -1058,7 +1085,12 @@
       // back restores it rather than losing it — while a「查看范围」change that
       // does not move the target (the same workspace, or any session at all on
       // the user layer) no longer takes the text off the screen.
-      const mineWorkspaceRoot = workspaceRootOfSession(wsSeat.items, sessionArg);
+      // g-112: a directory-layer selection is itself the write target's identity
+      // (drafts are keyed by it, so switching R0/R1 never shows one file's
+      // draft for the other); with no selection the pre-g-112 root stands.
+      const mineWorkspaceRoot = typeof mineDir === 'string' && mineDir.length > 0
+        ? mineDir
+        : workspaceRootOfSession(wsSeat.items, sessionArg);
       const mineKey = mineDraftKeyOf(mineLayer, sessionArg, mineWorkspaceRoot);
       // The draft records the scope it was typed in as **data**, never as
       // localized copy: no key may be produced on the component's own path (a
@@ -1158,44 +1190,3 @@
       const mineState =
         mineStatus.kind === 'saving'
           ? 'saving'
-          : mineStatus.kind === 'saved'
-            ? 'saved'
-            : mineStatus.kind === 'error'
-              ? 'error'
-              : !mineConfigured && mineText.length === 0 && mineMode === RESERVED_SECTION_DEFAULT_MODE
-                ? 'unconfigured'
-                : mineStored !== mineText
-                    || (mineStoredMode ?? RESERVED_SECTION_DEFAULT_MODE) !== mineMode
-                  ? 'dirty'
-                  : 'idle';
-      // ---- Revision 9: the variable-substitution switch, as the host reports
-      // it. `effective` is what this session's assembly will do; the per-layer
-      // value is what the layer itself states, and `null` there means "states
-      // nothing", which is *not* the same as `false` (the workspace layer then
-      // inherits the user layer, §16.1).
-      const mineInterpolateInfo =
-        snapshot && snapshot.layers && snapshot.layers.interpolate ? snapshot.layers.interpolate : null;
-      const mineInterpolateOn = mineInterpolateInfo !== null && mineInterpolateInfo.effective === true;
-      const mineInterpolateStated = mineInterpolateInfo === null ? null : mineInterpolateInfo[mineLayer];
-      const mineInterpolateLocked = mineLayer === 'workspace' && sessionArg === null;
-      // Revision 12 (audit F4): the SAME fact as a name, which is what the three
-      // state controls select between: `inherit` is the absent key, `on`/`off`
-      // are the stated booleans. Deriving it here rather than in the tree keeps
-      // one source of truth for "what does this layer say".
-      const mineInterpolateState =
-        mineInterpolateStated === true ? 'on' : mineInterpolateStated === false ? 'off' : 'inherit';
-      // Revision 12 (audit F2/F5): what the host said about the layer the user is
-      // editing. A degraded layer contributes nothing to any assembly, so the
-      // panel has to say so where the text box is — the advanced tab's status
-      // block is one scroll too far for "your prompt is not in the prompt".
-      const mineLayerInfo =
-        snapshot && snapshot.layers
-          ? mineLayer === 'workspace'
-            ? snapshot.layers.workspace
-            : snapshot.layers.user
-          : null;
-      const mineLayerDisabled =
-        mineLayerInfo !== null && mineLayerInfo !== undefined && mineLayerInfo.enabled === false
-        && (mineLayer === 'user' || sessionArg !== null)
-          ? String(mineLayerInfo.reason ? mineLayerInfo.reason : '')
-          : null;

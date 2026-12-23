@@ -625,5 +625,8 @@
       inspOrder: 'order {order}',
       assemblyDeliveryBasisCommitted: 'The committed text already matches this section (unchanged step, nothing re-sent)',
       inspTabsLabel: 'Prompt injection views',
+      workspaceDirHeading: 'Workspace directory layers',
+      workspaceDirAria: 'Choose a workspace directory layer',
+      workspaceDirPrimary: 'Main directory',
     };
     Object.assign(LOCALE_DICTS, { en });

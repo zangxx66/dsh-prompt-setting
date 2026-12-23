@@ -625,5 +625,8 @@
       inspOrder: 'order {order}',
       assemblyDeliveryBasisCommitted: 'コミット済みのテキストがこのセクションと一致しています（変化なしのステップのため再送なし）',
       inspTabsLabel: 'プロンプト注入ビュー',
+      workspaceDirHeading: 'ワークスペースのディレクトリ層',
+      workspaceDirAria: 'ワークスペースのディレクトリ層を選択',
+      workspaceDirPrimary: 'メインディレクトリ',
     };
     Object.assign(LOCALE_DICTS, { ja });
