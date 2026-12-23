@@ -82,7 +82,10 @@ function mount(options = {}) {
   const routes = [];
   const registry = options.workspaces === undefined
     ? undefined
-    : { list: () => options.workspaces };
+    : {
+      list: () => options.workspaces,
+      ...(options.environments === undefined ? {} : { environments: options.environments }),
+    };
   const agents = new Map(
     (options.workspaces ?? []).flatMap((workspace) => (workspace.sessionIds ?? []).map((id) => [id, { id }])),
   );
@@ -2068,6 +2071,67 @@ test('stage2: an export never publishes an unregistered applied root, and its ow
   );
   assert.equal(fingerprint(victim.path), victimBefore, 'the victim is still untouched');
 });
+
+
+// #region g-111 — a 0.4 workspace row (no path) resolves through environments.mainDirectory
+
+test('stage2 g-111: export and import recognise a 0.4 workspace root through environments.mainDirectory', async () => {
+  const root = join(home, 'ws-env');
+  const rootPath = join(root, '.dsh-prompt-setting', 'overrides.json');
+  mkdirSync(join(root, '.dsh-prompt-setting'), { recursive: true });
+  writeFileSync(
+    rootPath,
+    `${JSON.stringify({ version: 1, overrides: [{ name: CUSTOM_SECTION_NAME, action: 'replace', text: 'ENV MINE' }] }, null, 2)}\n`,
+    'utf8',
+  );
+  const row = { id: 'ws-env', title: 'ws-env', defaultEnvironmentId: 'env-1', sessionIds: ['s-env'] };
+  const environments = { mainDirectory: (id) => (id === 'env-1' ? root : undefined) };
+  const { route } = mount({ workspaces: [row], environments });
+
+  const exported = json(await call(route, { url: EXPORT_PATH }));
+  assert.deepEqual(exported.workspaces.map((entry) => entry.root), [root]);
+  assert.deepEqual(exported.workspaces[0].overrides, [
+    { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'ENV MINE' },
+  ]);
+
+  const document = {
+    schema: exported.schema,
+    version: exported.version,
+    layers: { user: { overrides: [] } },
+    workspaces: [{
+      root,
+      enabled: true,
+      reason: null,
+      overrides: [{ name: CUSTOM_SECTION_NAME, action: 'replace', text: 'ENV RESTORED' }],
+    }],
+    presets: exported.presets,
+    preferences: exported.preferences,
+  };
+  const res = await call(route, { method: 'POST', url: `${IMPORT_PATH}?session=s-env`, body: JSON.stringify(document) });
+  assert.equal(res.statusCode, 200, JSON.stringify(json(res)));
+  assert.deepEqual(json(res).skipped, [], 'the 0.4 root is a registered root');
+  assert.deepEqual(JSON.parse(readFileSync(rootPath, 'utf8')).overrides, [
+    { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'ENV RESTORED' },
+  ]);
+
+  const stranger = join(home, 'stranger-env');
+  const strangerPath = join(stranger, '.dsh-prompt-setting', 'overrides.json');
+  const foreign = await call(route, {
+    method: 'POST',
+    url: IMPORT_PATH,
+    body: JSON.stringify({
+      schema: exported.schema,
+      version: exported.version,
+      layers: { user: { overrides: [] } },
+      workspaces: [{ root: stranger, enabled: true, reason: null, overrides: [{ name: CUSTOM_SECTION_NAME, action: 'replace', text: 'NO' }] }],
+    }),
+  });
+  assert.equal(foreign.statusCode, 200, JSON.stringify(json(foreign)));
+  assert.deepEqual(json(foreign).skipped.map((entry) => entry.layer), [`workspace:${stranger}`]);
+  assert.equal(existsSync(strangerPath), false, 'a root no mainDirectory names is skipped and never written');
+});
+
+// #endregion
 
 // #region g-074 R2 — the preference half is held to the route's own rule
 

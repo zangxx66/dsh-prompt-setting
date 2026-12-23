@@ -10,6 +10,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [Unreleased]
+
+**DSH 0.4 线重新声明（`>=0.2.3-0 <0.5.0-0`）与工作区环境 API 适配（g-111）。 /
+DSH 0.4 line re-declared and the workspace environment API adapted (g-111).**
+
+- **范围**：`engines.dsh` 与 `peerDependencies['@deepseek-ai/dsh']` 一起改为
+  `>=0.2.3-0 <0.5.0-0`（`index.js` 的 `DSH_PEER_RANGE_FALLBACK` 逐字一致）；0.2.3
+  下界保持不变，放行整条 0.3.x / 0.4.x（含已审计的 `0.4.0-alpha.1`），按 `-0` 上界
+  排除 `0.5.0-0`；`test/boot.test.mjs`、`test/host.test.mjs`、`scripts/check-compat.mjs`、
+  README / CONTRACT 同步。 **/ Both manifest fields and the boot fallback now read
+  `>=0.2.3-0 <0.5.0-0`: the whole 0.3.x / 0.4.x line (audited `0.4.0-alpha.1`
+  included) is admitted and `0.5.0-0` excluded.**
+- **工作区环境（0.4.0-alpha.1，workspace 存储域 v3）**：`Workspace.path` 被移除，
+  目录改为 `ctx.workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId)`
+  （默认环境主目录，与 `WorkspaceView.path` 一致）。`workspaceRootFor` /
+  `refreshWorkspaces` / `registeredWorkspaceRoots` 统一经 `core/workspace-root.js` 的
+  `workspaceRootOf` 解析，旧形状 `workspace.path` 保留为回退；`defaultEnvironmentId` /
+  `environments` 缺失或 `mainDirectory` 抛错时 fail-safe 降级并点名原因，不猜、不读写
+  别的目录。 **/ Workspace directories resolve from the default environment's main
+  directory, with the legacy `workspace.path` fallback and fail-safe degradation.**
+- **审计与测试**：逐条完成 0.4.0-alpha.1 与 v0.3.0-rc.1..rc.4 upgrade-guide 的影响
+  审计（NOTES.md §189）；新增 0.4 形状（无 `path`）、旧形状与降级用例，覆盖装配读取、
+  snapshot/overrides 读写往返以及 export/import 的 root 校验。 **/ The full guide
+  audit is NOTES.md §189; new tests cover both row shapes, degradations and the
+  export/import root check.**
+
 ## [0.3.2] - 2026-12-16
 
 **装配状态栏移动端改为「单行摘要 + 点开看详情」（g-109 返工）。 /

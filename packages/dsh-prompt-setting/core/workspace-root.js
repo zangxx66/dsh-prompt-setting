@@ -77,3 +77,62 @@ export function validateWorkspaceRoot(value, where = '"root"') {
   }
   return value;
 }
+
+/**
+ * Resolve one `workspaceRegistry.list()` row to the workspace directory whose
+ * `.dsh-prompt-setting/overrides.json` is that workspace's layer.
+ *
+ * DSH 0.4.0-alpha.1 (workspace store v3) dropped `Workspace.path`: a workspace
+ * now owns an environment and its directory is that default environment's
+ * main directory — `workspaceRegistry.environments.mainDirectory(
+ * workspace.defaultEnvironmentId)`, the value the Host also exposes as
+ * `WorkspaceView.path`. Runtimes 0.2.3–0.3.x still put the directory on the
+ * row as `path`; that shape stays the fallback, so both live on one code path.
+ *
+ * Never throws. A row that cannot be resolved yields `{root: null, reason}` with
+ * the cause (a missing `defaultEnvironmentId`, a missing
+ * `workspaceRegistry.environments`, a throwing `mainDirectory()`, …) so the
+ * caller can report it and skip the row. It never guesses another directory.
+ * @param workspace - one row from `workspaceRegistry.list()`.
+ * @param registry - the `workspaceRegistry` service, or undefined.
+ * @returns `{root, reason}`; `root` is null when no directory can be resolved.
+ */
+export function workspaceRootOf(workspace, registry) {
+  try {
+    if (workspace === null || typeof workspace !== 'object') {
+      return { root: null, reason: 'the workspaceRegistry row is not an object' };
+    }
+    const legacy = typeof workspace.path === 'string' && workspace.path.length > 0 ? workspace.path : null;
+    let reason = 'the workspace row has no defaultEnvironmentId';
+    const environmentId = workspace.defaultEnvironmentId;
+    if (typeof environmentId === 'string' && environmentId.length > 0) {
+      let environments = null;
+      let lookupFailed = false;
+      try {
+        environments = registry?.environments ?? null;
+      } catch (error) {
+        lookupFailed = true;
+        reason = `workspaceRegistry.environments is not readable: ${error?.message ?? String(error)}`;
+      }
+      if (!lookupFailed) {
+        if (environments === null) {
+          reason = 'workspaceRegistry.environments is not available';
+        } else if (typeof environments.mainDirectory !== 'function') {
+          reason = 'workspaceRegistry.environments.mainDirectory is not a function';
+        } else {
+          try {
+            const directory = environments.mainDirectory(environmentId);
+            if (typeof directory === 'string' && directory.length > 0) return { root: directory, reason: null };
+            reason = `workspaceRegistry.environments.mainDirectory(${JSON.stringify(environmentId)}) returned no directory`;
+          } catch (error) {
+            reason = `workspaceRegistry.environments.mainDirectory(${JSON.stringify(environmentId)}) failed: ${error?.message ?? String(error)}`;
+          }
+        }
+      }
+    }
+    if (legacy !== null) return { root: legacy, reason: null };
+    return { root: null, reason: `${reason}; the workspace row has no legacy path` };
+  } catch (error) {
+    return { root: null, reason: `workspace directory resolution failed: ${error?.message ?? String(error)}` };
+  }
+}
