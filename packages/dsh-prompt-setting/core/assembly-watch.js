@@ -341,8 +341,24 @@ export function createAssemblyWatch(options = {}) {
     if (own !== undefined) return own;
     const broadcast = pending.find(addressesEverySession);
     if (broadcast !== undefined) return broadcast;
-    if (typeof workspaceRoot !== 'string' || workspaceRoot.length === 0) return null;
-    const shared = pending.find((write) => rootScoped(write) === true && write.workspaceRoot === workspaceRoot);
+    // g-112: a session may span several ordered workspace directories; accept
+    // either the historic single root string or its whole root collection.
+    const roots = new Set();
+    if (typeof workspaceRoot === 'string' && workspaceRoot.length > 0) {
+      roots.add(workspaceRoot);
+    } else if (workspaceRoot !== null && workspaceRoot !== undefined && typeof workspaceRoot === 'object') {
+      try {
+        for (const root of workspaceRoot) {
+          if (typeof root === 'string' && root.length > 0) roots.add(root);
+        }
+      } catch {
+        // A non-iterable shape matches nothing below.
+      }
+    }
+    if (roots.size === 0) return null;
+    const shared = pending.find(
+      (write) => rootScoped(write) === true && roots.has(write.workspaceRoot),
+    );
     return shared ?? null;
   }
 
@@ -554,7 +570,7 @@ export function createAssemblyWatch(options = {}) {
    * unscoped assembly, or a profile without the registry). A session whose root
    * cannot be resolved still sees its own writes and the user layer; it just
    * cannot see another session's workspace-layer write.
-   * @param input - `{sessionId, workspaceRoot, configuredText, segmentText, at}`.
+   * @param input - `{sessionId, workspaceRoot, workspaceRoots, configuredText, segmentText, at}`.
    * @returns the notice this assembly produced, or null.
    */
   function observeAssembly(input) {
@@ -567,6 +583,13 @@ export function createAssemblyWatch(options = {}) {
       const workspaceRoot = typeof input?.workspaceRoot === 'string' && input.workspaceRoot.length > 0
         ? input.workspaceRoot
         : null;
+      const roots = new Set();
+      if (workspaceRoot !== null) roots.add(workspaceRoot);
+      if (Array.isArray(input?.workspaceRoots)) {
+        for (const root of input.workspaceRoots) {
+          if (typeof root === 'string' && root.length > 0) roots.add(root);
+        }
+      }
       const record = recordFor(sessionId);
       // A candidate that survived into the *next* assembly was never settled by a
       // header: resolve it before this assembly's own evidence replaces
@@ -599,7 +622,7 @@ export function createAssemblyWatch(options = {}) {
         surfaceOp: null,
       };
 
-      const write = writeFor(sessionId, workspaceRoot, record.consumedWriteSeq);
+      const write = writeFor(sessionId, roots, record.consumedWriteSeq);
       const hasPendingWrite = write !== null && write.seq > record.consumedWriteSeq;
 
       if (hasPendingWrite === true) {

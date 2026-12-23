@@ -400,6 +400,14 @@
       // layer is global, so moving the selector must not re-fetch — let alone
       // re-slice — a log the scope cannot describe.
       const historyScopeArg = historyLayer === 'workspace' ? historyScopeValue : '';
+      // g-112 review B1: the history scope is its own workspace selector. A
+      // directory chosen for the page scope only belongs to this request when
+      // that selector names the same workspace (then its layers contain it);
+      // another workspace's scope falls back to its main directory.
+      const historyDirArg = mineDir !== null && sessionArg !== null && historyScopeArg.length > 0
+        && sameWorkspaceScope(wsSeat.items, sessionArg, historyScopeArg)
+        ? mineDir
+        : null;
       useLayoutEffect(() => {
         if (tab !== 'history') return undefined;
         const measure = () => {
@@ -550,6 +558,13 @@
         return `${advancedScopeOwner.label} · ${sessionName}`;
       })();
       const advancedScopeArg = advancedScopeValue.length > 0 ? advancedScopeValue : null;
+      // g-112 review B1: same rule as history — the advanced selector's own
+      // workspace scope, not the page's, decides whether the selected directory
+      // applies. Another workspace keeps its main-directory behaviour.
+      const advancedDirArg = mineDir !== null && sessionArg !== null && advancedScopeArg !== null
+        && sameWorkspaceScope(wsSeat.items, sessionArg, advancedScopeArg)
+        ? mineDir
+        : null;
       const advancedScopeMatches = (() => {
         const needle = normalizeNeedle(advancedScopeSearch);
         if (needle.length === 0) return advancedScopes.options;
@@ -771,14 +786,17 @@
       const advancedReadRef = React.useRef(null);
       React.useEffect(() => {
         if (tab !== 'advanced') return undefined;
-        const scopeKey = advancedScopeArg === null ? '' : advancedScopeArg;
+        const scopeKey = `${advancedScopeArg === null ? '' : advancedScopeArg}|${advancedDirArg ?? ''}`;
         const read = advancedReadRef.current;
         if (read !== null && read.scope === scopeKey && read.reload === reload) return undefined;
         const sameScope = read !== null && read.scope === scopeKey;
         let cancelled = false;
         setAdvancedOvs((current) => ({ phase: 'loading', data: sameScope ? current.data : null, error: null }));
         setAdvancedSnap((current) => ({ phase: 'loading', data: sameScope ? current.data : null, error: null }));
-        const query = scopeKey === '' ? '' : `?session=${encodeURIComponent(scopeKey)}`;
+        const queryParts = [];
+        if (advancedScopeArg !== null) queryParts.push(`session=${encodeURIComponent(advancedScopeArg)}`);
+        if (advancedDirArg !== null) queryParts.push(`dir=${encodeURIComponent(advancedDirArg)}`);
+        const query = queryParts.length === 0 ? '' : `?${queryParts.join('&')}`;
         const run = async () => {
           const overrides = await requestJson(`${OVERRIDES_PATH}${query}`);
           if (cancelled) return;
@@ -800,7 +818,7 @@
         return () => {
           cancelled = true;
         };
-      }, [tab, advancedScopeArg, reload]);
+      }, [tab, advancedScopeArg, advancedDirArg, reload]);
 
       // The assembly-status read belongs to 「高级」: since g-065 that tab owns
       // the two-layer observation block (its own chunk renders it), so the read
@@ -955,12 +973,12 @@
           setHist({ phase: 'idle', data: null, error: null });
           return undefined;
         }
-        const readKey = `${historyLayer}|${historyScopeArg}|${historyOffset}`;
+        const readKey = `${historyLayer}|${historyScopeArg}|${historyOffset}|${historyDirArg ?? ''}`;
         const read = historyReadRef.current;
         if (read !== null && read.key === readKey && read.reload === reload) return undefined;
         let cancelled = false;
         setHist((current) => ({ ...current, phase: 'loading' }));
-        const query = `${historyScopeQuery(historyLayer, historyScopeArg)}&offset=${historyOffset}`;
+        const query = `${historyScopeQuery(historyLayer, historyScopeArg, historyDirArg)}&offset=${historyOffset}`;
         const run = async () => {
           const result = await requestJson(`${HISTORY_PATH}?${query}`);
           if (cancelled) return;
@@ -975,7 +993,7 @@
         return () => {
           cancelled = true;
         };
-      }, [tab, historyLayer, historyScopeArg, historyOffset, reload]);
+      }, [tab, historyLayer, historyScopeArg, historyOffset, historyDirArg, reload]);
 
       const snapshot = snap.data;
       // g-038: the paging numbers of the last log read (the host's own page
@@ -1172,23 +1190,3 @@
       const mineState =
         mineStatus.kind === 'saving'
           ? 'saving'
-          : mineStatus.kind === 'saved'
-            ? 'saved'
-            : mineStatus.kind === 'error'
-              ? 'error'
-              : !mineConfigured && mineText.length === 0 && mineMode === RESERVED_SECTION_DEFAULT_MODE
-                ? 'unconfigured'
-                : mineStored !== mineText
-                    || (mineStoredMode ?? RESERVED_SECTION_DEFAULT_MODE) !== mineMode
-                  ? 'dirty'
-                  : 'idle';
-      // ---- Revision 9: the variable-substitution switch, as the host reports
-      // it. `effective` is what this session's assembly will do; the per-layer
-      // value is what the layer itself states, and `null` there means "states
-      // nothing", which is *not* the same as `false` (the workspace layer then
-      // inherits the user layer, §16.1).
-      const mineInterpolateInfo =
-        snapshot && snapshot.layers && snapshot.layers.interpolate ? snapshot.layers.interpolate : null;
-      const mineInterpolateOn = mineInterpolateInfo !== null && mineInterpolateInfo.effective === true;
-      const mineInterpolateStated = mineInterpolateInfo === null ? null : mineInterpolateInfo[mineLayer];
-      const mineInterpolateLocked = mineLayer === 'workspace' && sessionArg === null;

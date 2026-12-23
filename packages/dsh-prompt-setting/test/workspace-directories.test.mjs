@@ -164,3 +164,26 @@ test('g-112 kernel: effectiveInterpolateStack follows the last layer that states
   assert.equal(effectiveInterpolateStack(on, [none, none]), true, 'nothing above inherits the user');
   assert.equal(effectiveInterpolateStack(none, [none]), false);
 });
+
+test('g-112 kernel: directory dedupe normalises separators, dot segments and drive-letter case', () => {
+  const registry = {
+    environments: {
+      get(id) {
+        return environment(id, [
+          { kind: 'dir', path: '/a//b' },
+          { kind: 'dir', path: '/a/b/' },
+          { kind: 'dir', path: '/a/./b' },
+          { kind: 'dir', path: '/a/b' },
+          { kind: 'dir', path: 'C:\\Dir\\\\Sub' },
+          { kind: 'dir', path: 'c:/Dir/Sub/' },
+        ]);
+      },
+    },
+  };
+  const resolved = workspaceDirectoriesOf({ defaultEnvironmentId: 'env' }, registry);
+  assert.deepEqual(
+    resolved.directories.map((entry) => entry.root),
+    ['/a//b', 'C:\\Dir\\\\Sub'],
+    'the first spelling is kept and each equivalent shape participates once',
+  );
+});

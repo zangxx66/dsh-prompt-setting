@@ -1,4 +1,24 @@
 // 本文件是 client.js 的片段，不是独立模块，不得单独 parse/lint/执行。
+          return;
+        }
+        const preset = result.payload && result.payload.preset ? result.payload.preset : null;
+        // Keep the written entry as the editor's draft (so a re-open starts from
+        // what the library now holds), and close the dialog: the save is done,
+        // and the refreshed list is what the reader came back for.
+        if (preset !== null) {
+          setPresetDraft({
+            id: preset.id,
+            name: typeof preset.name === 'string' ? preset.name : '',
+            action: preset.action === 'append' ? 'append' : 'replace',
+            text: typeof preset.text === 'string' ? preset.text : '',
+            tagIds: Array.isArray(preset.tagIds) ? preset.tagIds.slice() : [],
+          });
+        }
+        setPresetStatus({ kind: 'saved', error: null });
+        setPresetDialog(null);
+        setNotice({ tone: 'success', text: t('presetSavedNotice') });
+        setReload((value) => value + 1);
+      };
       const deletePreset = async (id) => {
         setPresetStatus({ kind: 'saving', error: null });
         setBusy(true);
@@ -241,6 +261,9 @@
         selectWorkspaceDirectory: (id) => {
           setMineLayer('workspace');
           setMineDir(typeof id === 'string' && id.length > 0 ? id : null);
+          // A different directory is a different history/diff file: a selected
+          // seq, offset or open modal from the old file must not survive.
+          resetHistoryView();
           setMineWarnings([]);
           setMineStatus({ kind: 'idle', error: null });
         },

@@ -1100,6 +1100,13 @@ function mount(ctx, config, cleanups) {
      * back to the workspace's default environment).
      */
     sessionEnvironments: new Map(),
+    /**
+     * g-112 performance rework: the SessionHeader index built once per
+     * registry refresh (`sessionId → header`). `environmentRecordOfSession`
+     * consults this O(1) map instead of scanning every workspace's
+     * `getSessionHeaders()` per session (which made a refresh O(S²)).
+     */
+    sessionHeaders: new Map(),
     /** Last assembly observation per scope key: `{seq, registered, downstream}`. */
     records: new Map(),
     /**
@@ -1303,24 +1310,32 @@ function mount(ctx, config, cleanups) {
   }
 
   /**
-   * The Session header of a session, when its workspace exposes one.
+   * Build the `sessionId → SessionHeader` index of one registry snapshot.
+   * Every refresh pass calls this once, so the per-session environment lookup
+   * is O(1) instead of scanning all workspaces' `getSessionHeaders()` per
+   * session (the O(S²) the review measured on 1000–4000 sessions).
+   * @param workspaces - the current workspace rows.
+   * @returns the new index map.
+   */
+  function indexSessionHeaders(workspaces) {
+    const index = new Map();
+    for (const workspace of Array.isArray(workspaces) ? workspaces : []) {
+      for (const header of workspaceSessionHeaders(workspace)) {
+        if (!index.has(header.id)) index.set(header.id, header);
+      }
+    }
+    state.sessionHeaders = index;
+    return index;
+  }
+
+  /**
+   * The Session header of a session, from the index built by the refresh.
    * @param sessionId - the session id.
    * @returns the header, or null.
    */
   function sessionHeaderFor(sessionId) {
-    const registry = workspaceRegistry();
-    if (registry === undefined || typeof registry.list !== 'function') return null;
-    let list;
-    try {
-      list = registry.list();
-    } catch {
-      return null;
-    }
-    for (const workspace of Array.isArray(list) ? list : []) {
-      const header = workspaceSessionHeaders(workspace).find((candidate) => candidate.id === sessionId);
-      if (header !== undefined) return header;
-    }
-    return null;
+    const index = state.sessionHeaders;
+    return index instanceof Map ? index.get(sessionId) ?? null : null;
   }
 
   /**
@@ -1419,34 +1434,52 @@ function mount(ctx, config, cleanups) {
    * @returns `{kind: 'recorded'|'none'|'invalid'|'unavailable', id, reason}`.
    */
   function environmentRecordFromSession(session) {
-    let failure = null;
+    let view = null;
+    let viewThrew = null;
     try {
-      const view = typeof session.readonlyView === 'function' ? session.readonlyView() : null;
-      if (view !== null && view !== undefined && typeof view.getState === 'function') {
-        let entry;
-        try {
-          entry = view.getState('environment');
-        } catch (error) {
-          failure = `the session environment projection is unreadable: ${error?.message ?? String(error)}`;
-          entry = undefined;
-        }
-        if (entry !== undefined && entry !== null) {
-          if (entry.meta?.error === true) {
-            failure = `the session environment projection failed: ${entry.error?.message ?? String(entry.error ?? 'unknown error')}`;
-          } else {
-            const record = environmentRecordFromValue(entry.value);
-            if (record.kind !== 'none') return record;
-            // A null projection value is "no record"; the event scan below is
-            // the same committed log and can still answer when getState threw.
-          }
-        }
-      }
+      view = typeof session.readonlyView === 'function' ? session.readonlyView() : null;
     } catch (error) {
-      failure = `the session environment projection is unreadable: ${error?.message ?? String(error)}`;
+      viewThrew = error;
+      view = null;
+    }
+    // g-112 rework: the normal path is the non-deprecated readonlyView state
+    // reader. The deprecated synchronous event reads are only a fallback for an
+    // old host / test double whose readonlyView has no state reader.
+    if (view !== null && view !== undefined && typeof view.getState === 'function') {
+      let entry;
+      try {
+        entry = view.getState('environment');
+      } catch (error) {
+        return {
+          kind: 'unavailable',
+          id: null,
+          reason: `the session environment projection is unreadable: ${error?.message ?? String(error)}`,
+        };
+      }
+      // `null` is the registered projection saying "no record" (authoritative).
+      // `undefined` means the key is not registered at all: the contract's
+      // "otherwise the last committed event" fallback still applies (review N2).
+      if (entry === null) return { kind: 'none', id: null, reason: null };
+      if (entry !== undefined) {
+        if (entry.meta?.error === true) {
+          return {
+            kind: 'unavailable',
+            id: null,
+            reason: `the session environment projection failed: ${entry.error?.message ?? String(entry.error ?? 'unknown error')}`,
+          };
+        }
+        return environmentRecordFromValue(entry.value);
+      }
     }
     const scanned = lastEnvironmentChangeEvent(session);
     if (scanned.event !== null) return environmentRecordFromEvent(scanned.event);
-    if (failure !== null) return { kind: 'unavailable', id: null, reason: failure };
+    if (viewThrew !== null) {
+      return {
+        kind: 'unavailable',
+        id: null,
+        reason: `the session environment projection is unreadable: ${viewThrew?.message ?? String(viewThrew)}`,
+      };
+    }
     if (scanned.failed) {
       return { kind: 'unavailable', id: null, reason: `the session environment record is unreadable: ${scanned.reason ?? 'event scan failed'}` };
     }
@@ -1852,6 +1885,20 @@ function mount(ctx, config, cleanups) {
     } catch {
       return 0;
     }
+    const workspaces = Array.isArray(list) ? list : [];
+    indexSessionHeaders(workspaces);
+    const idsByWorkspace = new Map();
+    const activeSessions = new Set();
+    for (const workspace of workspaces) {
+      const sessionIds = workspaceSessionIdsOf(workspace);
+      idsByWorkspace.set(workspace, sessionIds);
+      for (const sessionId of sessionIds) activeSessions.add(sessionId);
+    }
+    // g-112 performance/leak rework: a removed member's cached environment
+    // record does not outlive this refresh; `session/disposed` also drops it.
+    for (const sessionId of [...state.sessionEnvironments.keys()]) {
+      if (!activeSessions.has(sessionId)) state.sessionEnvironments.delete(sessionId);
+    }
     const seen = new Set();
     const inspect = (resolved) => {
       for (const entry of resolved.directories) {
@@ -1862,9 +1909,9 @@ function mount(ctx, config, cleanups) {
         loadWorkspace(entry.root);
       }
     };
-    for (const workspace of Array.isArray(list) ? list : []) {
+    for (const workspace of workspaces) {
       inspect(workspaceDirectoriesOf(workspace, registry));
-      const sessionIds = workspaceSessionIdsOf(workspace);
+      const sessionIds = idsByWorkspace.get(workspace) ?? [];
       const extra = new Set();
       for (const sessionId of sessionIds) {
         if (typeof sessionId !== 'string' || sessionId.length === 0) continue;
@@ -1891,12 +1938,15 @@ function mount(ctx, config, cleanups) {
    * the default environment). A failed read is `kind:'unavailable'` with its
    * named cause.
    *
-   * Called from the route handler before `refreshLayers()` so the synchronous
-   * layer refresh can resolve the cold session's environment directories. It
-   * never runs from the assembly waterfall (CONTRACT §5.5).
+   * Called by a handler for the session the request actually references
+   * (`refreshColdSessionEnvironments([sessionId])`), and without a filter only
+   * by the full-root entry points (export / import / delete-preset). It never
+   * runs from the assembly waterfall (CONTRACT §5.5) and never reads a cold
+   * log for a session this request did not name.
+   * @param only - optional session id or ids; null/omitted means all members.
    * @returns nothing.
    */
-  async function refreshColdSessionEnvironments() {
+  async function refreshColdSessionEnvironments(only = null) {
     const registry = workspaceRegistry();
     if (registry === undefined || typeof registry.list !== 'function') return;
     let list;
@@ -1905,12 +1955,18 @@ function mount(ctx, config, cleanups) {
     } catch {
       return;
     }
+    const workspaces = Array.isArray(list) ? list : [];
+    indexSessionHeaders(workspaces);
+    const wanted = only === null
+      ? null
+      : new Set((Array.isArray(only) ? only : [only]).filter((id) => typeof id === 'string' && id.length > 0));
     const sessionQuery = optionalService('sessionQuery');
     const hasQuery = sessionQuery !== null && typeof sessionQuery.readSession === 'function';
     const seen = new Set();
-    for (const workspace of Array.isArray(list) ? list : []) {
+    for (const workspace of workspaces) {
       for (const sessionId of workspaceSessionIdsOf(workspace)) {
         if (typeof sessionId !== 'string' || sessionId.length === 0) continue;
+        if (wanted !== null && !wanted.has(sessionId)) continue;
         if (seen.has(sessionId)) continue;
         seen.add(sessionId);
         const known = state.sessionEnvironments.get(sessionId);
@@ -1976,6 +2032,19 @@ function mount(ctx, config, cleanups) {
         }
       }
     }
+  }
+
+  /**
+   * Hydrate the one cold Session a request actually names. The id comes from
+   * the query/body the handler is about to resolve; a live Session is skipped
+   * (its projection is read directly), and an id that names no workspace
+   * member does nothing here — the resolver will still report it.
+   * @param sessionId - the referenced session id, or null.
+   * @returns nothing.
+   */
+  async function ensureColdSessionEnvironment(sessionId) {
+    if (typeof sessionId !== 'string' || sessionId.length === 0) return;
+    await refreshColdSessionEnvironments([sessionId]);
   }
 
   /**
@@ -2567,12 +2636,20 @@ function mount(ctx, config, cleanups) {
       // A profile without the registry, or a session it does not list yet, yields
       // `null` here: the assembly still observes its own writes and the user
       // layer, and the watch never throws on the missing fact.
-      const workspaceRoot = workspaceRootFor(sessionId).root;
+      const resolvedLayers = sessionWorkspaceLayers(sessionId, { cacheOnly: true });
+      const workspaceRoot = resolvedLayers.mainRoot;
+      const workspaceRoots = resolvedLayers.directories
+        .filter((layer) => layer.id !== null && typeof layer.root === 'string' && layer.root.length > 0)
+        .map((layer) => layer.root);
+      if (workspaceRoot !== null && !workspaceRoots.includes(workspaceRoot)) workspaceRoots.push(workspaceRoot);
       assemblyWatch.observeAssembly({
         sessionId,
         // `null` when it cannot be resolved; the watch matches root-scoped writes
         // only against a real root (g-091).
         workspaceRoot,
+        // g-112: every directory root this session's environment layers read,
+        // so a write to an additional directory matches the next assembly.
+        workspaceRoots,
         // The config this assembly resolved — "what the user set in this plugin",
         // independent of whether it reached the rendered section.
         configuredText: configuredTextOf(input.resolved?.overrides, CUSTOM_SECTION_NAME),
@@ -2813,6 +2890,8 @@ function mount(ctx, config, cleanups) {
     } catch {
       return null;
     }
+    const workspaces = Array.isArray(list) ? list : [];
+    indexSessionHeaders(workspaces);
     const roots = new Set();
     const add = (resolved) => {
       for (const entry of resolved.directories) {
@@ -2821,7 +2900,7 @@ function mount(ctx, config, cleanups) {
         roots.add(entry.root);
       }
     };
-    for (const workspace of Array.isArray(list) ? list : []) {
+    for (const workspace of workspaces) {
       add(workspaceDirectoriesOf(workspace, registry));
       const sessionIds = workspaceSessionIdsOf(workspace);
       const extra = new Set();
@@ -2930,6 +3009,7 @@ function mount(ctx, config, cleanups) {
    */
   async function handleSnapshot(url, res) {
     const sessionId = url.searchParams.get('session');
+    await ensureColdSessionEnvironment(sessionId);
     const directory = directoryParamOf(url, null);
     const workspace = workspaceContext(sessionId, directory);
     const userConfig = state.user.config ?? emptyConfig();
@@ -3049,7 +3129,8 @@ function mount(ctx, config, cleanups) {
    * @param url - the parsed request URL.
    * @param res - the Node response.
    */
-  function handleReadOverrides(url, res) {
+  async function handleReadOverrides(url, res) {
+    await ensureColdSessionEnvironment(url.searchParams.get('session'));
     const workspace = workspaceContext(url.searchParams.get('session'), directoryParamOf(url, null));
     const userConfig = state.user.config ?? emptyConfig();
     const workspaceConfigs = workspace.directories
@@ -3244,9 +3325,10 @@ function mount(ctx, config, cleanups) {
    * @param url - the parsed request URL.
    * @param res - the Node response.
    */
-  function handleHistory(url, res) {
+  async function handleHistory(url, res) {
     const layer = url.searchParams.get('layer');
     const { sessionFilter, scopeSession } = readScopeOf(url);
+    await ensureColdSessionEnvironment(scopeSession);
     const view = layerFor(layer, scopeSession, directoryParamOf(url, null));
     const history = readLayerHistory(view.path ?? userConfigPath());
     const pageLimit = resolvePageLimit(url.searchParams.get('limit'));
@@ -3304,7 +3386,12 @@ function mount(ctx, config, cleanups) {
    * @param url - the parsed request URL.
    * @param res - the Node response.
    */
-  function handleExport(url, res) {
+  async function handleExport(url, res) {
+    // The export document carries **every** directory layer of every
+    // workspace, so this full-root entry point hydrates every cold member once
+    // and then rebuilds the synchronous layer cache.
+    await refreshColdSessionEnvironments();
+    refreshWorkspaces();
     const requested = url.searchParams.get('layer');
     const names = requested === null || requested.length === 0 ? EXPORT_LAYERS.slice() : [requested];
     for (const name of names) {
@@ -3454,9 +3541,10 @@ function mount(ctx, config, cleanups) {
    * @param url - the parsed request URL.
    * @param res - the Node response.
    */
-  function handleDiff(url, res) {
+  async function handleDiff(url, res) {
     const layer = url.searchParams.get('layer');
     const { sessionFilter, scopeSession } = readScopeOf(url);
+    await ensureColdSessionEnvironment(scopeSession);
     const fromRaw = url.searchParams.get('from');
     const toRaw = url.searchParams.get('to');
     if ((fromRaw === null || fromRaw.length === 0) && (toRaw === null || toRaw.length === 0)) {
@@ -3525,6 +3613,7 @@ function mount(ctx, config, cleanups) {
     const sessionFilter = clean(body?.session) ?? clean(url.searchParams.get('session'));
     const workspaceScope = clean(body?.workspace) ?? clean(url.searchParams.get('workspace'));
     const scopeSession = sessionFilter ?? workspaceScope;
+    await ensureColdSessionEnvironment(scopeSession);
     const target = targetFor(layer, scopeSession, directoryParamOf(url, body));
     const current = writableConfig(target.path);
     const history = readLayerHistory(target.path);
@@ -3659,6 +3748,11 @@ function mount(ctx, config, cleanups) {
     const sessionId = typeof body?.session === 'string' && body.session.length > 0
       ? body.session
       : url.searchParams.get('session');
+    // The import validates every `workspaces[].root` and every applied preset
+    // root, so it is a full-root entry point: hydrate all cold members once
+    // with the current member enumeration before the synchronous root check.
+    await refreshColdSessionEnvironments();
+    refreshWorkspaces();
 
     // Resolve and validate every target before a single byte is written. A
     // workspace that cannot be resolved throws here, with nothing staged — but
@@ -4677,8 +4771,9 @@ function mount(ctx, config, cleanups) {
    * @param url - the parsed request URL.
    * @param res - the Node response.
    */
-  function handleReadInterpolate(url, res) {
+  async function handleReadInterpolate(url, res) {
     const sessionId = url.searchParams.get('session');
+    await ensureColdSessionEnvironment(sessionId);
     const workspace = workspaceContext(sessionId, directoryParamOf(url, null));
     const workspaceConfigs = workspace.directories
       .filter((layer) => layer.enabled === true && layer.config !== null)
@@ -4735,6 +4830,7 @@ function mount(ctx, config, cleanups) {
     const sessionId = typeof body?.session === 'string' && body.session.length > 0
       ? body.session
       : url.searchParams.get('session');
+    await ensureColdSessionEnvironment(sessionId);
     const target = targetFor(layer, sessionId, directoryParamOf(url, body));
     const current = writableConfig(target.path);
     const next = withState(current, nextState);
@@ -4823,6 +4919,7 @@ function mount(ctx, config, cleanups) {
     const sessionId = typeof body?.session === 'string' && body.session.length > 0
       ? body.session
       : url.searchParams.get('session');
+    await ensureColdSessionEnvironment(sessionId);
     const target = targetFor(layer, sessionId, directoryParamOf(url, body));
     const current = writableConfig(target.path);
     const at = current.overrides.findIndex((entry) => entry.name === override.name);
@@ -4891,7 +4988,7 @@ function mount(ctx, config, cleanups) {
    * @param url - the parsed request URL.
    * @param res - the Node response.
    */
-  function handleDeleteOverride(url, res) {
+  async function handleDeleteOverride(url, res) {
     const layer = url.searchParams.get('layer');
     const sessionId = url.searchParams.get('session');
     const directory = directoryParamOf(url, null);
@@ -4900,6 +4997,7 @@ function mount(ctx, config, cleanups) {
     if (!LAYERS.includes(layer)) {
       throw new OverrideError('unknown-layer', `"layer" must be one of ${LAYERS.join(', ')}`);
     }
+    await ensureColdSessionEnvironment(sessionId);
     const reset = url.searchParams.get('reset') === 'true';
     const legacy = url.searchParams.get('legacy') === 'true';
     if (reset && legacy) {
@@ -5152,10 +5250,11 @@ function mount(ctx, config, cleanups) {
    * @param url - the parsed request URL.
    * @param res - the Node response.
    */
-  function handleReadPresets(url, res) {
+  async function handleReadPresets(url, res) {
     const file = presetsFile();
     const sessionId = url.searchParams.get('session');
-    const root = typeof sessionId === 'string' && sessionId.length > 0 ? workspaceRootFor(sessionId).root : null;
+    await ensureColdSessionEnvironment(sessionId);
+    const root = typeof sessionId === 'string' && sessionId.length > 0 ? workspaceContext(sessionId).root : null;
     sendJson(res, 200, {
       ok: true,
       path: file.path,
@@ -5329,7 +5428,7 @@ function mount(ctx, config, cleanups) {
    * @param url - the parsed request URL.
    * @param res - the Node response.
    */
-  function handleDeletePreset(url, res) {
+  async function handleDeletePreset(url, res) {
     const raw = url.searchParams.get('id');
     if (raw === null || raw.length === 0) {
       throw fail('missing-id', 'query parameter "id" is required');
@@ -5340,6 +5439,10 @@ function mount(ctx, config, cleanups) {
       throw fail('preset-not-found', `no preset with id ${JSON.stringify(id)}`, 404);
     }
     const affected = appliedRootsOf(file.document, id);
+    // A preset deletion validates every applied root and restores each layer;
+    // it is a full-root entry point, so hydrate every cold member first.
+    await refreshColdSessionEnvironments();
+    refreshWorkspaces();
     // g-074 R1: the roots to restore come from the **library file**, not from a
     // document this request validated, so they get the same registry check every
     // other write path applies (`assertKnownWorkspaceRoot`). Without it a record
@@ -5547,6 +5650,7 @@ function mount(ctx, config, cleanups) {
     }
     const presetId = validatePresetId(rawPresetId);
     const sessionId = presetSessionOf(body, url);
+    await ensureColdSessionEnvironment(sessionId);
     const target = targetFor('workspace', sessionId, directoryParamOf(url, body));
     const current = writableConfig(target.path);
     const file = writablePresets();
@@ -5662,6 +5766,7 @@ function mount(ctx, config, cleanups) {
     }
     const presetId = validatePresetId(rawPresetId);
     const sessionId = presetSessionOf(body, url);
+    await ensureColdSessionEnvironment(sessionId);
     const target = targetFor('workspace', sessionId, directoryParamOf(url, body));
     const current = writableConfig(target.path);
     const file = writablePresets();
@@ -5790,11 +5895,6 @@ function mount(ctx, config, cleanups) {
             // `interpolate: false` and never moves, and a turn's expansion is
             // decided per assembly from the config that assembly resolves.
             await ensureVariables();
-            // g-112 rework: a cold (persisted, not live) session read by the
-            // page has no `sessions.get()` entry; hydrate its `environment`
-            // projection from the persisted cache/log before the synchronous
-            // layer refresh below.
-            await refreshColdSessionEnvironments();
             refreshLayers();
             if (url.pathname === PING_PATH) {
               // Same request that probes also reports: the browser half appends
@@ -5831,11 +5931,11 @@ function mount(ctx, config, cleanups) {
               return;
             }
             if (url.pathname === HISTORY_PATH) {
-              handleHistory(url, res);
+              await handleHistory(url, res);
               return;
             }
             if (url.pathname === DIFF_PATH) {
-              handleDiff(url, res);
+              await handleDiff(url, res);
               return;
             }
             if (url.pathname === ROLLBACK_PATH) {
@@ -5843,7 +5943,7 @@ function mount(ctx, config, cleanups) {
               return;
             }
             if (url.pathname === EXPORT_PATH) {
-              handleExport(url, res);
+              await handleExport(url, res);
               return;
             }
             if (url.pathname === IMPORT_PATH) {
@@ -5888,8 +5988,8 @@ function mount(ctx, config, cleanups) {
               // id, edit with one), `DELETE ?id=` removes one entry; neither
               // touches a layer, so neither takes a session.
               if (req.method === 'PUT') await handleWritePreset(req, res);
-              else if (req.method === 'DELETE') handleDeletePreset(url, res);
-              else handleReadPresets(url, res);
+              else if (req.method === 'DELETE') await handleDeletePreset(url, res);
+              else await handleReadPresets(url, res);
               return;
             }
             if (url.pathname === PRESETS_TAGS_PATH) {
@@ -5919,18 +6019,18 @@ function mount(ctx, config, cleanups) {
             }
             if (url.pathname === INTERPOLATE_PATH) {
               if (req.method === 'PUT') await handleWriteInterpolate(req, url, res);
-              else handleReadInterpolate(url, res);
+              else await handleReadInterpolate(url, res);
               return;
             }
             if (req.method === 'GET') {
-              handleReadOverrides(url, res);
+              await handleReadOverrides(url, res);
               return;
             }
             if (req.method === 'PUT') {
               await handleWriteOverride(req, url, res);
               return;
             }
-            handleDeleteOverride(url, res);
+            await handleDeleteOverride(url, res);
           } catch (error) {
             if (error instanceof OverrideError) {
               sendJson(res, error.status, { ok: false, code: error.code, message: error.message });
@@ -6040,7 +6140,13 @@ function mount(ctx, config, cleanups) {
     () => ctx.on('session/disposed', (session) => {
       try {
         const sessionId = session !== null && typeof session === 'object' && typeof session.id === 'string' ? session.id : null;
-        if (sessionId !== null) assemblyWatch.disposeSession(sessionId);
+        if (sessionId !== null) {
+          assemblyWatch.disposeSession(sessionId);
+          // g-112 performance/leak rework: the cached cold environment record
+          // (and its header) does not outlive the Session.
+          state.sessionEnvironments.delete(sessionId);
+          state.sessionHeaders.delete(sessionId);
+        }
       } catch {
         // Fail open.
       }

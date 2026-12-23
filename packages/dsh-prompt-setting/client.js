@@ -4497,12 +4497,17 @@ window.__ModuleLoader__.load({
      * writes, so one workspace's log is read whole.
      * @param layer - `user` | `workspace`.
      * @param scopeSession - the session id resolving the scope, or ''.
-     * @returns `layer=…[&workspace=…]`.
+     * @param directoryId - the selected directory-layer id, or null/undefined
+     *   for the main directory (g-112; only sent for the workspace layer).
+     * @returns `layer=…[&workspace=…][&dir=…]`.
      */
-    function historyScopeQuery(layer, scopeSession) {
+    function historyScopeQuery(layer, scopeSession, directoryId) {
       const parts = [`layer=${encodeURIComponent(layer)}`];
       if (layer === 'workspace' && typeof scopeSession === 'string' && scopeSession.length > 0) {
         parts.push(`workspace=${encodeURIComponent(scopeSession)}`);
+      }
+      if (layer === 'workspace' && typeof directoryId === 'string' && directoryId.length > 0) {
+        parts.push(`dir=${encodeURIComponent(directoryId)}`);
       }
       return parts.join('&');
     }
@@ -4883,6 +4888,35 @@ window.__ModuleLoader__.load({
       if (owner === undefined) return null;
       const path = typeof owner.path === 'string' ? owner.path.trim() : '';
       return path.length > 0 ? path : null;
+    }
+
+    /**
+     * Whether two session ids resolve to the **same workspace** in the
+     * workspace seat (g-112 review B1). History and「高级」have their own
+     * workspace-shaped scope, whose option value is one representative session
+     * of the workspace; a directory chosen for session A belongs to that
+     * workspace scope, not to another workspace's.
+     * @param items - the workspace seat's items.
+     * @param leftSessionId - first session id.
+     * @param rightSessionId - second session id.
+     * @returns true when both name members of one workspace (or are equal).
+     */
+    function sameWorkspaceScope(items, leftSessionId, rightSessionId) {
+      if (leftSessionId === rightSessionId) return true;
+      if (typeof leftSessionId !== 'string' || leftSessionId.length === 0) return false;
+      if (typeof rightSessionId !== 'string' || rightSessionId.length === 0) return false;
+      const list = Array.isArray(items) ? items : [];
+      const left = list.findIndex(
+        (workspace) =>
+          workspace !== null && workspace !== undefined
+          && Array.isArray(workspace.sessionIds) && workspace.sessionIds.includes(leftSessionId),
+      );
+      if (left < 0) return false;
+      return list.findIndex(
+        (workspace) =>
+          workspace !== null && workspace !== undefined
+          && Array.isArray(workspace.sessionIds) && workspace.sessionIds.includes(rightSessionId),
+      ) === left;
     }
 
     /**
@@ -9596,6 +9630,14 @@ window.__ModuleLoader__.load({
       // layer is global, so moving the selector must not re-fetch — let alone
       // re-slice — a log the scope cannot describe.
       const historyScopeArg = historyLayer === 'workspace' ? historyScopeValue : '';
+      // g-112 review B1: the history scope is its own workspace selector. A
+      // directory chosen for the page scope only belongs to this request when
+      // that selector names the same workspace (then its layers contain it);
+      // another workspace's scope falls back to its main directory.
+      const historyDirArg = mineDir !== null && sessionArg !== null && historyScopeArg.length > 0
+        && sameWorkspaceScope(wsSeat.items, sessionArg, historyScopeArg)
+        ? mineDir
+        : null;
       useLayoutEffect(() => {
         if (tab !== 'history') return undefined;
         const measure = () => {
@@ -9746,6 +9788,13 @@ window.__ModuleLoader__.load({
         return `${advancedScopeOwner.label} · ${sessionName}`;
       })();
       const advancedScopeArg = advancedScopeValue.length > 0 ? advancedScopeValue : null;
+      // g-112 review B1: same rule as history — the advanced selector's own
+      // workspace scope, not the page's, decides whether the selected directory
+      // applies. Another workspace keeps its main-directory behaviour.
+      const advancedDirArg = mineDir !== null && sessionArg !== null && advancedScopeArg !== null
+        && sameWorkspaceScope(wsSeat.items, sessionArg, advancedScopeArg)
+        ? mineDir
+        : null;
       const advancedScopeMatches = (() => {
         const needle = normalizeNeedle(advancedScopeSearch);
         if (needle.length === 0) return advancedScopes.options;
@@ -9967,14 +10016,17 @@ window.__ModuleLoader__.load({
       const advancedReadRef = React.useRef(null);
       React.useEffect(() => {
         if (tab !== 'advanced') return undefined;
-        const scopeKey = advancedScopeArg === null ? '' : advancedScopeArg;
+        const scopeKey = `${advancedScopeArg === null ? '' : advancedScopeArg}|${advancedDirArg ?? ''}`;
         const read = advancedReadRef.current;
         if (read !== null && read.scope === scopeKey && read.reload === reload) return undefined;
         const sameScope = read !== null && read.scope === scopeKey;
         let cancelled = false;
         setAdvancedOvs((current) => ({ phase: 'loading', data: sameScope ? current.data : null, error: null }));
         setAdvancedSnap((current) => ({ phase: 'loading', data: sameScope ? current.data : null, error: null }));
-        const query = scopeKey === '' ? '' : `?session=${encodeURIComponent(scopeKey)}`;
+        const queryParts = [];
+        if (advancedScopeArg !== null) queryParts.push(`session=${encodeURIComponent(advancedScopeArg)}`);
+        if (advancedDirArg !== null) queryParts.push(`dir=${encodeURIComponent(advancedDirArg)}`);
+        const query = queryParts.length === 0 ? '' : `?${queryParts.join('&')}`;
         const run = async () => {
           const overrides = await requestJson(`${OVERRIDES_PATH}${query}`);
           if (cancelled) return;
@@ -9996,7 +10048,7 @@ window.__ModuleLoader__.load({
         return () => {
           cancelled = true;
         };
-      }, [tab, advancedScopeArg, reload]);
+      }, [tab, advancedScopeArg, advancedDirArg, reload]);
 
       // The assembly-status read belongs to 「高级」: since g-065 that tab owns
       // the two-layer observation block (its own chunk renders it), so the read
@@ -10151,12 +10203,12 @@ window.__ModuleLoader__.load({
           setHist({ phase: 'idle', data: null, error: null });
           return undefined;
         }
-        const readKey = `${historyLayer}|${historyScopeArg}|${historyOffset}`;
+        const readKey = `${historyLayer}|${historyScopeArg}|${historyOffset}|${historyDirArg ?? ''}`;
         const read = historyReadRef.current;
         if (read !== null && read.key === readKey && read.reload === reload) return undefined;
         let cancelled = false;
         setHist((current) => ({ ...current, phase: 'loading' }));
-        const query = `${historyScopeQuery(historyLayer, historyScopeArg)}&offset=${historyOffset}`;
+        const query = `${historyScopeQuery(historyLayer, historyScopeArg, historyDirArg)}&offset=${historyOffset}`;
         const run = async () => {
           const result = await requestJson(`${HISTORY_PATH}?${query}`);
           if (cancelled) return;
@@ -10171,7 +10223,7 @@ window.__ModuleLoader__.load({
         return () => {
           cancelled = true;
         };
-      }, [tab, historyLayer, historyScopeArg, historyOffset, reload]);
+      }, [tab, historyLayer, historyScopeArg, historyOffset, historyDirArg, reload]);
 
       const snapshot = snap.data;
       // g-038: the paging numbers of the last log read (the host's own page
@@ -10424,7 +10476,7 @@ window.__ModuleLoader__.load({
           return;
         }
         setDiff({ phase: 'loading', data: null, error: null });
-        const query = `${historyScopeQuery(historyLayer, historyScopeArg)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
+        const query = `${historyScopeQuery(historyLayer, historyScopeArg, historyDirArg)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
         const result = await requestJson(`${DIFF_PATH}?${query}`);
         setDiff(
           result.ok
@@ -10498,7 +10550,7 @@ window.__ModuleLoader__.load({
 
       const rollbackTo = async (pending) => {
         setBusy(true);
-        const query = historyScopeQuery(historyLayer, historyScopeArg);
+        const query = historyScopeQuery(historyLayer, historyScopeArg, historyDirArg);
         const result = await requestJson(`${ROLLBACK_PATH}?${query}`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -10530,7 +10582,7 @@ window.__ModuleLoader__.load({
        */
       const resetLayer = async (layer) => {
         setBusy(true);
-        const result = await requestJson(`${OVERRIDES_PATH}?${layerQuery(layer, advancedScopeArg)}&reset=true`, { method: 'DELETE' });
+        const result = await requestJson(`${OVERRIDES_PATH}?${layerQuery(layer, advancedScopeArg, advancedDirArg)}&reset=true`, { method: 'DELETE' });
         setBusy(false);
         if (!result.ok) {
           setNotice({ tone: 'error', text: errorText(t, result.error) });
@@ -10975,7 +11027,7 @@ window.__ModuleLoader__.load({
        */
       const clearLegacy = async (layer) => {
         setBusy(true);
-        const result = await requestJson(`${OVERRIDES_PATH}?${layerQuery(layer, advancedScopeArg)}&legacy=true`, { method: 'DELETE' });
+        const result = await requestJson(`${OVERRIDES_PATH}?${layerQuery(layer, advancedScopeArg, advancedDirArg)}&legacy=true`, { method: 'DELETE' });
         setBusy(false);
         if (!result.ok) {
           setNotice({ tone: 'error', text: errorText(t, result.error) });
@@ -11579,7 +11631,6 @@ window.__ModuleLoader__.load({
         setNotice({ tone: 'success', text: t('presetSavedNotice') });
         setReload((value) => value + 1);
       };
-
       const deletePreset = async (id) => {
         setPresetStatus({ kind: 'saving', error: null });
         setBusy(true);
@@ -11822,6 +11873,9 @@ window.__ModuleLoader__.load({
         selectWorkspaceDirectory: (id) => {
           setMineLayer('workspace');
           setMineDir(typeof id === 'string' && id.length > 0 ? id : null);
+          // A different directory is a different history/diff file: a selected
+          // seq, offset or open modal from the old file must not survive.
+          resetHistoryView();
           setMineWarnings([]);
           setMineStatus({ kind: 'idle', error: null });
         },
