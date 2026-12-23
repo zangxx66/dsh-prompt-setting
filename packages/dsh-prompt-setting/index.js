@@ -420,12 +420,6 @@ const MAX_IMPORT_BYTES = 4 * 1024 * 1024;
  * not part of the plugin's API and nothing else should pass it to `assemble`.
  */
 export const PROBE_SCOPE = Object.freeze({});
-/**
- * The per-mount record key for an assembly that carries no scope at all.
- * A module-level string is safe here (it is only a Map key), and it is never
- * used to match a probe: probes always carry an Agent or {@link PROBE_SCOPE}.
- */
-const UNSCOPED_KEY = 'unscoped';
 
 /**
  * Required Host services. `systemPrompt` is a hard dependency: without it the
@@ -1107,8 +1101,18 @@ function mount(ctx, config, cleanups) {
      * `getSessionHeaders()` per session (which made a refresh O(S²)).
      */
     sessionHeaders: new Map(),
-    /** Last assembly observation per scope key: `{seq, registered, downstream}`. */
-    records: new Map(),
+    /**
+     * g-112 F1: one slot per in-flight probe, keyed by the exact
+     * `AssembleContext` object this plugin handed to `assemble()`.
+     *
+     * A mount-wide `pendingProbe` / `records` pair was a race: a second
+     * snapshot (or a real turn) could overwrite it while the first probe was
+     * suspended in `await assemble()`, so the first probe lost its synthetic
+     * section and reported a false `frozen:true`. WeakMap identity keeps every
+     * invocation isolated; the slot holds `{resolved, observed, registered,
+     * downstream}` and is deleted in `probe()`'s `finally`.
+     */
+    probeSlots: new WeakMap(),
     /**
      * Last history write failure per history file, keyed by path. A history
      * failure never changes a write's own response (the stage 1B PUT/DELETE
@@ -1116,12 +1120,6 @@ function mount(ctx, config, cleanups) {
      * `GET /history` as `lastError` (CONTRACT §8.4).
      */
     historyFailures: new Map(),
-    /**
-     * The config one in-flight probe must use, matched by the identity of the
-     * `AssembleContext` object this plugin itself passed to `assemble()`. Only
-     * this module can hold that object, so no other caller can collide with it.
-     */
-    pendingProbe: null,
     /**
      * The assembled variable table, or `null` when this mount has not obtained
      * one. Cached because the lookup costs one full `assemble()`; refreshed on
@@ -2490,35 +2488,20 @@ function mount(ctx, config, cleanups) {
   }
 
   /**
-   * The map key an assembly is filed under. An unscoped assembly has no scope
-   * key object, so it gets a sentinel that no probe can collide with (probes
-   * always carry a scope: an Agent or {@link PROBE_SCOPE}).
-   * @param context - the waterfall's assembly context.
-   * @returns the scope key object, or the unscoped sentinel.
-   */
-  function scopeKeyOf(context) {
-    const scope = context?.scope;
-    return scope === undefined || scope === null ? UNSCOPED_KEY : scope;
-  }
-
-  /**
    * The config one assembly must apply: user layer always, workspace layer when
    * the assembly belongs to an agent whose workspace has a cached layer.
    *
-   * Consumes the in-flight probe config when — and only when — this is the very
-   * `AssembleContext` object {@link probe} handed to `assemble()`. Matching on
-   * the context's identity rather than on a scope value or a sentinel is what
-   * keeps a concurrent assembly by any other caller (including a real turn for
-   * the same agent) from picking up the probe's synthetic section.
+   * Uses the in-flight probe config when — and only when — this is the very
+   * `AssembleContext` object {@link probe} handed to `assemble()`. The slot is
+   * keyed by that object in a WeakMap rather than held in a mount-wide
+   * singleton, so two concurrent probes (and a real turn for the same agent)
+   * never overwrite or consume each other's config (g-112 F1).
    * @param context - the waterfall's assembly context.
    * @returns the merged, layer-tagged override list.
    */
   function resolvedFor(context) {
-    if (state.pendingProbe !== null && context === state.pendingProbe.context) {
-      const resolved = state.pendingProbe.resolved;
-      state.pendingProbe = null;
-      return resolved;
-    }
+    const slot = typeof context === 'object' && context !== null ? state.probeSlots.get(context) : undefined;
+    if (slot !== undefined) return slot.resolved;
     const user = state.user.config ?? emptyConfig();
     const sessionId = sessionIdOf(context);
     if (sessionId === undefined) return mergeLayerStack(user, []);
@@ -2548,20 +2531,26 @@ function mount(ctx, config, cleanups) {
    * @returns the assembly with this plugin's overrides applied and expanded.
    */
   async function assembleHandler(assembly, context, next) {
-    const key = scopeKeyOf(context);
     const registered = Array.isArray(assembly?.sections) ? assembly.sections : [];
-    const record = { seq: (state.records.get(key)?.seq ?? 0) + 1, registered, downstream: null };
-    state.records.set(key, record);
-    // g-062: captured **before** `resolvedFor` consumes `pendingProbe`. Object
-    // identity is the only reliable test: `probeTarget()` hands the real Agent
-    // when the session has one, so a probe is indistinguishable from a turn by
-    // its shape (card-e29d15f5, risk 2).
-    const probe = state.pendingProbe !== null && context === state.pendingProbe.context;
+    // g-062: Object identity is the only reliable test: `probeTarget()` hands
+    // the real Agent when the session has one, so a probe is indistinguishable
+    // from a turn by its shape (card-e29d15f5, risk 2). g-112 F1: the slot is
+    // per context object, so a concurrent probe / turn cannot steal it.
+    const slot = typeof context === 'object' && context !== null ? state.probeSlots.get(context) : undefined;
+    const probe = slot !== undefined;
     const resolved = resolvedFor(context);
 
     const downstream = await next();
     const sections = Array.isArray(downstream?.sections) ? downstream.sections : registered;
-    record.downstream = sections;
+    if (slot !== undefined) {
+      // Snapshot the observation in this invocation's own slot. `downstream`
+      // is what the rest of the waterfall returned (before this plugin's
+      // overrides); `registered` is the pre-waterfall list this probe began
+      // with. Neither can now be overwritten by another assembly in flight.
+      slot.observed = true;
+      slot.registered = registered;
+      slot.downstream = sections;
+    }
 
     // Revision 12 (audit F3): this plugin's overrides are applied from `resolved`
     // — the config this very context resolved a moment ago — and never from the
@@ -2715,22 +2704,26 @@ function mount(ctx, config, cleanups) {
    */
   async function probe({ scope, agent, resolved }) {
     const context = agent === undefined ? { scope } : { agent, scope };
-    const before = state.records.get(scope)?.seq ?? 0;
-    state.pendingProbe = { context, resolved };
+    // g-112 F1: the slot is this invocation's own. `resolvedFor` and the
+    // observation below look it up by the exact context object, so a second
+    // snapshot / real turn in flight can neither consume the config nor
+    // overwrite `registered` / `downstream` (which produced the false frozen
+    // verdict of the original mount-wide singleton).
+    const slot = { resolved, observed: false, registered: null, downstream: null };
+    state.probeSlots.set(context, slot);
     let assembly;
     try {
       assembly = await ctx.systemPrompt.assemble(context);
     } catch (error) {
       throw new OverrideError('assemble-failed', `systemPrompt.assemble() failed: ${error?.message ?? String(error)}`, 503);
     } finally {
-      state.pendingProbe = null;
+      state.probeSlots.delete(context);
     }
-    const record = state.records.get(scope);
-    const observed = record !== undefined && record.seq > before;
+    const observed = slot.observed;
     return {
       observed,
-      registered: observed ? record.registered : [],
-      downstream: observed ? (record.downstream ?? []) : [],
+      registered: observed ? slot.registered : [],
+      downstream: observed ? (slot.downstream ?? []) : [],
       after: Array.isArray(assembly?.sections) ? assembly.sections : [],
       // 0.2.3: contexts are a separate part of the presentation — runtime user-role
       // snapshots, never system sections. They are surfaced in their own column.

@@ -5327,3 +5327,118 @@ test('g-112 rework: an unregistered environment projection key falls back to the
   assert.ok(eventScans > 0, 'the committed-event fallback ran');
   assert.deepEqual(snapshot.layers.workspaceLayers.map((layer) => layer.root), [alt]);
 });
+
+// ───── g-112 verdict F1: probe state is per invocation, not a mount singleton ─────
+
+test('g-112 verdict F1: concurrent snapshots with different dirs each keep their own probe verdict', async () => {
+  const r0 = g112Directory(join(home, 'g112-f1-r0'), [
+    { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'F1 R0 TEXT' },
+  ]);
+  const r1 = g112Directory(join(home, 'g112-f1-r1'), [
+    { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'F1 R1 TEXT' },
+  ]);
+  const environments = g112EnvironmentStore({ 'g112-f1-env': [g112Resource(r0), g112Resource(r1)] });
+  const row = {
+    id: 'g112-f1-ws',
+    title: 'g112-f1-ws',
+    defaultEnvironmentId: 'g112-f1-env',
+    sessionIds: ['g112-f1-s'],
+  };
+  // Hold the first probe of each request inside assemble() until both requests
+  // have armed it: exactly the overlap the real Web page creates after a save.
+  let arrived = 0;
+  let openGate;
+  const gate = new Promise((resolve) => { openGate = resolve; });
+  const harness = mount({
+    workspaces: [row],
+    environments,
+    beforeDispatch: async () => {
+      arrived += 1;
+      if (arrived <= 2) {
+        if (arrived === 2) openGate();
+        await gate;
+      }
+    },
+  });
+  const [firstRes, secondRes] = await Promise.all([
+    call(harness.route, { url: `${SNAPSHOT_PATH}?session=g112-f1-s` }),
+    call(harness.route, { url: `${SNAPSHOT_PATH}?session=g112-f1-s&dir=${encodeURIComponent(r1)}` }),
+  ]);
+  assert.equal(firstRes.statusCode, 200);
+  assert.equal(secondRes.statusCode, 200);
+  const first = json(firstRes);
+  const second = json(secondRes);
+  for (const [label, snapshot] of [['main directory', first], ['additional directory', second]]) {
+    assert.equal(snapshot.frozen, false, `${label}: concurrent snapshot is not frozen`);
+    assert.equal(snapshot.probeCrossCheck, 'survived', `${label}: its own probe section survived`);
+    assert.equal(snapshot.mounted, true, `${label}: both probes were observed`);
+  }
+  assert.equal(
+    first.layers.workspace.path,
+    join(r0, '.dsh-prompt-setting', 'overrides.json'),
+    'the main-directory request keeps its own selected layer',
+  );
+  assert.equal(
+    second.layers.workspace.path,
+    join(r1, '.dsh-prompt-setting', 'overrides.json'),
+    'the additional-directory request keeps its own selected layer',
+  );
+});
+
+test('g-112 verdict F1: a real turn interleaved inside a probe cannot overwrite the probe observation', async () => {
+  const agent = { id: 'g112-f1-turn-s' };
+  const harness = mount({ agents: [agent] });
+  let reached;
+  const reachedProbe = new Promise((resolve) => { reached = resolve; });
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let paused = false;
+  // Registered AFTER the plugin, so this is downstream of its assemble handler:
+  // the probe has already recorded its start and is awaiting next() here.
+  harness.ctx.on('system-prompt/assemble', async (assembly, context, next) => {
+    const downstream = await next();
+    if (!paused) {
+      paused = true;
+      reached();
+      await gate;
+    }
+    return downstream;
+  });
+  const pending = call(harness.route, { url: `${SNAPSHOT_PATH}?session=g112-f1-turn-s` });
+  await reachedProbe;
+  const turn = await harness.ctx.systemPrompt.assemble({ agent, scope: agent });
+  release();
+  const response = await pending;
+  assert.equal(response.statusCode, 200);
+  const snapshot = json(response);
+  assert.equal(snapshot.frozen, false, 'the turn inside the probe window is not a frozen verdict');
+  assert.equal(snapshot.probeCrossCheck, 'survived');
+  assert.equal(snapshot.mounted, true);
+  assert.equal(
+    turn.sections.some((section) => String(section.name).startsWith('__dsh-prompt-setting-probe__')),
+    false,
+    'the real turn never receives the probe section',
+  );
+});
+
+test('g-112 verdict F1: a failed probe removes its slot and a later snapshot is clean', async () => {
+  const harness = mount({ agents: [{ id: 'g112-f1-throw-s' }] });
+  const warm = await call(harness.route, { url: PING_PATH });
+  assert.equal(warm.statusCode, 200, 'the variable-table probe is warmed before the failing snapshot');
+  const original = harness.ctx.systemPrompt.assemble;
+  let failOnce = true;
+  harness.ctx.systemPrompt.assemble = async (...args) => {
+    if (failOnce) {
+      failOnce = false;
+      throw new Error('assemble exploded');
+    }
+    return original(...args);
+  };
+  const failed = await call(harness.route, { url: `${SNAPSHOT_PATH}?session=g112-f1-throw-s` });
+  assert.equal(failed.statusCode, 503);
+  assert.equal(json(failed).code, 'assemble-failed');
+  const retried = json(await call(harness.route, { url: `${SNAPSHOT_PATH}?session=g112-f1-throw-s` }));
+  assert.equal(retried.frozen, false, 'the failed snapshot left no dirty probe slot behind');
+  assert.equal(retried.probeCrossCheck, 'survived');
+  assert.equal(retried.mounted, true);
+});

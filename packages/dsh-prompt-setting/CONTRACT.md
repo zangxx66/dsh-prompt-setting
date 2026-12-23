@@ -1014,6 +1014,19 @@ waterfall, using its **original registered text**. The listener loses for every
 section, not just the complete one, and rewriting that section's text is
 reverted too.
 
+**The probe plumbing is per invocation (g-112 F1).** `probe()` allocates one
+slot in `state.probeSlots` (a WeakMap keyed by the exact `AssembleContext`
+object it hands to `assemble()`) holding `{resolved, observed, registered,
+downstream}`. The waterfall handler reads only that context's slot and records
+the probe's own pre-waterfall `registered` plus the post-`next()` `downstream`;
+`resolvedFor()` reads only that slot's `resolved`; the slot is deleted in
+`finally` after the assembly resolves **or rejects**. Two concurrent snapshot
+requests (including different `dir`s) therefore cannot overwrite or consume
+each other's config or observation and each keeps its own `frozen` /
+`probeCrossCheck` verdict. A real turn for the same Agent carries a different
+context object, so it cannot receive the synthetic probe section or overwrite
+a probe's observation.
+
 ### 2.5 `mounted`
 
 `true` only when this plugin's own waterfall listener actually observed both
@@ -8131,10 +8144,11 @@ the whole `preferences.json` — see §17.4 and §11.7.)*
   future coverage would have to do if the口径 ever widens.
 - **Probes are excluded by object identity.** The `AssembleContext` object
   `probe()` handed to `assemble()` is what marks a probe
-  (`state.pendingProbe.context`), because `probeTarget()` supplies the **real**
-  Agent for a live session — `context.agent === undefined` cannot tell them
-  apart. An unscoped assembly (no session id) is excluded by the same path. Both
-  are counted in `counts.rejectedProbes`.
+  (`state.probeSlots`, a WeakMap keyed by that context object — §2.4), because
+  `probeTarget()` supplies the **real** Agent for a live session —
+  `context.agent === undefined` cannot tell them apart. An unscoped assembly
+  (no session id) is excluded by the same path. Both are counted in
+  `counts.rejectedProbes`.
 - **Bounded and cleaned up.** At most 6 notices per session, at most 64 tracked
   sessions (least-recently-touched dropped), at most 8 retained writes, and
   `session/disposed` drops that session's record.
@@ -9141,6 +9155,16 @@ directory calls `resetHistoryView()`, clearing `historyOffset`, `diffSel`,
 `diff`, `previewId` and `historyModal`: a seq or preview chosen against one
 file never survives into another.
 
+**The selected directory is visible when the picker is collapsed (g-112
+N1).** `scopeName()` — used by the always-visible「查看范围」summary and the
+`mine-target` write-target line — appends ` · <full root>` to the session
+title whenever `mineDir !== null` (the additional layer), and adds the existing
+main-directory marker if that layer is primary; it falls back to the raw id if
+the layer list does not describe it. This is the same full-path label the
+picker uses, so a fresh session whose title equals the main directory's
+basename no longer looks unchanged after switching. `mineDir === null` keeps
+the old session-title text byte-identical.
+
 ### 27.6 Tests
 
 `test/workspace-directories.test.mjs` covers the pure resolver (order, dedupe,
@@ -9234,3 +9258,33 @@ directory also scopes history, diff, rollback and advanced reset/legacy`,
 workspace`, and `client: g-112 switching the workspace directory clears history
 and diff selection state`; `test/workspace-directories.test.mjs` adds the shape
 dedupe case.
+
+### 27.8 0.4 Web E2E round: probe concurrency and directory visibility
+
+The 0.4 Web E2E round found two issues and both are fixed here:
+
+- **F1 — concurrent snapshots no longer share probe state.** A mount-wide
+  `pendingProbe` / `records` pair was overwritten by a second snapshot (or a
+  real turn) while the first probe was suspended in `await assemble()`. The
+  state is now `state.probeSlots`, a WeakMap keyed by each probe's exact
+  `AssembleContext`; `resolvedFor()` and the handler's probe flag / observation
+  read only that context's slot, which `probe()` deletes in `finally` on both
+  success and failure (§2.4). Two concurrent snapshot requests — including the
+  page's post-save pair `?session=…` and `?session=…&dir=…` — each keep their
+  own resolved config and observation, so both report their own
+  `frozen:false` / `probeCrossCheck:"survived"`; a real turn for the same Agent
+  cannot receive a probe section or overwrite a probe observation.
+- **N1 — the collapsed scope names the selected directory.** When
+  `mineDir !== null`, `scopeName()` appends the selected layer's full root to
+  the「查看范围」summary and to the `mine-target` write-target line (plus the
+  existing main-directory marker for a primary layer). The expanded picker
+  already used the same root label; the collapsed view no longer shows only a
+  session title that may equal the main directory's basename. Also recorded in
+  §27.5.
+
+`test/route.test.mjs` adds three F1 cases: `g-112 verdict F1: concurrent
+snapshots with different dirs each keep their own probe verdict`, `g-112
+verdict F1: a real turn interleaved inside a probe cannot overwrite the probe
+observation`, and `g-112 verdict F1: a failed probe removes its slot and a
+later snapshot is clean`. `test/client.test.mjs` adds `client: g-112 the
+collapsed scope and write target name the selected directory layer`.

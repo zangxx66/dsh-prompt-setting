@@ -21462,3 +21462,56 @@ test('client: g-112 switching the workspace directory clears history and diff se
   assert.deepEqual(selectedHistoryRows(tree), [], 'the old-file selection is cleared');
   assert.equal(oneBy(tree, 'data-region', 'history-pager').props['data-history-offset'], '0', 'the old offset is reset');
 });
+
+test('client: g-112 the collapsed scope and write target name the selected directory layer', async () => {
+  const r0 = '/w/g112-n1-r0';
+  const r1 = '/w/g112-n1-r1';
+  const layers = [
+    { id: r0, root: r0, path: `${r0}/.dsh-prompt-setting/overrides.json`, enabled: true, reason: null, overrides: [], primary: true },
+    { id: r1, root: r1, path: `${r1}/.dsh-prompt-setting/overrides.json`, enabled: true, reason: null, overrides: [], primary: false },
+  ];
+  const snapshot = snapshotFixture();
+  snapshot.layers = {
+    ...snapshot.layers,
+    workspace: { enabled: true, path: layers[0].path, reason: null },
+    workspaceLayers: layers,
+  };
+  const overrides = overridesFixture({
+    workspace: { layer: 'workspace', enabled: true, path: layers[0].path, reason: null, overrides: [] },
+    workspaceLayers: layers,
+  });
+  const page = makePage({
+    useSessions: sessionsHook(WORKSPACE_SESSIONS),
+    useWorkspaces: workspacesHook(workspacesFixture()),
+    responses: defaultResponses({
+      [PATHS.snapshot]: { payload: snapshot },
+      [PATHS.overrides]: { payload: overrides },
+    }),
+  });
+  let tree = await page.flush();
+  scopeToggle(tree).props.onClick();
+  tree = await page.flush();
+  // A fresh session's title can equal the main directory's basename (E2E R0),
+  // so after picking the other directory the summary must still name R1.
+  const option = collect(
+    tree,
+    (node) => node.props && node.props['data-action'] === 'select-workspace-directory'
+      && node.props['data-workspace-directory'] === r1,
+  );
+  assert.equal(option.length, 1);
+  clickNode(option[0]);
+  tree = await page.flush();
+  assert.ok(hasText(scopeSummary(tree), r1), 'the expanded summary names the selected directory root');
+  assert.ok(hasText(oneBy(tree, 'data-region', 'mine-target'), r1), 'the write-target line names it too');
+
+  scopeToggle(tree).props.onClick();
+  tree = await page.flush();
+  assert.equal(
+    collect(tree, (node) => node.props && node.props['data-action'] === 'select-workspace-directory').length,
+    0,
+    'the directory picker is collapsed',
+  );
+  assert.ok(hasText(scopeSummary(tree), r1), 'the collapsed summary still names the selected directory root');
+  assert.ok(hasText(scopeSummary(tree), 'Alpha three'), 'the session title is not lost');
+  assert.ok(hasText(oneBy(tree, 'data-region', 'mine-target'), r1), 'the write-target line still names the directory');
+});

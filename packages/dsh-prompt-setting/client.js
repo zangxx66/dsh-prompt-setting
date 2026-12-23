@@ -6101,6 +6101,25 @@ window.__ModuleLoader__.load({
      * @returns the section element.
      */
     /**
+     * g-112 N1: the selected additional directory layer as the reader sees it
+     * in the collapsed scope and write-target lines.
+     * @param t - the bound translator.
+     * @param m - the page model.
+     * @returns the layer's full root (plus the main-directory marker when it
+     *   is primary), the raw id if no layer describes it, or null for the
+     *   main-directory / global selection (`mineDir === null`).
+     */
+    function selectedDirectoryName(t, m) {
+      const dir = typeof m.mineDir === 'string' && m.mineDir.length > 0 ? m.mineDir : null;
+      if (dir === null) return null;
+      const layers = Array.isArray(m.workspaceDirLayers) ? m.workspaceDirLayers : [];
+      const layer = layers.find((entry) => entry !== null && entry !== undefined && entry.id === dir);
+      const root = layer !== undefined && typeof layer.root === 'string' && layer.root.length > 0 ? layer.root : null;
+      if (root === null) return dir;
+      return layer.primary === true ? `${root} · ${t('workspaceDirPrimary')}` : root;
+    }
+
+    /**
      * The readable name of the page's「查看范围」, on its own: the session's
      * readable title (or its raw id when no session service answered), or the
      * global scope's own name.
@@ -6109,12 +6128,19 @@ window.__ModuleLoader__.load({
      * summary row of the scope card and the write-target line inside「我的
      * Prompt」. The two must never drift apart, since the second exists precisely
      * to save the reader from looking back at the first.
+     *
+     * g-112 N1: an additional directory layer is appended (` · full root`),
+     * because a fresh session's title is often its main directory's basename
+     * — without the root the collapsed summary looks unchanged after a switch.
+     * `mineDir === null` keeps the old text verbatim.
      * @param t - the bound translator.
      * @param m - the page model.
      * @returns the scope name.
      */
     function scopeName(t, m) {
-      return m.sessionArg !== null ? sessionLabelOf(m.seat.rows, m.sessionArg) || m.sessionArg : t('sessionGlobal');
+      const name = m.sessionArg !== null ? sessionLabelOf(m.seat.rows, m.sessionArg) || m.sessionArg : t('sessionGlobal');
+      const directory = selectedDirectoryName(t, m);
+      return directory === null ? name : `${name} · ${directory}`;
     }
 
     /**
