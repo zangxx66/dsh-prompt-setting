@@ -8996,6 +8996,17 @@ to another environment. With no record, the owning workspace's
 `defaultEnvironmentId` environment is used (the same default-follow rule
 `dsh-session-environment` applies).
 
+Cold (persisted, not live) Sessions are covered too: `sessions.get()` only
+returns a live Session, so a handled request also enumerates the workspace's
+`getSessionHeaders()` members and reads the persisted `environment` state from
+`sessionData.getStatesFromCache(header, ['environment'])`. A cache miss is
+**not** "no record": it falls through to `sessionQuery.readSession(sessionId)`
+(without making the Session live), whose last `environment/change` event is the
+record. A read failure (`getStatesFromCache` / `readSession` throws, or a cold
+Session has no readable source) is `kind:'unavailable'` with a named reason
+and never silently falls back to the default environment. Only a Session whose
+log really has no `environment/change` record (`kind:'none'`) falls back.
+
 `workspaceRegistry.environments.get(id).resources` is read in order (the first
 resource is the main directory). DSH 0.2.3–0.3.x and the g-111 environment face
 have no `get`: `environments.mainDirectory(id)` supplies one directory exactly
@@ -9120,3 +9131,36 @@ covers the directory options in「查看范围」, the selected option's `dir` q
 the `dir` on the save body. `test/client-source.test.mjs`'s segment table and
 the docs' line tables are re-synchronised to the new 27-segment layout (the
 `13/14/15` boundaries were shifted to keep every segment ≤1200 lines).
+
+### 27.7 Residuals after the g-112 rework (non-blocking)
+
+- The client's history / diff / rollback requests and the Advanced tab's
+  `reset=true` / `legacy=true` requests do not carry `dir`; they address the
+  main-directory layer. The Host routes accept `dir` for those endpoints, but
+  the UI's history and Advanced selectors are their own workspace scopes, not
+  the「查看范围」directory choice. This is recorded, not changed in this goal.
+- `notePromptWrite` records the directory root actually written (for example an
+  additional directory), while `observeUserAssembly` still hands the
+  assembly-status watch the single g-111 primary `workspaceRootFor(sessionId)`.
+  A save into an additional directory can therefore miss the next-run notice
+  matching; the override itself is applied by the next assembly.
+- Directory dedupe normalises only trailing separators (not symlink/realpath
+  identity or case). DSH stores environment resources as physical paths, so a
+  repeat is normally exact or trailing-slash-different. The event-scan fallback
+  for a live Session uses the deprecated `snapshotEvents()` / `eventAt()` reads;
+  the normal source is the `environment` projection.
+- The assembly path still performs no IO (CONTRACT §5.5). An environment or
+  `resources` change is picked up at the next `agent/inbox/claimed` — which is
+  emitted before that step's `agent/pre-step` and before its
+  `systemPrompt.assemble()` — or at the next handled prompt-setting request,
+  whichever comes first. A cold record is hydrated at the start of a handled
+  prompt-setting request. No file is read inside the `system-prompt/assemble`
+  listener.
+
+The g-112 rework tests in `test/route.test.mjs` are: `g-112 BLOCK-1: a cold
+session with a persisted environment/change layers the alt environment`, `g-112
+BLOCK-1: a cold session environment record may come from sessionData cache`,
+`g-112 BLOCK-1: an unreadable cold environment record is named, never defaulted`,
+`g-112 BLOCK-1: a cold session with no environment/change really falls back to
+the default environment`, and `g-112 BLOCK-2: an environment change or resource
+change reaches the next assembly via agent/inbox/claimed`.

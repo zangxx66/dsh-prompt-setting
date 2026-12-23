@@ -1092,6 +1092,14 @@ function mount(ctx, config, cleanups) {
     user: { path: userConfigPath(), config: emptyConfig(), error: null, present: false },
     /** Workspace layers by resolved root path; refreshed by the routes. */
     workspaces: new Map(),
+    /**
+     * g-112 rework: the `environment` record read from a persisted (cold)
+     * session's cached projection or its persisted log, keyed by session id.
+     * `kind:'unavailable'` is a read failure and is deliberately distinct from
+     * `kind:'none'` (a session that really has no record, which alone falls
+     * back to the workspace's default environment).
+     */
+    sessionEnvironments: new Map(),
     /** Last assembly observation per scope key: `{seq, registered, downstream}`. */
     records: new Map(),
     /**
@@ -1218,47 +1226,276 @@ function mount(ctx, config, cleanups) {
   }
 
   /**
-   * The last `environment/change` event of one session's committed log, or
-   * null. The `environment` projection is the primary source (it folds the
-   * same event); reading the events is the fallback for a host/test double that
-   * does not expose the projection state.
+   * Look a Host service up without making it a required injection (g-112).
+   * Only the capabilities actually present are used; every caller falls back
+   * to its previous behaviour when the service is absent.
+   * @param name - the service name.
+   * @returns the service, or null.
+   */
+  function optionalService(name) {
+    try {
+      if (typeof ctx.get === 'function') {
+        const service = ctx.get(name);
+        if (service !== undefined && service !== null) return service;
+      }
+    } catch {
+      // Fall through to the property lookup.
+    }
+    try {
+      const service = Reflect.get(ctx, name);
+      return service !== undefined && service !== null ? service : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * The Session headers a workspace exposes for its current members, including
+   * persisted (cold) Sessions. Newer runtimes expose `getSessionHeaders()`;
+   * older rows (and the g-111 test doubles) simply have none.
+   * @param workspace - one workspace row.
+   * @returns the header list (possibly empty; never throws).
+   */
+  function workspaceSessionHeaders(workspace) {
+    try {
+      if (workspace !== null && workspace !== undefined && typeof workspace.getSessionHeaders === 'function') {
+        const headers = workspace.getSessionHeaders();
+        if (Array.isArray(headers)) {
+          return headers.filter(
+            (header) => header !== null && header !== undefined
+              && typeof header.id === 'string' && header.id.length > 0,
+          );
+        }
+      }
+    } catch {
+      // A throwing header accessor must not hide another way to name the session.
+    }
+    return [];
+  }
+
+  /**
+   * Every session id one workspace accounts for: its `sessionIds` plus any id
+   * named by `getSessionHeaders()` (g-112 rework: cold members included).
+   * @param workspace - one workspace row.
+   * @returns the unique session ids in encounter order.
+   */
+  function workspaceSessionIdsOf(workspace) {
+    const ids = new Set();
+    if (Array.isArray(workspace?.sessionIds)) {
+      for (const id of workspace.sessionIds) {
+        if (typeof id === 'string' && id.length > 0) ids.add(id);
+      }
+    }
+    for (const header of workspaceSessionHeaders(workspace)) ids.add(header.id);
+    return [...ids];
+  }
+
+  /**
+   * Whether one workspace accounts for a session id: `sessionIds`, or a
+   * `getSessionHeaders()` entry when the row only exposes headers.
+   * @param workspace - one workspace row.
+   * @param sessionId - the session id.
+   * @returns true when the workspace names the session.
+   */
+  function workspaceOwnsSession(workspace, sessionId) {
+    if (Array.isArray(workspace?.sessionIds) && workspace.sessionIds.includes(sessionId)) return true;
+    return workspaceSessionHeaders(workspace).some((header) => header.id === sessionId);
+  }
+
+  /**
+   * The Session header of a session, when its workspace exposes one.
+   * @param sessionId - the session id.
+   * @returns the header, or null.
+   */
+  function sessionHeaderFor(sessionId) {
+    const registry = workspaceRegistry();
+    if (registry === undefined || typeof registry.list !== 'function') return null;
+    let list;
+    try {
+      list = registry.list();
+    } catch {
+      return null;
+    }
+    for (const workspace of Array.isArray(list) ? list : []) {
+      const header = workspaceSessionHeaders(workspace).find((candidate) => candidate.id === sessionId);
+      if (header !== undefined) return header;
+    }
+    return null;
+  }
+
+  /**
+   * Turn a projection value (or the decoded `environment` state) into the
+   * common record shape. `null`/`undefined` means the projection has no record.
+   * @param value - the `environment` state value.
+   * @returns `{kind: 'recorded'|'none'|'invalid', id, reason}`.
+   */
+  function environmentRecordFromValue(value) {
+    if (value === null || value === undefined) return { kind: 'none', id: null, reason: null };
+    // Defensive: a test double (or a future wrapper) may hand over the state
+    // entry `{value, meta}` rather than its value.
+    if (typeof value === 'object' && 'value' in value && ('meta' in value || 'error' in value)) {
+      return environmentRecordFromValue(value.value);
+    }
+    if (typeof value === 'object' && typeof value.id === 'string') {
+      if (value.id.length > 0) return { kind: 'recorded', id: value.id, reason: null };
+      return { kind: 'invalid', id: null, reason: 'the session environment record has an empty id' };
+    }
+    return { kind: 'invalid', id: null, reason: 'the session environment record is not an {id:string} object' };
+  }
+
+  /**
+   * The record one `environment/change` event names.
+   * @param event - the event.
+   * @returns the common record shape.
+   */
+  function environmentRecordFromEvent(event) {
+    const id = event?.data?.id;
+    if (typeof id === 'string' && id.length > 0) return { kind: 'recorded', id, reason: null };
+    return { kind: 'invalid', id: null, reason: 'the last environment/change event carries no string id' };
+  }
+
+  /**
+   * The last `environment/change` event of one session's committed log.
+   * The `environment` projection is the primary source (it folds the same
+   * event); reading the events is the fallback for a host/test double that does
+   * not expose the projection state. A reader that throws is reported as a
+   * failure instead of being mistaken for "no record".
    * @param session - the Session or a session-shaped test double.
-   * @returns the event, or null.
+   * @returns `{event, failed, reason}`.
    */
   function lastEnvironmentChangeEvent(session) {
     const readers = [];
     try {
       const view = typeof session.readonlyView === 'function' ? session.readonlyView() : null;
       if (view !== null && view !== undefined) readers.push(view);
-    } catch {
-      // A throwing view must not hide the Session's own synchronous reader.
+    } catch (error) {
+      // A throwing view must not hide the Session's own synchronous reader,
+      // but its failure must still be reportable when no reader answers.
+      readers.thrown = error;
     }
     readers.push(session);
+    let failed = false;
+    let reason = null;
+    const noteFailure = (what, error) => {
+      failed = true;
+      if (reason === null) reason = `${what} failed: ${error?.message ?? String(error)}`;
+    };
+    if (readers.thrown !== undefined) noteFailure('readonlyView()', readers.thrown);
     for (const reader of readers) {
       try {
         if (typeof reader.snapshotEvents === 'function') {
           const events = reader.snapshotEvents();
           if (Array.isArray(events)) {
             for (let index = events.length - 1; index >= 0; index -= 1) {
-              if (events[index]?.type === 'environment/change') return events[index];
+              if (events[index]?.type === 'environment/change') {
+                return { event: events[index], failed: false, reason: null };
+              }
             }
+          } else {
+            noteFailure('snapshotEvents()', new TypeError('it did not return an array'));
           }
         }
-      } catch {
-        // Try the next reader.
+      } catch (error) {
+        noteFailure('snapshotEvents()', error);
       }
       try {
         if (typeof reader.eventAt === 'function' && Number.isInteger(reader.seq) && reader.seq > 0) {
           for (let seq = reader.seq - 1; seq >= 0; seq -= 1) {
             const event = reader.eventAt(seq);
-            if (event?.type === 'environment/change') return event;
+            if (event?.type === 'environment/change') return { event, failed: false, reason: null };
           }
         }
-      } catch {
-        // Try the next reader.
+      } catch (error) {
+        noteFailure('eventAt()', error);
       }
     }
-    return null;
+    return { event: null, failed, reason };
+  }
+
+  /**
+   * Read a live Step's environment record from its Session. `unavailable` is a
+   * read failure (never treated as "no record").
+   * @param session - the live Session object.
+   * @returns `{kind: 'recorded'|'none'|'invalid'|'unavailable', id, reason}`.
+   */
+  function environmentRecordFromSession(session) {
+    let failure = null;
+    try {
+      const view = typeof session.readonlyView === 'function' ? session.readonlyView() : null;
+      if (view !== null && view !== undefined && typeof view.getState === 'function') {
+        let entry;
+        try {
+          entry = view.getState('environment');
+        } catch (error) {
+          failure = `the session environment projection is unreadable: ${error?.message ?? String(error)}`;
+          entry = undefined;
+        }
+        if (entry !== undefined && entry !== null) {
+          if (entry.meta?.error === true) {
+            failure = `the session environment projection failed: ${entry.error?.message ?? String(entry.error ?? 'unknown error')}`;
+          } else {
+            const record = environmentRecordFromValue(entry.value);
+            if (record.kind !== 'none') return record;
+            // A null projection value is "no record"; the event scan below is
+            // the same committed log and can still answer when getState threw.
+          }
+        }
+      }
+    } catch (error) {
+      failure = `the session environment projection is unreadable: ${error?.message ?? String(error)}`;
+    }
+    const scanned = lastEnvironmentChangeEvent(session);
+    if (scanned.event !== null) return environmentRecordFromEvent(scanned.event);
+    if (failure !== null) return { kind: 'unavailable', id: null, reason: failure };
+    if (scanned.failed) {
+      return { kind: 'unavailable', id: null, reason: `the session environment record is unreadable: ${scanned.reason ?? 'event scan failed'}` };
+    }
+    return { kind: 'none', id: null, reason: null };
+  }
+
+  /**
+   * Read a cold Session's environment state from the persisted projection cache.
+   * `undefined` means cache miss (which may fall back to the persisted log); a
+   * decoded state that is `null` is a definite "no record".
+   * @param header - the persisted SessionHeader (identity witness).
+   * @returns the record, or undefined for a cache miss.
+   */
+  function environmentRecordFromHeaderCache(header) {
+    if (header === null || header === undefined) return undefined;
+    const sessionData = optionalService('sessionData');
+    if (sessionData === null || typeof sessionData.getStatesFromCache !== 'function') return undefined;
+    let snapshot;
+    try {
+      snapshot = sessionData.getStatesFromCache(header, ['environment']);
+    } catch (error) {
+      return {
+        kind: 'unavailable',
+        id: null,
+        reason: `sessionData.getStatesFromCache failed for session ${JSON.stringify(header.id)}: ${error?.message ?? String(error)}`,
+      };
+    }
+    if (snapshot === undefined || snapshot === null) return undefined;
+    try {
+      if (snapshot.meta?.environment?.error === true) {
+        return {
+          kind: 'unavailable',
+          id: null,
+          reason: `the persisted environment projection failed for session ${JSON.stringify(header.id)}`,
+        };
+      }
+      const states = snapshot.states;
+      if (states === null || typeof states !== 'object' || !Object.prototype.hasOwnProperty.call(states, 'environment')) {
+        return undefined;
+      }
+      if (states.environment === undefined) return undefined;
+      return environmentRecordFromValue(states.environment);
+    } catch (error) {
+      return {
+        kind: 'unavailable',
+        id: null,
+        reason: `the persisted environment projection is unreadable for session ${JSON.stringify(header.id)}: ${error?.message ?? String(error)}`,
+      };
+    }
   }
 
   /**
@@ -1268,49 +1505,53 @@ function mount(ctx, config, cleanups) {
    * `environment` projection, folded from `environment/change` events. The last
    * record wins. `none` means no record was found (fall back to the workspace's
    * default environment, as dsh-session-environment does); `invalid` means a
-   * record exists but its id is unusable — that is a named refusal, never a
-   * silent fallback to another environment.
+   * record exists but its id is unusable; `unavailable` means a record could
+   * not be read at all (a read failure, never a silent fallback to default).
+   * A live Session is read first. For a cold (persisted, not live) Session the
+   * record comes from the hydrated `state.sessionEnvironments` map, then the
+   * cached persisted `environment` projection; the asynchronous hydration in
+   * {@link refreshColdSessionEnvironments} fills the map from
+   * `sessionQuery.readSession()` when no cache is available.
    * @param sessionId - the session id.
-   * @returns `{kind: 'none'|'recorded'|'invalid', id, reason}`.
+   * @returns `{kind: 'none'|'recorded'|'invalid'|'unavailable', id, reason}`.
    */
   function environmentRecordOfSession(sessionId) {
     let session = null;
+    let lookupFailure = null;
     try {
       const sessions = sessionsService();
       if (sessions !== null && typeof sessions.get === 'function') session = sessions.get(sessionId);
-    } catch {
-      session = null;
-    }
-    if (session === null || session === undefined) return { kind: 'none', id: null, reason: null };
-    try {
-      const view = typeof session.readonlyView === 'function' ? session.readonlyView() : null;
-      if (view !== null && view !== undefined && typeof view.getState === 'function') {
-        const entry = view.getState('environment');
-        if (entry !== undefined && entry !== null && entry.meta?.error !== true) {
-          const value = entry.value;
-          if (value === null || value === undefined) {
-            // No record in the projection; still fall through to the event scan
-            // below, which is the same committed log.
-          } else if (typeof value === 'object' && typeof value.id === 'string') {
-            if (value.id.length > 0) return { kind: 'recorded', id: value.id, reason: null };
-            return { kind: 'invalid', id: null, reason: 'the session environment record has an empty id' };
-          } else {
-            return { kind: 'invalid', id: null, reason: 'the session environment record is not an {id:string} object' };
-          }
-        }
-      }
-    } catch {
-      // Fall through to the committed-event reader.
-    }
-    try {
-      const event = lastEnvironmentChangeEvent(session);
-      if (event === null) return { kind: 'none', id: null, reason: null };
-      const id = event.data?.id;
-      if (typeof id === 'string' && id.length > 0) return { kind: 'recorded', id, reason: null };
-      return { kind: 'invalid', id: null, reason: 'the last environment/change event carries no string id' };
     } catch (error) {
-      return { kind: 'invalid', id: null, reason: `the session environment record is unreadable: ${error?.message ?? String(error)}` };
+      lookupFailure = `sessions.get(${JSON.stringify(sessionId)}) failed: ${error?.message ?? String(error)}`;
     }
+    if (session !== null && session !== undefined) {
+      const live = environmentRecordFromSession(session);
+      if (live.kind !== 'unavailable') {
+        if (live.kind === 'none') state.sessionEnvironments.delete(sessionId);
+        else state.sessionEnvironments.set(sessionId, live);
+        return live;
+      }
+      lookupFailure = lookupFailure ?? live.reason;
+    }
+    const hydrated = state.sessionEnvironments.get(sessionId);
+    if (hydrated !== undefined && hydrated.kind === 'recorded') return hydrated;
+    const header = sessionHeaderFor(sessionId);
+    if (header !== null) {
+      const fromCache = environmentRecordFromHeaderCache(header);
+      if (fromCache !== undefined) {
+        state.sessionEnvironments.set(sessionId, fromCache);
+        return fromCache;
+      }
+      if (hydrated !== undefined) return hydrated;
+      return {
+        kind: 'unavailable',
+        id: null,
+        reason: lookupFailure ?? `the environment record is not cached for cold session ${JSON.stringify(sessionId)}`,
+      };
+    }
+    if (hydrated !== undefined) return hydrated;
+    if (lookupFailure !== null) return { kind: 'unavailable', id: null, reason: lookupFailure };
+    return { kind: 'none', id: null, reason: null };
   }
 
   /**
@@ -1373,12 +1614,10 @@ function mount(ctx, config, cleanups) {
       return empty(`workspaceRegistry.list() failed: ${error?.message ?? String(error)}`);
     }
     const workspaces = Array.isArray(list) ? list : [];
-    const owner = workspaces.find(
-      (workspace) => Array.isArray(workspace?.sessionIds) && workspace.sessionIds.includes(sessionId),
-    );
+    const owner = workspaces.find((workspace) => workspaceOwnsSession(workspace, sessionId));
     if (owner === undefined) return empty(`no workspace owns session ${JSON.stringify(sessionId)}`);
     const record = environmentRecordOfSession(sessionId);
-    if (record.kind === 'invalid') {
+    if (record.kind === 'invalid' || record.kind === 'unavailable') {
       return empty(`session environment unresolved for session ${JSON.stringify(sessionId)}: ${record.reason}`);
     }
     const resolved = workspaceDirectoriesOf(owner, registry, record.kind === 'recorded' ? record.id : undefined);
@@ -1625,7 +1864,7 @@ function mount(ctx, config, cleanups) {
     };
     for (const workspace of Array.isArray(list) ? list : []) {
       inspect(workspaceDirectoriesOf(workspace, registry));
-      const sessionIds = Array.isArray(workspace?.sessionIds) ? workspace.sessionIds : [];
+      const sessionIds = workspaceSessionIdsOf(workspace);
       const extra = new Set();
       for (const sessionId of sessionIds) {
         if (typeof sessionId !== 'string' || sessionId.length === 0) continue;
@@ -1637,6 +1876,106 @@ function mount(ctx, config, cleanups) {
       }
     }
     return seen.size;
+  }
+
+  /**
+   * Hydrate the environment record of **cold** Sessions (g-112 rework).
+   *
+   * `sessions.get()` only answers for a live Session; `GET /snapshot` and
+   * `/overrides` may name a persisted Session from the workspace's
+   * `getSessionHeaders()` list. Their `environment` projection is read from
+   * the persisted cache when it answers, and otherwise from the persisted log
+   * via `sessionQuery.readSession()` (without making the Session live). A
+   * cache miss is not "no record": only a read log that really has no
+   * `environment/change` event yields `kind:'none'` (which alone falls back to
+   * the default environment). A failed read is `kind:'unavailable'` with its
+   * named cause.
+   *
+   * Called from the route handler before `refreshLayers()` so the synchronous
+   * layer refresh can resolve the cold session's environment directories. It
+   * never runs from the assembly waterfall (CONTRACT §5.5).
+   * @returns nothing.
+   */
+  async function refreshColdSessionEnvironments() {
+    const registry = workspaceRegistry();
+    if (registry === undefined || typeof registry.list !== 'function') return;
+    let list;
+    try {
+      list = registry.list();
+    } catch {
+      return;
+    }
+    const sessionQuery = optionalService('sessionQuery');
+    const hasQuery = sessionQuery !== null && typeof sessionQuery.readSession === 'function';
+    const seen = new Set();
+    for (const workspace of Array.isArray(list) ? list : []) {
+      for (const sessionId of workspaceSessionIdsOf(workspace)) {
+        if (typeof sessionId !== 'string' || sessionId.length === 0) continue;
+        if (seen.has(sessionId)) continue;
+        seen.add(sessionId);
+        const known = state.sessionEnvironments.get(sessionId);
+        if (known !== undefined && (known.kind === 'recorded' || known.kind === 'none')) continue;
+        let live = null;
+        try {
+          const sessions = sessionsService();
+          if (sessions !== null && typeof sessions.get === 'function') live = sessions.get(sessionId);
+        } catch {
+          live = null;
+        }
+        if (live !== null && live !== undefined) continue; // the live path reads its own projection/events
+        const header = sessionHeaderFor(sessionId);
+        if (header !== null) {
+          const fromCache = environmentRecordFromHeaderCache(header);
+          if (fromCache !== undefined) {
+            state.sessionEnvironments.set(sessionId, fromCache);
+            continue;
+          }
+        }
+        if (hasQuery) {
+          try {
+            const snapshot = await sessionQuery.readSession(sessionId);
+            const events = snapshot !== null && snapshot !== undefined && Array.isArray(snapshot.events)
+              ? snapshot.events
+              : null;
+            if (events === null) {
+              state.sessionEnvironments.set(sessionId, {
+                kind: 'unavailable',
+                id: null,
+                reason: `sessionQuery.readSession(${JSON.stringify(sessionId)}) returned no event log`,
+              });
+              continue;
+            }
+            let found = null;
+            for (let index = events.length - 1; index >= 0; index -= 1) {
+              if (events[index]?.type === 'environment/change') {
+                found = events[index];
+                break;
+              }
+            }
+            state.sessionEnvironments.set(
+              sessionId,
+              found === null
+                ? { kind: 'none', id: null, reason: null }
+                : environmentRecordFromEvent(found),
+            );
+          } catch (error) {
+            state.sessionEnvironments.set(sessionId, {
+              kind: 'unavailable',
+              id: null,
+              reason: `the cold session environment record is unreadable for session ${JSON.stringify(sessionId)}: ${error?.message ?? String(error)}`,
+            });
+          }
+          continue;
+        }
+        if (header !== null) {
+          state.sessionEnvironments.set(sessionId, {
+            kind: 'unavailable',
+            id: null,
+            reason: `the cold session environment record for session ${JSON.stringify(sessionId)} is not readable: no cached environment projection and no sessionQuery service`,
+          });
+        }
+      }
+    }
   }
 
   /**
@@ -2484,7 +2823,7 @@ function mount(ctx, config, cleanups) {
     };
     for (const workspace of Array.isArray(list) ? list : []) {
       add(workspaceDirectoriesOf(workspace, registry));
-      const sessionIds = Array.isArray(workspace?.sessionIds) ? workspace.sessionIds : [];
+      const sessionIds = workspaceSessionIdsOf(workspace);
       const extra = new Set();
       for (const sessionId of sessionIds) {
         if (typeof sessionId !== 'string' || sessionId.length === 0) continue;
@@ -5451,6 +5790,11 @@ function mount(ctx, config, cleanups) {
             // `interpolate: false` and never moves, and a turn's expansion is
             // decided per assembly from the config that assembly resolves.
             await ensureVariables();
+            // g-112 rework: a cold (persisted, not live) session read by the
+            // page has no `sessions.get()` entry; hydrate its `environment`
+            // projection from the persisted cache/log before the synchronous
+            // layer refresh below.
+            await refreshColdSessionEnvironments();
             refreshLayers();
             if (url.pathname === PING_PATH) {
               // Same request that probes also reports: the browser half appends
@@ -5608,6 +5952,26 @@ function mount(ctx, config, cleanups) {
   // read (no cache), so a language switch reaches a retirement that happens
   // after it, and any missing/unusable settings service degrades to `en`.
   const hostNotices = createHostNoticeSource(() => ctx.get('settings'));
+
+  // g-112 rework: `agent/inbox/claimed` is emitted inside the step's
+  // `inbox.claim()`, before `agent/pre-step` and — crucially — before the
+  // `systemPrompt.assemble()` that step runs. Refresh here so an environment
+  // change (or a resource-list change) with no /prompt-setting request in
+  // between reaches the very next turn's first assembly. The assembly listener
+  // itself still reads only the cache (CONTRACT §5.5). Failures are contained
+  // so an unreadable layer can never break a turn.
+  registerEffect(
+    ctx,
+    cleanups,
+    () => ctx.on('agent/inbox/claimed', () => {
+      try {
+        refreshLayers();
+      } catch {
+        // Fail open: a layer read error must not break the step.
+      }
+    }),
+    'prompt-setting: refresh workspace layers before assembly',
+  );
 
   registerEffect(
     ctx,

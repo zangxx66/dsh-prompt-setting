@@ -167,7 +167,7 @@
 ### 2.6 宿主读取 client.js 的方式
 
 - 路径只解析一次，从模块自身 URL 出发（绝不用 cwd）：`index.js:238`（`CLIENT_BUNDLE_PATH`）。
-- ping 里报告：`index.js:5475`（`clientBuild: clientBuildInfo(CLIENT_BUNDLE_PATH)`），随 `version`、`repositoryUrl`、`launchKind` 一起返回（`index.js:5423–7588`）。
+- ping 里报告：`index.js:5819`（`clientBuild: clientBuildInfo(CLIENT_BUNDLE_PATH)`），随 `version`、`repositoryUrl`、`launchKind` 一起返回（`index.js:5762–7588`）。
 - **含义**：宿主读的是**文件字节**，不关心文件里有多少个逻辑模块。任何"拆分后 client.js 仍是同一个文件"的方案，宿主侧零改动。
 
 ### 2.7 冻结契约与测试面
@@ -307,13 +307,13 @@ g-066 把文案真源搬到 `locale/*.json`（各 624 键；g-092 起 8 份）�
 
 ### 4.5 候选 E（附带）：宿主侧 `index.js` 拆分
 
-`index.js` 是 `"type": "module"` 的 ESM（`package.json:16`），**不受 factory 协议约束**，可以自由 `import`。真正的成本只有一项：`mount`（`index.js:1003–5713`，**约 4346 行**）内部 60+ 个闭包共享可变状态（`report`、layers 缓存、`variables` 等，例如 `index.js:1146–1569`、`1615-1657`、`1692-1763`）。注意 `export function apply`（`index.js:798–810`）只有 15 行，是 `mount` 的薄守卫（`try { mount(...) } catch { reportMountFailure(...) }`）——**巨型函数是 `mount`，不是 `apply`**（评审 R1-12 订正）。
+`index.js` 是 `"type": "module"` 的 ESM（`package.json:16`），**不受 factory 协议约束**，可以自由 `import`。真正的成本只有一项：`mount`（`index.js:1003–5713`，**约 4346 行**）内部 60+ 个闭包共享可变状态（`report`、layers 缓存、`variables` 等，例如 `index.js:1154–1569`、`1615-1657`、`1692-1763`）。注意 `export function apply`（`index.js:798–810`）只有 15 行，是 `mount` 的薄守卫（`try { mount(...) } catch { reportMountFailure(...) }`）——**巨型函数是 `mount`，不是 `apply`**（评审 R1-12 订正）。
 
 | 维度 | 评估 |
 |---|---|
 | 可行性 | 高（需要一次"闭包状态显式化"的小重构） |
 | 硬约束冲突 | 无协议冲突；但 `core/*.js` 已有 18 个模块，新模块要遵守既有的纯函数 + 注入惯例 |
-| 迁移成本 | 中：每搬一个域（如 history/export/diff/rollback/import 五个 handler，`index.js:3271–3718`）需显式传入 state 访问器 |
+| 迁移成本 | 中：每搬一个域（如 history/export/diff/rollback/import 五个 handler，`index.js:3610–3718`）需显式传入 state 访问器 |
 | 风险 | 中（宿主侧改坏 = 插件起不来；但 `test/route.test.mjs` 822 断言 / 109 用例是强网） |
 | 收益 | 5727 → 最大模块约 800 行（把 `mount` 的 4346 行按域搬出后）；宿主侧注释占比 45%，拆分收益明显（若另立目标并实施） |
 | 对 922 用例的影响 | **中**：`test/route.test.mjs`（822 断言 / 109 用例）、`test/host.test.mjs`、`test/integration.test.mjs` 覆盖宿主路由；拆分为纯搬运时断言不动，但 `mount` 状态显式化会触及多处闭包引用 |

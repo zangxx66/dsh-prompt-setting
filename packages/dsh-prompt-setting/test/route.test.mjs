@@ -169,6 +169,10 @@ function makeRequest({ method = 'GET', url = PING_PATH, headers = {}, body } = {
  *   g-042 route cases drive the real route offline.
  * @param options.sessions - a `sessions` service double (`get(id) → Session`).
  *   The snapshot's `committed` view reads `surface.systemNodes` + `eventAt`.
+ * @param options.sessionData - a `sessionData` service double exposing
+ *   `getStatesFromCache(header, keys)` (g-112 cold-session cache path).
+ * @param options.sessionQuery - a `sessionQuery` service double exposing
+ *   `readSession(sessionId)` (g-112 cold-session persisted-log path).
  * @returns the captured route plus the harness handles.
  */
 function mount(options = {}) {
@@ -312,6 +316,8 @@ function mount(options = {}) {
     get(name) {
       if (name === 'workspaceRegistry') return registry;
       if (name === 'agents') return agentRegistry;
+      if (name === 'sessionData') return options.sessionData;
+      if (name === 'sessionQuery') return options.sessionQuery;
       return undefined;
     },
     on(name, callback, listenerOptions) {
@@ -4833,4 +4839,246 @@ test('g-112 compat: a 0.4 single-resource environment resolves the existing over
     after.effective.sections.find((section) => section.name === CUSTOM_SECTION_NAME).text,
     'SINGLE ROUNDTRIP',
   );
+});
+
+// ───── g-112 rework: cold sessions and next-turn environment refresh ─────
+
+test('g-112 BLOCK-1: a cold session with a persisted environment/change layers the alt environment', async () => {
+  const d0 = g112Directory(join(home, 'g112-cold-d0'), [
+    { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'DEFAULT MINE' },
+  ]);
+  const a0 = g112Directory(join(home, 'g112-cold-a0'), [
+    { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'COLD A0' },
+  ]);
+  const a1 = g112Directory(join(home, 'g112-cold-a1'), [
+    { name: CUSTOM_SECTION_NAME, action: 'append', text: 'COLD A1' },
+  ]);
+  const environments = g112EnvironmentStore({
+    'g112-cold-default': [g112Resource(d0)],
+    'g112-cold-alt': [g112Resource(a0), g112Resource(a1)],
+  });
+  const reads = [];
+  const row = {
+    id: 'g112-cold-ws',
+    title: 'g112-cold-ws',
+    defaultEnvironmentId: 'g112-cold-default',
+    sessionIds: ['g112-cold-s'],
+    getSessionHeaders() {
+      return [{ id: 'g112-cold-s' }];
+    },
+  };
+  const sessionQuery = {
+    async readSession(id) {
+      reads.push(id);
+      if (id !== 'g112-cold-s') throw new Error(`unknown session ${id}`);
+      return {
+        session: { id },
+        events: [{ type: 'environment/change', data: { id: 'g112-cold-alt' } }],
+      };
+    },
+  };
+  const { route } = mount({
+    workspaces: [row],
+    environments,
+    sessions: { get: () => undefined },
+    sessionQuery,
+  });
+  const snapshot = json(await call(route, { url: `${SNAPSHOT_PATH}?session=g112-cold-s` }));
+  assert.equal(
+    snapshot.effective.sections.find((section) => section.name === CUSTOM_SECTION_NAME).text,
+    'COLD A0\n\nCOLD A1',
+    'the cold log selects the alt environment; the default directory is not layered instead',
+  );
+  assert.deepEqual(snapshot.layers.workspaceLayers.map((layer) => layer.root), [a0, a1]);
+  assert.equal(snapshot.layers.workspace.path, join(a0, '.dsh-prompt-setting', 'overrides.json'));
+  assert.ok(reads.includes('g112-cold-s'), 'the persisted log was read without making the session live');
+
+  const read = json(await call(route, { url: `${OVERRIDES_PATH}?session=g112-cold-s` }));
+  assert.equal(read.workspace.path, join(a0, '.dsh-prompt-setting', 'overrides.json'));
+  assert.equal(read.workspace.overrides[0].text, 'COLD A0');
+  assert.deepEqual(read.workspaceLayers.map((layer) => layer.root), [a0, a1]);
+
+  const exported = json(await call(route, { url: EXPORT_PATH }));
+  const roots = exported.workspaces.map((entry) => entry.root);
+  assert.equal(roots.includes(a0), true, 'export carries the cold environment additional root');
+  assert.equal(roots.includes(a1), true, 'export carries every cold environment root');
+});
+
+test('g-112 BLOCK-1: a cold session environment record may come from sessionData cache', async () => {
+  const d0 = g112Directory(join(home, 'g112-cold-cache-d0'), [
+    { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'CACHE DEFAULT' },
+  ]);
+  const a0 = g112Directory(join(home, 'g112-cold-cache-a0'), [
+    { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'CACHE ALT' },
+  ]);
+  const environments = g112EnvironmentStore({
+    'g112-cold-cache-default': [g112Resource(d0)],
+    'g112-cold-cache-alt': [g112Resource(a0)],
+  });
+  let cacheCalls = 0;
+  const sessionData = {
+    getStatesFromCache(header, keys) {
+      cacheCalls += 1;
+      assert.equal(header.id, 'g112-cold-cache-s');
+      assert.deepEqual(keys, ['environment']);
+      return { states: { environment: { id: 'g112-cold-cache-alt' } }, meta: {} };
+    },
+  };
+  const row = {
+    id: 'g112-cold-cache-ws',
+    title: 'g112-cold-cache-ws',
+    defaultEnvironmentId: 'g112-cold-cache-default',
+    sessionIds: ['g112-cold-cache-s'],
+    getSessionHeaders() {
+      return [{ id: 'g112-cold-cache-s' }];
+    },
+  };
+  const { route } = mount({
+    workspaces: [row],
+    environments,
+    sessions: { get: () => undefined },
+    sessionData,
+  });
+  const snapshot = json(await call(route, { url: `${SNAPSHOT_PATH}?session=g112-cold-cache-s` }));
+  assert.equal(
+    snapshot.effective.sections.find((section) => section.name === CUSTOM_SECTION_NAME).text,
+    'CACHE ALT',
+  );
+  assert.deepEqual(snapshot.layers.workspaceLayers.map((layer) => layer.root), [a0]);
+  assert.ok(cacheCalls > 0, 'the persisted projection cache was consulted');
+});
+
+test('g-112 BLOCK-1: an unreadable cold environment record is named, never defaulted', async () => {
+  const d0 = g112Directory(join(home, 'g112-cold-fail-d0'), [
+    { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'FAIL DEFAULT' },
+  ]);
+  const environments = g112EnvironmentStore({ 'g112-cold-fail-default': [g112Resource(d0)] });
+  const row = {
+    id: 'g112-cold-fail-ws',
+    title: 'g112-cold-fail-ws',
+    defaultEnvironmentId: 'g112-cold-fail-default',
+    sessionIds: ['g112-cold-fail-s'],
+    getSessionHeaders() {
+      return [{ id: 'g112-cold-fail-s' }];
+    },
+  };
+  const { route } = mount({
+    workspaces: [row],
+    environments,
+    sessions: { get: () => undefined },
+    sessionQuery: {
+      async readSession() {
+        throw new Error('persisted log is unreadable');
+      },
+    },
+  });
+  const snapshot = json(await call(route, { url: `${SNAPSHOT_PATH}?session=g112-cold-fail-s` }));
+  assert.equal(snapshot.layers.workspace.enabled, false);
+  assert.match(snapshot.layers.workspace.reason, /persisted log is unreadable/);
+  assert.deepEqual(snapshot.layers.workspaceLayers, []);
+  assert.doesNotMatch(
+    snapshot.effective.sections.find((section) => section.name === CUSTOM_SECTION_NAME)?.text ?? '',
+    /FAIL DEFAULT/,
+    'a read failure does not fall back to the default environment layer',
+  );
+});
+
+test('g-112 BLOCK-1: a cold session with no environment/change really falls back to the default environment', async () => {
+  const d0 = g112Directory(join(home, 'g112-cold-none-d0'), [
+    { name: CUSTOM_SECTION_NAME, action: 'replace', text: 'COLD DEFAULT' },
+  ]);
+  const environments = g112EnvironmentStore({ 'g112-cold-none-default': [g112Resource(d0)] });
+  const row = {
+    id: 'g112-cold-none-ws',
+    title: 'g112-cold-none-ws',
+    defaultEnvironmentId: 'g112-cold-none-default',
+    sessionIds: ['g112-cold-none-s'],
+    getSessionHeaders() {
+      return [{ id: 'g112-cold-none-s' }];
+    },
+  };
+  const { route } = mount({
+    workspaces: [row],
+    environments,
+    sessions: { get: () => undefined },
+    sessionQuery: {
+      async readSession(id) {
+        return { session: { id }, events: [{ type: 'turn/start', data: {} }] };
+      },
+    },
+  });
+  const snapshot = json(await call(route, { url: `${SNAPSHOT_PATH}?session=g112-cold-none-s` }));
+  assert.equal(
+    snapshot.effective.sections.find((section) => section.name === CUSTOM_SECTION_NAME).text,
+    'COLD DEFAULT',
+    'with genuinely no record the default environment is the documented fallback',
+  );
+  assert.deepEqual(snapshot.layers.workspaceLayers.map((layer) => layer.root), [d0]);
+});
+
+test('g-112 BLOCK-2: an environment change or resource change reaches the next assembly via agent/inbox/claimed', async () => {
+  const d0 = g112Directory(join(home, 'g112-turn-d0'), [
+    { name: ALPHA, action: 'replace', text: 'DEFAULT ALPHA' },
+  ]);
+  const a0 = g112Directory(join(home, 'g112-turn-a0'), [
+    { name: ALPHA, action: 'replace', text: 'ALT A0' },
+  ]);
+  const a1 = g112Directory(join(home, 'g112-turn-a1'), [
+    { name: ALPHA, action: 'replace', text: 'ALT A1' },
+  ]);
+  const envResources = {
+    'g112-turn-default': [g112Resource(d0)],
+    'g112-turn-alt': [g112Resource(a0), g112Resource(a1)],
+  };
+  const environments = g112EnvironmentStore(envResources);
+  let environmentId = null;
+  const session = {
+    surface: { systemNodes: [] },
+    readonlyView() {
+      return {
+        getState(key) {
+          if (key !== 'environment') return undefined;
+          return { value: environmentId === null ? null : { id: environmentId }, meta: {} };
+        },
+        snapshotEvents() {
+          return [];
+        },
+      };
+    },
+  };
+  const row = {
+    id: 'g112-turn-ws',
+    title: 'g112-turn-ws',
+    defaultEnvironmentId: 'g112-turn-default',
+    sessionIds: ['g112-turn-s'],
+  };
+  const harness = mount({
+    workspaces: [row],
+    environments,
+    sessions: { get: (id) => (id === 'g112-turn-s' ? session : undefined) },
+  });
+  const context = { agent: { id: 'g112-turn-s' }, scope: { g112: 'turn' } };
+  const before = await harness.ctx.systemPrompt.assemble(context);
+  assert.equal(before.sections.find((section) => section.name === ALPHA).text, 'DEFAULT ALPHA');
+
+  // No /prompt-setting request: change only the session's environment, then
+  // fire the event that precedes the very next step's assemble().
+  environmentId = 'g112-turn-alt';
+  harness.emit('agent/inbox/claimed', { agent: { id: 'g112-turn-s' }, message: {}, turn: 1 });
+  const after = await harness.ctx.systemPrompt.assemble(context);
+  assert.equal(
+    after.sections.find((section) => section.name === ALPHA).text,
+    'ALT A1',
+    'the first assembly of the next turn sees the new environment layers',
+  );
+
+  // A resources change appends a new directory without any session event;
+  // the same pre-assembly refresh notices it.
+  const a2 = g112Directory(join(home, 'g112-turn-a2'), [
+    { name: ALPHA, action: 'replace', text: 'ALT A2' },
+  ]);
+  envResources['g112-turn-alt'].push(g112Resource(a2));
+  harness.emit('agent/inbox/claimed', { agent: { id: 'g112-turn-s' }, message: {}, turn: 2 });
+  const afterResources = await harness.ctx.systemPrompt.assemble(context);
+  assert.equal(afterResources.sections.find((section) => section.name === ALPHA).text, 'ALT A2');
 });
